@@ -475,6 +475,25 @@ impl crate::Store {
             .and_then(|value| value.parse().ok()))
     }
 
+    /// Increments the stored skipped-source count by `delta` (scan-budget and parse-skipped files).
+    pub fn add_source_skipped(&mut self, delta: u64) -> Result<(), StoreError> {
+        if delta == 0 {
+            return Ok(());
+        }
+        let next = self.source_skipped()?.unwrap_or(0).saturating_add(delta);
+        let skipped = next.to_string();
+        let tx = self.conn.savepoint()?;
+        for key in ["rs_skipped", "source_skipped"] {
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, skipped.as_str()),
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Writes both meta keys in one transaction — the fingerprint as 64
     /// lowercase hex characters, the skip count as decimal text.
     pub fn set_workspace_fingerprint(

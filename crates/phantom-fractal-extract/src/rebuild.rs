@@ -50,13 +50,11 @@ pub(crate) fn rebuild_with(
     let rust_manifests = cargo_manifests(&manifest_files);
     let input = resolve_input(store, &rust_manifests)?;
     let resolved = resolve_drivers(registry, &driver_targets, &input);
-    persist_resolved(
-        store,
-        &resolved,
-        prefilter,
-        stamp.fingerprint,
-        stamp.source_skipped + extracted.parse_errors,
-    )?;
+    let skipped = stamp
+        .source_skipped
+        .saturating_add(extracted.parse_errors)
+        .max(store.source_skipped()?.unwrap_or(0));
+    persist_resolved(store, &resolved, prefilter, stamp.fingerprint, skipped)?;
     Ok(GraphReport {
         modules: graph.modules.len(),
         orphans: graph.orphans,

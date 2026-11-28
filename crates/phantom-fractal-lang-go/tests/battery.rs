@@ -1631,3 +1631,75 @@ fn f1_scan_backstop_indexes_with_parse_skipped_count() {
     let skipped = store.source_skipped().expect("skipped").unwrap_or(0);
     assert!(skipped >= 1, "expected source_skipped >= 1, got {skipped}");
 }
+
+#[test]
+fn f1_scan_budget_caller_reindex_marks_target_impact_inexact() {
+    use std::fs;
+
+    use phantom_fractal_analyze::{CompletenessReason, ImpactOptions, impact};
+    use phantom_fractal_extract::index;
+    use phantom_fractal_lang_rust::RustLanguage;
+    use phantom_fractal_store::Store;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let root = root.path();
+    fs::write(root.join("go.mod"), "module scanbug\n\ngo 1.26\n").expect("gomod");
+    fs::write(
+        root.join("target.go"),
+        "package p\n\nfunc Target() int { return 1 }\n",
+    )
+    .expect("write");
+    fs::write(
+        root.join("caller.go"),
+        "package p\n\nfunc Caller() int { return Target() }\n",
+    )
+    .expect("write");
+    let db = tempfile::tempdir().expect("dbdir");
+    let mut store = Store::open(&db.path().join("g.db")).expect("open");
+    let rust = RustLanguage::new().expect("rust");
+    index(root, &mut store, &rust).expect("initial index");
+    let target = store
+        .symbols_matching("scanbug.Target")
+        .expect("match")
+        .pop()
+        .expect("target sym");
+    let before = impact(&store, target.id, &ImpactOptions::default()).expect("impact");
+    assert!(
+        !before
+            .reasons
+            .iter()
+            .any(|r| r.reason == CompletenessReason::ParseSkippedFiles),
+        "baseline should not be parse-skipped: {:?}",
+        before.reasons
+    );
+
+    let mut heavy = String::from("package p\n\nfunc Caller() int {\n");
+    heavy.push_str("if x == 0 { return Target() }\n");
+    for i in 1..120 {
+        heavy.push_str(&format!("else if x == {i} {{ return Target() }}\n"));
+    }
+    heavy.push_str("return Target()\n}\n");
+    fs::write(root.join("caller.go"), heavy).expect("write heavy caller");
+
+    phantom_fractal_lang_go::with_test_scan_limits(32, 131_072, || {
+        index(root, &mut store, &rust).expect("reindex after budget caller");
+    });
+    assert!(
+        store.source_skipped().expect("skipped").unwrap_or(0) >= 1,
+        "expected parse-skipped count after budget reindex"
+    );
+    let target = store
+        .symbols_matching("scanbug.Target")
+        .expect("match")
+        .pop()
+        .expect("target sym after reindex");
+    let imp = impact(&store, target.id, &ImpactOptions::default()).expect("impact");
+    assert!(!imp.exact, "impact must not claim exact: {:?}", imp.reasons);
+    assert!(
+        imp.reasons
+            .iter()
+            .any(|r| r.reason == CompletenessReason::ParseSkippedFiles),
+        "expected parse_skipped_files: {:?}",
+        imp.reasons
+    );
+}

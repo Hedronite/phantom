@@ -360,10 +360,12 @@ impl Store {
         mtime_ns: i64,
         language: &impl Language,
     ) -> Result<(), StoreError> {
-        let extract = match language.extract(source) {
-            Err(ExtractError::ScanBudgetExceeded) => phantom_fractal_lang::Extract::default(),
+        let (extract, budget_skip) = match language.extract(source) {
+            Err(ExtractError::ScanBudgetExceeded) => {
+                (phantom_fractal_lang::Extract::default(), true)
+            }
             Err(other) => return Err(StoreError::Extract(other)),
-            Ok(parsed) => parsed,
+            Ok(parsed) => (parsed, false),
         };
         rows::replace_extract(
             &mut self.conn,
@@ -372,7 +374,11 @@ impl Store {
             mtime_ns,
             language.name(),
             &extract,
-        )
+        )?;
+        if budget_skip {
+            self.add_source_skipped(1)?;
+        }
+        Ok(())
     }
 
     /// Deletes the rows stored for `path` and the file row, with every

@@ -1376,6 +1376,7 @@ version = "0.0.0"
 name = "phantom-fractal-lang-go"
 version = "0.0.0"
 dependencies = [
+ "phantom-fractal-analyze",
  "phantom-fractal-extract",
  "phantom-fractal-lang",
  "phantom-fractal-lang-rust",
