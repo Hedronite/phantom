@@ -46,7 +46,9 @@ impl Language for GoLanguage {
         let src = source.as_bytes();
         let mut out = Extract::default();
         let decls = items::collect_top_level(tree.root_node(), src, &mut out);
-        scan::scan_bodies(&decls, src, &mut out);
+        if scan::scan_bodies(&decls, src, &mut out) {
+            return Err(ExtractError::Parse);
+        }
         Ok(out)
     }
 }

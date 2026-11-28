@@ -1450,13 +1450,68 @@ fn deep_paren_concat_index_does_not_stack_overflow() {
     assert!(lang.extract(&concat).is_ok());
 }
 
-#[test]
-fn f1_else_if_chain_extract_does_not_stack_overflow() {
-    let mut src = String::from("package p\nfunc F() {\nif false {\n}\n");
-    for _ in 0..24_000 {
-        src.push_str("else if false {\n}\n");
+fn build_conditional_else_if_chain(with_calls: bool, links: usize) -> String {
+    let mut lines = vec![
+        "package p".to_owned(),
+        "func F(x int) int {".to_owned(),
+        "if x == 0 {".to_owned(),
+        "\treturn 0".to_owned(),
+    ];
+    for i in 1..links {
+        if with_calls {
+            lines.push(format!("}} else if f(x) == {i} {{"));
+            lines.push(format!("\treturn g({i})"));
+        } else {
+            lines.push(format!("}} else if x == {i} {{"));
+            lines.push(format!("\treturn {i}"));
+        }
     }
-    src.push_str("}\n");
+    lines.push("}".to_owned());
+    lines.push("return -1".to_owned());
+    lines.push("}".to_owned());
+    lines.join("\n")
+}
+
+#[test]
+fn f1_conditional_else_if_with_returns_extracts() {
+    let src = build_conditional_else_if_chain(false, 24_000);
+    assert!(GoLanguage::new().extract(&src).is_ok());
+}
+
+#[test]
+fn f1_conditional_else_if_with_calls_extracts_f_and_g() {
+    let src = format!(
+        "package p\nfunc f(int) int {{ return 0 }}\nfunc g(int) int {{ return 1 }}\n{}",
+        build_conditional_else_if_chain(true, 24_000)
+    );
+    let ext = GoLanguage::new().extract(&src).expect("extract");
+    assert!(
+        ext.refs
+            .iter()
+            .any(|r| r.kind == RefKind::Call && r.text == "f")
+    );
+    assert!(
+        ext.refs
+            .iter()
+            .any(|r| r.kind == RefKind::Call && r.text == "g")
+    );
+}
+
+#[test]
+fn f1_mixed_parens_in_conditions_inside_blocks_extracts() {
+    let mut src = String::from("package p\nfunc F() int {\n");
+    for i in 0..128 {
+        src.push_str(&format!("if (((({i})))) == {i} {{\n\treturn {i}\n}} else "));
+    }
+    src.push_str("{\n");
+    for _ in 0..8_192 {
+        src.push('{');
+    }
+    src.push_str("return 0\n");
+    for _ in 0..8_192 {
+        src.push('}');
+    }
+    src.push_str("\n}\nreturn -1\n}\n");
     assert!(GoLanguage::new().extract(&src).is_ok());
 }
 
@@ -1487,11 +1542,7 @@ fn f1_full_megabyte_shapes_extract() {
         (0..160_000).map(|_| "\"a\" + ").collect::<String>() + "\"a\""
     );
     assert!(lang.extract(&concat).is_ok());
-    let mut else_if = String::from("package p\nfunc F() {\nif false {\n}\n");
-    for _ in 0..24_000 {
-        else_if.push_str("else if false {\n}\n");
-    }
-    else_if.push_str("}\n");
+    let else_if = build_conditional_else_if_chain(false, 24_000);
     assert!(lang.extract(&else_if).is_ok());
     let mut blocks = String::from("package p\nfunc G() int {\n");
     for _ in 0..300_000 {
