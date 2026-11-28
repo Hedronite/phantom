@@ -36,6 +36,10 @@ struct ExtractedSources {
     parse_errors: u64,
 }
 
+fn note_extract_parse_skip(out: &mut ExtractedSources) {
+    out.parse_errors += 1;
+}
+
 pub(crate) fn rebuild_with(
     manifests: &[ManifestRead],
     stamp: &Stamp,
@@ -50,16 +54,12 @@ pub(crate) fn rebuild_with(
     let rust_manifests = cargo_manifests(&manifest_files);
     let input = resolve_input(store, &rust_manifests)?;
     let resolved = resolve_drivers(registry, &driver_targets, &input);
-    let skipped = stamp
-        .source_skipped
-        .saturating_add(extracted.parse_errors)
-        .max(store.source_skipped()?.unwrap_or(0));
     persist_resolved(
         store,
         &resolved,
         prefilter,
         stamp.fingerprint,
-        skipped,
+        stamp.source_skipped.saturating_add(extracted.parse_errors),
     )?;
     Ok(GraphReport {
         modules: graph.modules.len(),
@@ -191,11 +191,11 @@ fn parse_kept_text(
     out: &mut ExtractedSources,
 ) -> Result<Extract, IndexError> {
     if lang.has_parse_errors(text) {
-        out.parse_errors += 1;
+        note_extract_parse_skip(out);
     }
     let extract = match lang.extract(text) {
         Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded) => {
-            out.parse_errors += 1;
+            note_extract_parse_skip(out);
             phantom_fractal_lang::Extract::default()
         }
         Err(other) => return Err(StoreError::Extract(other).into()),
