@@ -1625,14 +1625,9 @@ fn f1_scan_backstop_indexes_with_parse_skipped_count() {
     let db = tempfile::tempdir().expect("dbdir");
     let mut store = Store::open(&db.path().join("g.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    unsafe {
-        std::env::set_var("PHANTOM_GO_SCAN_MAX_VISITS", "32");
-    }
-    let report = index(root.path(), &mut store, &rust).expect("index rc 0 under scan backstop");
-    unsafe {
-        std::env::remove_var("PHANTOM_GO_SCAN_MAX_VISITS");
-    }
-    let _report = report;
+    let _report = phantom_fractal_lang_go::with_test_scan_limits(32, 131_072, || {
+        index(root.path(), &mut store, &rust).expect("index rc 0 under scan backstop")
+    });
     let skipped = store.source_skipped().expect("skipped").unwrap_or(0);
     assert!(skipped >= 1, "expected source_skipped >= 1, got {skipped}");
 }

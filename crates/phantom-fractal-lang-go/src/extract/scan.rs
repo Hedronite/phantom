@@ -51,7 +51,32 @@ pub(crate) struct ScanLimits {
     max_stack_depth: usize,
 }
 
+std::thread_local! {
+    static TEST_SCAN_LIMITS: std::cell::Cell<Option<ScanLimits>> = const { std::cell::Cell::new(None) };
+}
+
+/// Overrides scan limits on the current thread only (integration tests; avoids env races).
+pub fn with_test_scan_limits<R>(
+    max_visits: usize,
+    max_stack_depth: usize,
+    run: impl FnOnce() -> R,
+) -> R {
+    let limits = ScanLimits {
+        max_visits,
+        max_stack_depth,
+    };
+    TEST_SCAN_LIMITS.with(|cell| {
+        let previous = cell.replace(Some(limits));
+        let out = run();
+        cell.set(previous);
+        out
+    })
+}
+
 fn default_scan_limits() -> ScanLimits {
+    if let Some(limits) = TEST_SCAN_LIMITS.with(|cell| cell.get()) {
+        return limits;
+    }
     ScanLimits {
         max_visits: std::env::var("PHANTOM_GO_SCAN_MAX_VISITS")
             .ok()

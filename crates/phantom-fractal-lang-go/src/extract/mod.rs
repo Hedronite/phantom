@@ -9,6 +9,7 @@ use tree_sitter::{Node, Parser};
 
 pub(crate) use detail::bare_type_name;
 pub use items::{LinknameDirective, default_import_qualifier, parse_linknames};
+pub use scan::with_test_scan_limits;
 
 /// Go language parser and extractor backed by `tree-sitter-go`.
 #[derive(Debug, Default, Clone, Copy)]

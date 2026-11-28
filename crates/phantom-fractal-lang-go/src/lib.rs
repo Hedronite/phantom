@@ -6,5 +6,6 @@ pub mod extract;
 pub mod go_mod;
 pub mod resolve;
 
+pub use extract::with_test_scan_limits;
 pub use extract::{GoLanguage, LinknameDirective, parse_linknames};
 pub use resolve::GoResolver;
