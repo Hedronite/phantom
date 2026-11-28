@@ -54,7 +54,13 @@ pub(crate) fn rebuild_with(
         .source_skipped
         .saturating_add(extracted.parse_errors)
         .max(store.source_skipped()?.unwrap_or(0));
-    persist_resolved(store, &resolved, prefilter, stamp.fingerprint, skipped)?;
+    persist_resolved(
+        store,
+        &resolved,
+        prefilter,
+        stamp.fingerprint,
+        skipped,
+    )?;
     Ok(GraphReport {
         modules: graph.modules.len(),
         orphans: graph.orphans,

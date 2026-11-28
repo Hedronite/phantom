@@ -960,6 +960,55 @@ fn source_skipped_mirrors_rs_skipped_meta_key() {
     assert_eq!(store.rs_skipped().expect("compat"), Some(11));
 }
 
+struct ScanBudgetOnlyLang;
+
+impl phantom_fractal_lang::Language for ScanBudgetOnlyLang {
+    fn name(&self) -> &'static str {
+        "go"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["go"]
+    }
+    fn qualifier_separator(&self) -> &'static str {
+        "."
+    }
+    fn extract(
+        &self,
+        _source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded)
+    }
+}
+
+#[test]
+fn add_source_skipped_noops_on_zero_and_increments_meta() {
+    let db = TempDb::new("addskip");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    store.add_source_skipped(0).expect("zero delta");
+    assert_eq!(store.source_skipped().expect("unset"), None);
+    store.add_source_skipped(2).expect("add");
+    assert_eq!(store.source_skipped().expect("two"), Some(2));
+    store.add_source_skipped(1).expect("add again");
+    assert_eq!(store.source_skipped().expect("three"), Some(3));
+}
+
+#[test]
+fn put_source_scan_budget_records_source_skipped() {
+    let db = TempDb::new("putskip");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let lang = ScanBudgetOnlyLang;
+    store
+        .put_source("pkg/a.go", "package p\n", 0, &lang)
+        .expect("put");
+    assert_eq!(store.source_skipped().expect("one"), Some(1));
+    store
+        .put_source("pkg/b.go", "package p\n", 1, &lang)
+        .expect("put");
+    assert_eq!(store.source_skipped().expect("two"), Some(2));
+}
+
 #[test]
 fn multi_file_go_package_populates_file_and_symbol_module_ids_and_display() {
     use phantom_fractal_lang::{
