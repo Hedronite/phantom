@@ -287,8 +287,12 @@ fn scan_expr_node<'t>(
         "call_expression" => scan_call_expr(node, env, ctx, runner),
         "selector_expression" => scan_value_selector(node, env, ctx, runner),
         "identifier" => record_ident_value_ref(node, env, ctx),
-        "binary_expression" if is_plus_chain(node, ctx.src) => {
-            scan_plus_chain(node, env, ctx, runner)
+        "binary_expression" => {
+            if is_plus_chain(node, ctx.src) {
+                scan_plus_chain(node, env, ctx, runner);
+            } else {
+                scan_wrapped_or_children(node, kind, env, ctx, runner);
+            }
         }
         _ => scan_wrapped_or_children(node, kind, env, ctx, runner),
     }
@@ -995,6 +999,19 @@ mod peel_tests {
         }
         visit(root, &mut best);
         best
+    }
+
+    #[test]
+    fn equality_binary_still_records_calls() {
+        let lang = GoLanguage::new();
+        let ext = lang
+            .extract("package p\nfunc F() bool { return (1 == 2) && callee() }\n")
+            .unwrap();
+        assert!(
+            ext.refs
+                .iter()
+                .any(|r| r.kind == RefKind::Call && r.text == "callee")
+        );
     }
 
     #[test]
