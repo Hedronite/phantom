@@ -185,12 +185,7 @@ fn is_block_scope_kind(kind: &str) -> bool {
     )
 }
 
-fn dispatch_node<'t>(
-    node: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn dispatch_node<'t>(node: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     let kind = node.kind();
     if is_block_scope_kind(kind) {
         let mark = env.checkpoint();
@@ -204,13 +199,7 @@ fn dispatch_node<'t>(
     scan_expr_node(node, kind, env, ctx, runner);
 }
 
-fn scan_stmt_node<'t>(
-    node: Node<'t>,
-    kind: &str,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) -> bool {
+fn scan_stmt_node<'t>(node: Node<'t>, kind: &str, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) -> bool {
     match kind {
         "func_literal" => scan_func_literal(node, env, ctx, runner),
         "short_var_declaration" => scan_short_var_decl(node, env, ctx, runner),
@@ -235,20 +224,12 @@ fn scan_var_or_range_stmt<'t>(
     true
 }
 
-fn scan_expr_node<'t>(
-    node: Node<'t>,
-    kind: &str,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_expr_node<'t>(node: Node<'t>, kind: &str, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     match kind {
         "call_expression" => scan_call_expr(node, env, ctx, runner),
         "selector_expression" => scan_value_selector(node, env, ctx, runner),
         "identifier" => record_ident_value_ref(node, env, ctx),
-        "binary_expression" if is_plus_chain(node, ctx.src) => {
-            scan_plus_chain(node, env, ctx, runner)
-        }
+        "binary_expression" if is_plus_chain(node, ctx.src) => scan_plus_chain(node, env, ctx, runner),
         _ => scan_wrapped_or_children(node, kind, env, ctx, runner),
     }
 }
@@ -262,12 +243,7 @@ fn is_plus_binary(node: Node<'_>, src: &[u8]) -> bool {
     node.kind() == "binary_expression" && is_plus_chain(node, src)
 }
 
-fn scan_plus_chain<'t>(
-    mut node: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_plus_chain<'t>(mut node: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     loop {
         if !is_plus_binary(node, ctx.src) {
             schedule_visit(runner, node);
@@ -291,13 +267,7 @@ fn scan_plus_chain<'t>(
     }
 }
 
-fn scan_wrapped_or_children<'t>(
-    node: Node<'t>,
-    kind: &str,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_wrapped_or_children<'t>(node: Node<'t>, kind: &str, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     if kind == "keyed_element" {
         scan_field_only(node, "value", env, ctx, runner);
     } else if kind == "parenthesized_expression" {
@@ -345,33 +315,17 @@ fn peel_single_child_blocks(mut cur: Node<'_>) -> Node<'_> {
     cur
 }
 
-fn scan_children<'t>(
-    node: Node<'t>,
-    _env: &mut ScopeEnv,
-    _ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_children<'t>(node: Node<'t>, _env: &mut ScopeEnv, _ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     schedule_children(node, runner);
 }
 
-fn scan_field_only<'t>(
-    node: Node<'t>,
-    field: &str,
-    _env: &mut ScopeEnv,
-    _ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_field_only<'t>(node: Node<'t>, field: &str, _env: &mut ScopeEnv, _ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     if let Some(child) = node.child_by_field_name(field) {
         schedule_visit(runner, child);
     }
 }
 
-fn scan_func_literal<'t>(
-    node: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_func_literal<'t>(node: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     let mark = env.checkpoint();
     if let Some(params) = node.child_by_field_name("parameters") {
         let mut pairs = Vec::new();
@@ -384,12 +338,7 @@ fn scan_func_literal<'t>(
     scan_field_only(node, "body", env, ctx, runner);
 }
 
-fn scan_assignment<'t>(
-    node: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_assignment<'t>(node: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     scan_field_only(node, "right", env, ctx, runner);
     if let Some(left) = node.child_by_field_name("left") {
         let mut cursor = left.walk();
@@ -401,12 +350,7 @@ fn scan_assignment<'t>(
     }
 }
 
-fn scan_short_var_decl<'t>(
-    node: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_short_var_decl<'t>(node: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     scan_field_only(node, "right", env, ctx, runner);
     let Some(left) = node.child_by_field_name("left") else {
         return;
@@ -419,12 +363,7 @@ fn scan_short_var_decl<'t>(
     bind_exprs(&lhs_names, &rhs_exprs, env, ctx);
 }
 
-fn scan_local_spec<'t>(
-    node: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_local_spec<'t>(node: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     scan_field_only(node, "value", env, ctx, runner);
     let explicit = node
         .child_by_field_name("type")
@@ -447,12 +386,7 @@ fn scan_local_spec<'t>(
     }
 }
 
-fn scan_range_clause<'t>(
-    node: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_range_clause<'t>(node: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     scan_field_only(node, "right", env, ctx, runner);
     let elem_hint = node
         .child_by_field_name("right")
@@ -497,24 +431,14 @@ fn collect_expr_list(node: Node<'_>) -> Vec<Node<'_>> {
     node.children(&mut cur).filter(|c| c.is_named()).collect()
 }
 
-fn scan_call_expr<'t>(
-    call: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_call_expr<'t>(call: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     if let Some(callee) = call.child_by_field_name("function") {
         scan_call_callee(callee, env, ctx, runner);
     }
     scan_field_only(call, "arguments", env, ctx, runner);
 }
 
-fn scan_call_callee<'t>(
-    callee: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_call_callee<'t>(callee: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     match callee.kind() {
         "identifier" => record_ident_call(callee, env, ctx),
         "selector_expression" => scan_call_selector(callee, env, ctx, runner),
@@ -522,12 +446,7 @@ fn scan_call_callee<'t>(
     }
 }
 
-fn scan_other_callee<'t>(
-    callee: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_other_callee<'t>(callee: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     if callee.kind() == "func_literal" {
         scan_func_literal(callee, env, ctx, runner);
     } else if callee.kind() == "index_expression" {
@@ -551,12 +470,7 @@ fn record_ident_call(callee: Node<'_>, env: &ScopeEnv, ctx: &mut ScanCtx<'_>) {
     });
 }
 
-fn scan_indexed_callee<'t>(
-    callee: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_indexed_callee<'t>(callee: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     if let Some(op) = callee.child_by_field_name("operand")
         && let Some((text, last)) = static_callable_name(op, env, ctx)
     {
@@ -610,12 +524,7 @@ fn imported_selector_name(
     Some((format!("{pkg_name}.{fn_name}"), fn_name))
 }
 
-fn scan_call_selector<'t>(
-    sel: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_call_selector<'t>(sel: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     if let Some((text, last)) = imported_selector_name(sel, env, ctx) {
         ctx.out.refs.push(Reference {
             kind: RefKind::Call,
@@ -657,12 +566,7 @@ fn scan_call_selector<'t>(
     }
 }
 
-fn scan_value_selector<'t>(
-    sel: Node<'t>,
-    env: &mut ScopeEnv,
-    ctx: &mut ScanCtx<'t>,
-    runner: &mut ScanRunner<'t>,
-) {
+fn scan_value_selector<'t>(sel: Node<'t>, env: &mut ScopeEnv, ctx: &mut ScanCtx<'t>, runner: &mut ScanRunner<'t>) {
     let (Some(operand), Some(field)) = (
         sel.child_by_field_name("operand"),
         sel.child_by_field_name("field"),
@@ -887,8 +791,8 @@ fn infer_method_return_hint(
 #[cfg(test)]
 mod peel_tests {
     use super::*;
-    use crate::GoLanguage;
     use crate::extract::items;
+    use crate::GoLanguage;
     use phantom_fractal_lang::{Extract, Language, RefKind};
     use tree_sitter::{Node, Parser, Tree};
 
@@ -1086,6 +990,102 @@ mod peel_tests {
         );
     }
 
+    fn elseif_chain_body(n: usize) -> String {
+        let mut src = String::from("package p\nfunc F() int {\nif x == 0 { return 0 }\n");
+        for i in 1..n {
+            src.push_str(&format!("else if x == {i} {{ return {i} }}\n"));
+        }
+        src.push_str("return -1\n}\n");
+        src
+    }
+
+    fn scan_exceeded_for_limits(src: &str, limits: ScanLimits) -> bool {
+        let tree = parse_go(src);
+        let mut out = Extract::default();
+        let decls = items::collect_top_level(tree.root_node(), src.as_bytes(), &mut out);
+        scan_bodies_with_limits(&decls, src.as_bytes(), &mut out, limits)
+    }
+
+    fn scan_exceeded_for_budget(src: &str, max_visits: usize) -> bool {
+        scan_exceeded_for_limits(
+            src,
+            ScanLimits {
+                max_visits,
+                max_stack_depth: 131_072,
+            },
+        )
+    }
+
+    fn nested_if_stack_stressor() -> String {
+        let mut src = String::from("package p\nfunc F() int {\n");
+        for i in 0..24 {
+            src.push_str(&format!("if x == {i} {{ return {i}\n"));
+        }
+        for _ in 0..24 {
+            src.push('}');
+        }
+        src.push_str("\nreturn -1\n}\n");
+        src
+    }
+
+    #[test]
+    fn scan_stack_backstop_is_strictly_greater_than_budget() {
+        let src = nested_if_stack_stressor();
+        let mut lo = 1usize;
+        let mut hi = 512usize;
+        let mut sufficient = hi;
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            if scan_exceeded_for_limits(
+                &src,
+                ScanLimits {
+                    max_visits: 8_388_608,
+                    max_stack_depth: mid,
+                },
+            ) {
+                lo = mid + 1;
+            } else {
+                sufficient = mid;
+                hi = mid - 1;
+            }
+        }
+        assert!(sufficient < 512, "expected a finite stack budget");
+        assert!(!scan_exceeded_for_limits(
+            &src,
+            ScanLimits {
+                max_visits: 8_388_608,
+                max_stack_depth: sufficient,
+            },
+        ));
+        assert!(scan_exceeded_for_limits(
+            &src,
+            ScanLimits {
+                max_visits: 8_388_608,
+                max_stack_depth: sufficient - 1,
+            },
+        ));
+    }
+
+    #[test]
+    fn scan_visit_backstop_is_strictly_greater_than_budget() {
+        let src = elseif_chain_body(12);
+        let mut lo = 1usize;
+        let mut hi = 4096usize;
+        let mut sufficient = hi;
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            if scan_exceeded_for_budget(&src, mid) {
+                lo = mid + 1;
+            } else {
+                sufficient = mid;
+                hi = mid - 1;
+            }
+        }
+        assert!(sufficient < 4096, "expected a finite visit budget");
+        assert!(!scan_exceeded_for_budget(&src, sufficient));
+        assert!(scan_exceeded_for_budget(&src, sufficient - 1));
+    }
+
     #[test]
     fn scan_visit_backstop_trips_under_tight_budget() {
         let mut src = String::from("package p\nfunc F() int {\nif x == 0 { return 0 }\n");
@@ -1135,9 +1135,8 @@ mod peel_tests {
 
     #[test]
     fn scan_any_depth_true_when_later_body_trips() {
-        let mut src = String::from(
-            "package p\nfunc Ok() int { return 1 }\nfunc Bad() int {\nif x == 0 { return 0 }\n",
-        );
+        let mut src =
+            String::from("package p\nfunc Ok() int { return 1 }\nfunc Bad() int {\nif x == 0 { return 0 }\n");
         for i in 1..80 {
             src.push_str(&format!("else if x == {i} {{ return {i} }}\n"));
         }
