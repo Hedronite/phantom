@@ -47,7 +47,7 @@ impl Language for GoLanguage {
         let mut out = Extract::default();
         let decls = items::collect_top_level(tree.root_node(), src, &mut out);
         if scan::scan_bodies(&decls, src, &mut out) {
-            return Err(ExtractError::Parse);
+            return Err(ExtractError::ScanBudgetExceeded);
         }
         Ok(out)
     }

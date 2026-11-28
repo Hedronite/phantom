@@ -1583,3 +1583,56 @@ fn structural_impl_links_cap_at_budget() {
         .count();
     assert!(impls <= 8_192, "structural impl count {impls}");
 }
+
+#[test]
+fn f1_concat_indexes_via_store_index_path() {
+    use std::fs;
+
+    use phantom_fractal_extract::index;
+    use phantom_fractal_lang_rust::RustLanguage;
+    use phantom_fractal_store::Store;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let root = root.path();
+    fs::write(root.join("go.mod"), "module f1concat\n\ngo 1.26\n").expect("gomod");
+    let concat = format!(
+        "package p\nvar s = {}\n",
+        (0..160_000).map(|_| "\"a\" + ").collect::<String>() + "\"a\""
+    );
+    fs::write(root.join("big.go"), concat).expect("write");
+    let db = tempfile::tempdir().expect("dbdir");
+    let mut store = Store::open(&db.path().join("g.db")).expect("open");
+    let rust = RustLanguage::new().expect("rust");
+    index(root, &mut store, &rust).expect("index path must succeed for 160k concat");
+}
+
+#[test]
+fn f1_scan_backstop_indexes_with_parse_skipped_count() {
+    use std::fs;
+
+    use phantom_fractal_extract::index;
+    use phantom_fractal_lang_rust::RustLanguage;
+    use phantom_fractal_store::Store;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    fs::write(root.path().join("go.mod"), "module f1back\n\ngo 1.26\n").expect("gomod");
+    let mut src = String::from("package p\nfunc F() int {\nif x == 0 { return 0 }\n");
+    for i in 1..120 {
+        src.push_str(&format!("else if x == {i} {{ return {i} }}\n"));
+    }
+    src.push_str("return -1\n}\n");
+    fs::write(root.path().join("big.go"), src).expect("write");
+    let db = tempfile::tempdir().expect("dbdir");
+    let mut store = Store::open(&db.path().join("g.db")).expect("open");
+    let rust = RustLanguage::new().expect("rust");
+    unsafe {
+        std::env::set_var("PHANTOM_GO_SCAN_MAX_VISITS", "32");
+    }
+    let report = index(root.path(), &mut store, &rust).expect("index rc 0 under scan backstop");
+    unsafe {
+        std::env::remove_var("PHANTOM_GO_SCAN_MAX_VISITS");
+    }
+    let _report = report;
+    let skipped = store.source_skipped().expect("skipped").unwrap_or(0);
+    assert!(skipped >= 1, "expected source_skipped >= 1, got {skipped}");
+}

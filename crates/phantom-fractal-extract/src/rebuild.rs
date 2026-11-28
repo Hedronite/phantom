@@ -189,7 +189,14 @@ fn parse_kept_text(
     if lang.has_parse_errors(text) {
         out.parse_errors += 1;
     }
-    let extract = lang.extract(text).map_err(StoreError::Extract)?;
+    let extract = match lang.extract(text) {
+        Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded) => {
+            out.parse_errors += 1;
+            phantom_fractal_lang::Extract::default()
+        }
+        Err(other) => return Err(StoreError::Extract(other).into()),
+        Ok(parsed) => parsed,
+    };
     if is_stored_text(store, path, text)? {
         out.own_tests
             .push((path.to_owned(), own_test_flags(&extract)));

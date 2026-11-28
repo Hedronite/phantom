@@ -360,7 +360,11 @@ impl Store {
         mtime_ns: i64,
         language: &impl Language,
     ) -> Result<(), StoreError> {
-        let extract = language.extract(source).map_err(StoreError::Extract)?;
+        let extract = match language.extract(source) {
+            Err(ExtractError::ScanBudgetExceeded) => phantom_fractal_lang::Extract::default(),
+            Err(other) => return Err(StoreError::Extract(other)),
+            Ok(parsed) => parsed,
+        };
         rows::replace_extract(
             &mut self.conn,
             path,
