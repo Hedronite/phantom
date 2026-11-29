@@ -36,7 +36,7 @@ nu phantom.nu impact NAME [--depth 1..5] [--limit N] [--no-tests]   # what break
 nu phantom.nu diff-impact [--against REF]               # what my uncommitted change reaches
 nu phantom.nu path FROM TO               # how does A reach B
 nu phantom.nu cochange FILE [--limit N]  # what changes in the same commits as FILE: raw counts over every tracked file, docs and manifests too
-nu phantom.nu cochange --rust FILE [--limit N] [--min-lift X]   # which indexed Rust files tend to change with FILE: decay-weighted, lift-filtered, not counts
+nu phantom.nu cochange --rust FILE [--limit N] [--min-lift X]   # which indexed source files (Rust and Go) tend to change with FILE: decay-weighted, lift-filtered, not counts
 nu phantom.nu map [--budget 1500] [--focus PATH]...     # orient: ranked files and their symbols, fitted to a budget
 nu phantom.nu rank [--files] [--limit 20] [--focus PATH]...
 nu phantom.nu show NAME [--source]       # one symbol: signature, docs, members, grouped callers and callees
