@@ -398,6 +398,8 @@ pub enum ExtractError {
     Grammar(String),
     /// The parser returned no tree.
     Parse,
+    /// Body scan exceeded its explicit visit or stack budget.
+    ScanBudgetExceeded,
 }
 
 impl fmt::Display for ExtractError {
@@ -405,6 +407,7 @@ impl fmt::Display for ExtractError {
         match self {
             Self::Grammar(detail) => write!(f, "grammar failed to load: {detail}"),
             Self::Parse => f.write_str("parser returned no tree"),
+            Self::ScanBudgetExceeded => f.write_str("scan budget exceeded"),
         }
     }
 }
@@ -439,5 +442,9 @@ mod tests {
         let grammar = ExtractError::Grammar("bad query".to_owned());
         assert_eq!(grammar.to_string(), "grammar failed to load: bad query");
         assert_eq!(ExtractError::Parse.to_string(), "parser returned no tree");
+        assert_eq!(
+            ExtractError::ScanBudgetExceeded.to_string(),
+            "scan budget exceeded"
+        );
     }
 }

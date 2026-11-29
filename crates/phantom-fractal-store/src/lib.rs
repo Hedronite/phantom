@@ -53,7 +53,7 @@ pub const PRODUCER: &str = "phantom-fractal";
 
 /// Schema this binary creates and will open. A higher `meta.schema_version`
 /// is refused.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Open failure, or a write that could not be stored.
 #[derive(Debug)]
@@ -348,6 +348,22 @@ impl Store {
         Ok(true)
     }
 
+    /// The extract for `source`, or an empty one flagged as a skipped source
+    /// when the body scan exceeded its budget. Any other extract error is
+    /// returned to the caller.
+    fn extract_or_skip(
+        language: &impl Language,
+        source: &str,
+    ) -> Result<(phantom_fractal_lang::Extract, bool), StoreError> {
+        match language.extract(source) {
+            Ok(extract) => Ok((extract, false)),
+            Err(ExtractError::ScanBudgetExceeded) => {
+                Ok((phantom_fractal_lang::Extract::default(), true))
+            }
+            Err(other) => Err(StoreError::Extract(other)),
+        }
+    }
+
     /// Extracts `source` with `language` and **replaces** the rows stored
     /// for `path` in one transaction: the file row, its symbols, its use
     /// and call refs, methods as symbols of kind `method`, and every edge
@@ -360,7 +376,10 @@ impl Store {
         mtime_ns: i64,
         language: &impl Language,
     ) -> Result<(), StoreError> {
-        let extract = language.extract(source).map_err(StoreError::Extract)?;
+        let (extract, budget_skip) = Self::extract_or_skip(language, source)?;
+        // Count before replacing rows: a kill between the two leaves an
+        // over-count, never a skipped file with no skip recorded.
+        self.add_source_skipped(u64::from(budget_skip))?;
         rows::replace_extract(
             &mut self.conn,
             path,

@@ -208,6 +208,10 @@ fn every_writer_answers_when_a_table_is_missing() {
 
 /// A SQLite file that is not one of ours: a table, no stamp.
 fn foreign_database(path: &std::path::Path) {
+    // A temp path can be reused by a later run (the process id and the
+    // counter restart), and this sibling file is not the one `TempDb`
+    // removes, so start from no file.
+    let _ = std::fs::remove_file(path);
     let conn = rusqlite::Connection::open(path).expect("raw sqlite");
     conn.execute_batch("CREATE TABLE not_ours(x TEXT);")
         .expect("table");
