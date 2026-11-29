@@ -59,7 +59,7 @@ const DISPLAY_SHAPES = [
 ]
 
 const COUNT_NOTE = "raw counts: for every tracked file, the non-merge commits it shares with FILE in the scanned window, no decay and no lift floor; commits over scope.bulk_skip files are skipped and counted in scan.skipped_bulk; history, not dependency"
-const RUST_NOTE = "--rust: indexed Rust files only, decay-weighted (90 days) and lift-filtered; together_decayed is a weight, not a commit count; for raw counts over every tracked file, drop --rust"
+const RUST_NOTE = "--rust: indexed Rust and Go files only, decay-weighted (90 days) and lift-filtered; together_decayed is a weight, not a commit count; for raw counts over every tracked file, drop --rust"
 
 # The most a `--limit` lists.
 const LIMIT_CAP = 100
@@ -82,7 +82,7 @@ const HELP = {
     { usage: "diff-impact [--against REF]", answers: "what the uncommitted change reaches" }
     { usage: "path FROM TO", answers: "how A reaches B" }
     { usage: "cochange FILE [--limit N]", answers: "which tracked files change in the same commits: raw counts" }
-    { usage: "cochange --rust FILE [--limit N] [--min-lift X]", answers: "which Rust files tend to move with FILE: weights" }
+    { usage: "cochange --rust FILE [--limit N] [--min-lift X]", answers: "which indexed Rust and Go files tend to move with FILE: weights" }
     { usage: "map [--budget N] [--focus PATH]", answers: "orient: ranked files and their symbols" }
     { usage: "rank [--files] [--limit N] [--focus PATH]", answers: "the most central symbols or files" }
     { usage: "show NAME [--source]", answers: "one symbol with its callers and callees" }
@@ -691,7 +691,7 @@ def --wrapped "main path" [...args: string] {
 }
 
 # Raw counts by default (`--count` says so explicitly); `--rust` is the
-# decayed, lift-filtered mode over indexed Rust files.
+# decayed, lift-filtered mode over indexed source files (Rust and Go).
 def --wrapped "main cochange" [...args: string] {
   let line = "cochange [--count | --rust] [--limit N] [--min-lift X (with --rust)] [--repo R] FILE"
   let p = (parse-args "cochange" $line $args ["--count" "--rust"] ["--limit" "--min-lift" "--repo"])
