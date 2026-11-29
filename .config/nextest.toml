@@ -27,6 +27,11 @@ exclusive-fs = { max-threads = 1 }
 [[profile.ci.overrides]]
 filter = 'binary(hint_bound) & test(=a_20000_statement_function_keeps_the_walk_bounded)'
 slow-timeout = { period = "30s", terminate-after = 2 }
+# The Go scan-budget test indexes five ~1 MB Go trees, four of them through
+# the real binary, so it passes 10 s under coverage on a quiet box.
+[[profile.ci.overrides]]
+filter = 'binary(go_scan_budget_impact)'
+slow-timeout = { period = "10s", terminate-after = 6 }
 
 # A wall-clock assert, flaky on shared macOS runners: retry it in ci only.
 [[profile.ci.overrides]]
