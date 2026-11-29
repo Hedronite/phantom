@@ -2,6 +2,12 @@
 //! GoLanguage extraction, and GoResolver Tiers 1-3.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
+
+use phantom_fractal_analyze::{CompletenessReason, Impact, ImpactOptions, impact};
+use phantom_fractal_extract::index;
+use phantom_fractal_lang_rust::RustLanguage;
+use phantom_fractal_store::Store;
 
 use phantom_fractal_lang::{
     CallRef, Graph, Id, Language, LinkKind, Module, Reason, RefKind, ResolveInput, Resolver,
@@ -1700,6 +1706,129 @@ fn f1_scan_budget_caller_reindex_marks_target_impact_inexact() {
             .iter()
             .any(|r| r.reason == CompletenessReason::ParseSkippedFiles),
         "expected parse_skipped_files: {:?}",
+        imp.reasons
+    );
+}
+
+/// Index one-file Go module `b40` and return the store with its temp dirs held.
+fn index_b40(files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, Store) {
+    let root = tempfile::tempdir().expect("tempdir");
+    fs::write(root.path().join("go.mod"), "module b40\n\ngo 1.26\n").expect("gomod");
+    for (path, text) in files {
+        fs::write(root.path().join(path), text).expect("write");
+    }
+    let db = tempfile::tempdir().expect("dbdir");
+    let mut store = Store::open(&db.path().join("g.db")).expect("open");
+    let rust = RustLanguage::new().expect("rust");
+    index(root.path(), &mut store, &rust).expect("index");
+    (root, db, store)
+}
+
+/// `impact` of the symbol `name` names.
+fn impact_b40(store: &Store, name: &str) -> Impact {
+    let target = store
+        .symbols_matching(name)
+        .expect("match")
+        .pop()
+        .expect("symbol");
+    impact(store, target.id, &ImpactOptions::default()).expect("impact")
+}
+
+fn has_reason(imp: &Impact, reason: CompletenessReason) -> bool {
+    imp.reasons.iter().any(|row| row.reason == reason)
+}
+
+fn caller_names(imp: &Impact) -> Vec<String> {
+    imp.groups
+        .iter()
+        .flat_map(|group| group.hits.iter())
+        .map(|hit| hit.symbol.name.clone())
+        .collect()
+}
+
+/// B40a: a right-hand side that names the outer function keeps its value ref.
+#[test]
+fn b40a_short_var_decl_right_side_sees_the_outer_name() {
+    let (_root, _db, store) = index_b40(&[(
+        "hook.go",
+        "package p\n\nfunc hook() int { return 1 }\n\nfunc Use() {\n\thook := hook\n\t_ = hook\n}\n",
+    )]);
+    let imp = impact_b40(&store, "b40.hook");
+    assert!(!imp.exact, "exact must be false: {:?}", imp.reasons);
+    assert!(
+        has_reason(&imp, CompletenessReason::ValueReference),
+        "expected value_reference: {:?}",
+        imp.reasons
+    );
+}
+
+/// B40b: `var hook = hook` keeps the same outer reference.
+#[test]
+fn b40b_var_spec_right_side_sees_the_outer_name() {
+    let (_root, _db, store) = index_b40(&[(
+        "hook.go",
+        "package p\n\nfunc hook() int { return 1 }\n\nfunc Use() {\n\tvar hook = hook\n\t_ = hook\n}\n",
+    )]);
+    let imp = impact_b40(&store, "b40.hook");
+    assert!(!imp.exact, "exact must be false: {:?}", imp.reasons);
+    assert!(
+        has_reason(&imp, CompletenessReason::ValueReference),
+        "expected value_reference: {:?}",
+        imp.reasons
+    );
+}
+
+/// B40c: `for hook := range hook` ranges over the outer name.
+#[test]
+fn b40c_range_clause_right_side_sees_the_outer_name() {
+    let (_root, _db, store) = index_b40(&[(
+        "hook.go",
+        "package p\n\nvar hook []int\n\nfunc Use() {\n\tfor hook := range hook {\n\t\t_ = hook\n\t}\n}\n",
+    )]);
+    let imp = impact_b40(&store, "b40.hook");
+    assert!(!imp.exact, "exact must be false: {:?}", imp.reasons);
+    assert!(
+        has_reason(&imp, CompletenessReason::ValueReference),
+        "expected value_reference: {:?}",
+        imp.reasons
+    );
+}
+
+/// B40d: `target := target()` and `target, n := target(), 2` keep both callers.
+#[test]
+fn b40d_declaration_right_side_keeps_its_call_edges() {
+    let (_root, _db, store) = index_b40(&[(
+        "call.go",
+        "package p\n\nfunc target() int { return 1 }\n\nfunc callIt() int {\n\ttarget := target()\n\treturn target\n}\n\nfunc callIt2() int {\n\ttarget, n := target(), 2\n\treturn target + n\n}\n",
+    )]);
+    let imp = impact_b40(&store, "b40.target");
+    let callers = caller_names(&imp);
+    assert!(
+        callers.iter().any(|name| name == "callIt"),
+        "callIt must remain a caller: {callers:?}"
+    );
+    assert!(
+        callers.iter().any(|name| name == "callIt2"),
+        "callIt2 must remain a caller: {callers:?}"
+    );
+}
+
+/// B40e: a shadow inside a deep conditional ladder still sees the outer name.
+#[test]
+fn b40e_shadow_inside_a_deep_conditional_ladder_sees_the_outer_name() {
+    let mut body = String::from(
+        "package p\n\nfunc hook() int { return 1 }\n\nfunc Use(x int) int {\n\tif x == 0 {\n\t\treturn 0\n\t}",
+    );
+    for i in 1..60 {
+        body.push_str(&format!(" else if x == {i} {{\n\t\treturn {i}\n\t}}"));
+    }
+    body.push_str(" else {\n\t\thook := hook\n\t\t_ = hook\n\t\treturn -1\n\t}\n}\n");
+    let (_root, _db, store) = index_b40(&[("hook.go", &body)]);
+    let imp = impact_b40(&store, "b40.hook");
+    assert!(!imp.exact, "exact must be false: {:?}", imp.reasons);
+    assert!(
+        has_reason(&imp, CompletenessReason::ValueReference),
+        "expected value_reference: {:?}",
         imp.reasons
     );
 }

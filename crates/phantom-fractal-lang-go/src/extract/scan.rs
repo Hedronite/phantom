@@ -55,40 +55,44 @@ std::thread_local! {
     static TEST_SCAN_LIMITS: std::cell::Cell<Option<ScanLimits>> = const { std::cell::Cell::new(None) };
 }
 
-/// Overrides scan limits on the current thread only (integration tests; avoids env races).
+/// Overrides scan limits on the current thread only, restoring the previous
+/// limits when the returned guard drops, so a panicking test cannot leak them.
+/// Test seam: the release binary always scans with [`default_scan_limits`].
+#[doc(hidden)]
 pub fn with_test_scan_limits<R>(
     max_visits: usize,
     max_stack_depth: usize,
     run: impl FnOnce() -> R,
 ) -> R {
-    let limits = ScanLimits {
-        max_visits,
-        max_stack_depth,
-    };
-    TEST_SCAN_LIMITS.with(|cell| {
-        let previous = cell.replace(Some(limits));
-        let out = run();
-        cell.set(previous);
-        out
-    })
+    struct Restore(Option<ScanLimits>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SCAN_LIMITS.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = TEST_SCAN_LIMITS.with(|cell| {
+        cell.replace(Some(ScanLimits {
+            max_visits,
+            max_stack_depth,
+        }))
+    });
+    let _restore = Restore(previous);
+    run()
 }
-
+/// Visits one body may take before the file is parse-skipped. A kept file is
+/// capped at 1 MiB, so an ordinary body stays far below this backstop.
+const MAX_VISITS: usize = 8_388_608;
+/// Pending scan frames one body may hold before the file is parse-skipped.
+const MAX_STACK_DEPTH: usize = 131_072;
 fn default_scan_limits() -> ScanLimits {
     if let Some(limits) = TEST_SCAN_LIMITS.with(|cell| cell.get()) {
         return limits;
     }
     ScanLimits {
-        max_visits: std::env::var("PHANTOM_GO_SCAN_MAX_VISITS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(8_388_608),
-        max_stack_depth: std::env::var("PHANTOM_GO_SCAN_MAX_STACK")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(131_072),
+        max_visits: MAX_VISITS,
+        max_stack_depth: MAX_STACK_DEPTH,
     }
 }
-
 enum ScanFrame<'t> {
     Visit(Node<'t>),
     PopScope(usize),
@@ -172,7 +176,9 @@ fn finish_scheduled<'t>(
     stack_floor: usize,
 ) {
     while runner.stack.len() > stack_floor && !runner.depth_exceeded {
-        let frame = runner.stack.pop().expect("scheduled frame");
+        let Some(frame) = runner.stack.pop() else {
+            return;
+        };
         process_scan_frame(frame, env, ctx, runner);
     }
 }
@@ -463,7 +469,9 @@ fn scan_short_var_decl<'t>(
     ctx: &mut ScanCtx<'t>,
     runner: &mut ScanRunner<'t>,
 ) {
+    let floor = runner.stack.len();
     scan_field_only(node, "right", env, ctx, runner);
+    finish_scheduled(env, ctx, runner, floor);
     let Some(left) = node.child_by_field_name("left") else {
         return;
     };
@@ -481,7 +489,9 @@ fn scan_local_spec<'t>(
     ctx: &mut ScanCtx<'t>,
     runner: &mut ScanRunner<'t>,
 ) {
+    let floor = runner.stack.len();
     scan_field_only(node, "value", env, ctx, runner);
+    finish_scheduled(env, ctx, runner, floor);
     let explicit = node
         .child_by_field_name("type")
         .and_then(|t| type_hint_from_node(t, ctx.src));
@@ -509,7 +519,9 @@ fn scan_range_clause<'t>(
     ctx: &mut ScanCtx<'t>,
     runner: &mut ScanRunner<'t>,
 ) {
+    let floor = runner.stack.len();
     scan_field_only(node, "right", env, ctx, runner);
+    finish_scheduled(env, ctx, runner, floor);
     let elem_hint = node
         .child_by_field_name("right")
         .and_then(|r| infer_expr_hint(r, false, env, ctx))

@@ -34,6 +34,8 @@ const NOT_GIT: &str =
 /// The one message for a history that could not be read; the error's own
 /// text may hold a path.
 const UNREADABLE: &str = "the git history could not be read for the diff";
+/// The message for a changed file whose body scan exceeded the budget.
+const BUDGET: &str = "a changed file exceeded the Go body scan budget; its references are unknown";
 
 /// What `impact --diff` is asked for.
 pub(crate) struct DiffRequest {
@@ -337,6 +339,9 @@ fn diff_failure(err: DiffError) -> Failure {
         DiffError::Changes(err @ (ChangesError::UnknownBase | ChangesError::AmbiguousBase)) => {
             Failure::new(ErrorKind::Usage, err.to_string())
         }
+        DiffError::Extract(phantom_fractal_lang::ExtractError::ScanBudgetExceeded) => {
+            Failure::new(ErrorKind::Usage, BUDGET)
+        }
         _ => Failure::new(ErrorKind::Usage, UNREADABLE),
     }
 }
@@ -347,6 +352,23 @@ mod tests {
     use phantom_fractal_git::FileChange;
 
     use super::{ChangedOut, build_diff_state};
+
+    #[test]
+    fn diff_failure_names_a_scan_budget_skip() {
+        use phantom_fractal_extract::DiffError;
+        use phantom_fractal_proto::ErrorKind;
+
+        let failure = super::diff_failure(DiffError::Extract(
+            phantom_fractal_lang::ExtractError::ScanBudgetExceeded,
+        ));
+        assert_eq!(failure.kind, ErrorKind::Usage);
+        assert!(
+            failure.message.contains("scan budget"),
+            "{}",
+            failure.message
+        );
+        assert_ne!(failure.message, super::UNREADABLE);
+    }
 
     #[test]
     fn build_diff_state_never_drops_supported_files_only_or_manifest_with_empty_sources() {

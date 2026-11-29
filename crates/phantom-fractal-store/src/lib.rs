@@ -377,6 +377,9 @@ impl Store {
         language: &impl Language,
     ) -> Result<(), StoreError> {
         let (extract, budget_skip) = Self::extract_or_skip(language, source)?;
+        // Count before replacing rows: a kill between the two leaves an
+        // over-count, never a skipped file with no skip recorded.
+        self.add_source_skipped(u64::from(budget_skip))?;
         rows::replace_extract(
             &mut self.conn,
             path,
@@ -384,8 +387,7 @@ impl Store {
             mtime_ns,
             language.name(),
             &extract,
-        )?;
-        self.add_source_skipped(u64::from(budget_skip))
+        )
     }
 
     /// Deletes the rows stored for `path` and the file row, with every

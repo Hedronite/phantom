@@ -1,7 +1,7 @@
-//! A Go file that exceeds the scan budget must leave `impact` inexact with
+//! A Go file that reaches the scan backstop must leave `impact` inexact with
 //! `parse_skipped_files`, through the real `fract` binary: on an incremental
-//! reindex and on a full rebuild (SPEC-w17 G3 F1). A file that fits the
-//! budget must stay exactly answerable, so the reason clears again.
+//! reindex and on a full rebuild (SPEC-w17 G3 F1). A shorter chain of the same
+//! shape, under the backstop, stays exactly answerable.
 mod support;
 
 use std::fs;
@@ -12,8 +12,10 @@ use serde_json::Value;
 use support::TempDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_fract");
-/// A tight visit budget; the appended chain trips this, the default does not.
-const BUDGET: &str = "1000";
+/// `x==i||` per link; the scan holds two frames per link, so ~55k links stay
+/// under the 131,072-frame backstop and ~80k links pass it.
+const UNDER: usize = 55_000;
+const OVER: usize = 80_000;
 const APP: &str = "package p\n\nimport \"example.com/budget/internal/core\"\n\nfunc Call() int {\n\treturn core.Leaf()\n}\n";
 
 /// A tree whose `app.go` calls `internal/core`'s `Leaf`.
@@ -45,21 +47,17 @@ impl Tree {
         self.tmp.path().join(name)
     }
 
-    /// `fract` in the tree; `budget` sets the scan-visit override for the run.
-    fn command(&self, data: &Path, budget: bool) -> Command {
+    fn command(&self, data: &Path) -> Command {
         let mut command = Command::new(BIN);
         command
             .current_dir(&self.repo)
             .env("PHANTOM_FRACTAL_DATA", data);
-        if budget {
-            command.env("PHANTOM_GO_SCAN_MAX_VISITS", BUDGET);
-        }
         command
     }
 
     /// The `data` of the JSON envelope of one successful run.
-    fn data(&self, args: &[&str], data: &Path, budget: bool) -> Value {
-        let out = self.command(data, budget).args(args).output().expect("run");
+    fn data(&self, args: &[&str], data: &Path) -> Value {
+        let out = self.command(data).args(args).output().expect("run");
         assert!(
             out.status.success(),
             "{args:?}: {}",
@@ -70,13 +68,13 @@ impl Tree {
         envelope["data"].clone()
     }
 
-    fn index(&self, data: &Path, budget: bool) {
-        self.data(&["index", "."], data, budget);
+    fn index(&self, data: &Path) {
+        self.data(&["index", "."], data);
     }
 
     /// `impact core.Leaf`, as the `(exact, named reasons)` pair QA reads.
     fn impact(&self, data: &Path) -> (bool, Vec<String>) {
-        let body = self.data(&["impact", "core.Leaf"], data, false);
+        let body = self.data(&["impact", "core.Leaf"], data);
         let exact = body["exact"].as_bool().expect("exact");
         let reasons = body["reasons"]
             .as_array()
@@ -88,15 +86,18 @@ impl Tree {
     }
 }
 
-/// `APP` with `Call` kept and a conditional `else if` chain past the budget.
-fn over_budget() -> String {
+/// `APP` with `Call` kept and a `||` chain of `terms` links in `Wide`.
+fn chained(terms: usize) -> String {
     let mut body = String::from(
-        "package p\n\nimport \"example.com/budget/internal/core\"\n\nfunc Call() int {\n\treturn core.Leaf()\n}\n\nfunc Wide(x int) int {\n\tif x == 0 {\n\t\treturn 0\n\t}",
+        "package p\n\nimport \"example.com/budget/internal/core\"\n\nfunc Call() int {\n\treturn core.Leaf()\n}\n\nfunc Wide(x int) bool {\n\treturn ",
     );
-    for i in 1..=4_000 {
-        body.push_str(&format!(" else if x == {i} {{\n\t\treturn {i}\n\t}}"));
+    for i in 0..terms {
+        if i > 0 {
+            body.push_str("||");
+        }
+        body.push_str(&format!("x=={i}"));
     }
-    body.push_str("\n\treturn -1\n}\n");
+    body.push_str("\n}\n");
     body
 }
 
@@ -113,33 +114,40 @@ fn scan_budget_sources_make_impact_inexact() {
     let tree = Tree::new("go-scan-budget-impact");
     let data = tree.data_dir("data");
     let control = tree.data_dir("control");
-    tree.index(&data, false);
+    tree.index(&data);
     assert_eq!(
         tree.impact(&data),
         (true, Vec::new()),
         "the clean index must be exactly answerable"
     );
 
-    fs::write(tree.repo.join("app.go"), over_budget()).expect("grow app.go");
-    tree.index(&data, true);
-    assert_parse_skipped("incremental reindex", tree.impact(&data));
-
-    fs::remove_dir_all(&data).expect("wipe data");
-    tree.index(&data, true);
-    assert_parse_skipped("full rebuild", tree.impact(&data));
-
-    tree.index(&control, false);
-    assert_eq!(
-        tree.impact(&control),
-        (true, Vec::new()),
-        "the same content under the default budget must stay exact"
-    );
-
-    fs::write(tree.repo.join("app.go"), APP).expect("restore app.go");
-    tree.index(&data, false);
+    fs::write(tree.repo.join("app.go"), chained(UNDER)).expect("grow app.go");
+    tree.index(&data);
     assert_eq!(
         tree.impact(&data),
         (true, Vec::new()),
-        "a file that fits the budget again must clear the reason"
+        "a chain under the backstop must stay exact"
+    );
+    tree.index(&control);
+    assert_eq!(
+        tree.impact(&control),
+        (true, Vec::new()),
+        "the same chain on a fresh index must stay exact"
+    );
+
+    fs::write(tree.repo.join("app.go"), chained(OVER)).expect("grow past the backstop");
+    tree.index(&data);
+    assert_parse_skipped("incremental reindex", tree.impact(&data));
+
+    fs::remove_dir_all(&data).expect("wipe data");
+    tree.index(&data);
+    assert_parse_skipped("full rebuild", tree.impact(&data));
+
+    fs::write(tree.repo.join("app.go"), APP).expect("restore app.go");
+    tree.index(&data);
+    assert_eq!(
+        tree.impact(&data),
+        (true, Vec::new()),
+        "a file under the backstop again must clear the reason"
     );
 }

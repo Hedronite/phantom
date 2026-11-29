@@ -475,27 +475,28 @@ impl crate::Store {
             .and_then(|value| value.parse().ok()))
     }
 
-    /// Increments the stored skipped-source count by `delta`; zero is a no-op.
+    /// Increments the stored skipped-source count by `delta` in SQL, so two
+    /// writers on one database cannot lose an increment. Zero is a no-op.
     pub fn add_source_skipped(&mut self, delta: u64) -> Result<(), StoreError> {
         if delta == 0 {
             return Ok(());
         }
-        let next = self.source_skipped()?.unwrap_or(0);
-        self.write_skip_count(next.saturating_add(delta))
+        let tx = self.conn.savepoint()?;
+        Self::bump_skip_keys(&tx, delta)?;
+        tx.commit().map_err(StoreError::from)
     }
 
-    /// Writes `count` to both skipped-source meta keys in one transaction.
-    fn write_skip_count(&mut self, count: u64) -> Result<(), StoreError> {
-        let skipped = count.to_string();
-        let tx = self.conn.savepoint()?;
+    /// Adds `delta` to each skipped-source meta key in one statement per key.
+    fn bump_skip_keys(tx: &rusqlite::Savepoint<'_>, delta: u64) -> Result<(), StoreError> {
+        let step = i64::try_from(delta).unwrap_or(i64::MAX);
         for key in ["rs_skipped", "source_skipped"] {
             tx.execute(
                 "INSERT INTO meta(key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, skipped.as_str()),
+                 ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + ?2",
+                (key, step),
             )?;
         }
-        tx.commit().map_err(StoreError::from)
+        Ok(())
     }
 
     /// Writes both meta keys in one transaction — the fingerprint as 64
