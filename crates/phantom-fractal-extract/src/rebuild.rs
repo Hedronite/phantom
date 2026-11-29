@@ -36,10 +36,6 @@ struct ExtractedSources {
     parse_errors: u64,
 }
 
-fn note_extract_parse_skip(out: &mut ExtractedSources) {
-    out.parse_errors += 1;
-}
-
 pub(crate) fn rebuild_with(
     manifests: &[ManifestRead],
     stamp: &Stamp,
@@ -191,11 +187,11 @@ fn parse_kept_text(
     out: &mut ExtractedSources,
 ) -> Result<Extract, IndexError> {
     if lang.has_parse_errors(text) {
-        note_extract_parse_skip(out);
+        out.parse_errors += 1;
     }
     let extract = match lang.extract(text) {
         Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded) => {
-            note_extract_parse_skip(out);
+            out.parse_errors += 1;
             phantom_fractal_lang::Extract::default()
         }
         Err(other) => return Err(StoreError::Extract(other).into()),
