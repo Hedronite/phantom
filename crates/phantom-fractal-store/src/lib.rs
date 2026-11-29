@@ -348,6 +348,22 @@ impl Store {
         Ok(true)
     }
 
+    /// The extract for `source`, or an empty one flagged as a skipped source
+    /// when the body scan exceeded its budget. Any other extract error is
+    /// returned to the caller.
+    fn extract_or_skip(
+        language: &impl Language,
+        source: &str,
+    ) -> Result<(phantom_fractal_lang::Extract, bool), StoreError> {
+        match language.extract(source) {
+            Ok(extract) => Ok((extract, false)),
+            Err(ExtractError::ScanBudgetExceeded) => {
+                Ok((phantom_fractal_lang::Extract::default(), true))
+            }
+            Err(other) => Err(StoreError::Extract(other)),
+        }
+    }
+
     /// Extracts `source` with `language` and **replaces** the rows stored
     /// for `path` in one transaction: the file row, its symbols, its use
     /// and call refs, methods as symbols of kind `method`, and every edge
@@ -360,13 +376,7 @@ impl Store {
         mtime_ns: i64,
         language: &impl Language,
     ) -> Result<(), StoreError> {
-        let (extract, budget_skip) = match language.extract(source) {
-            Err(ExtractError::ScanBudgetExceeded) => {
-                (phantom_fractal_lang::Extract::default(), true)
-            }
-            Err(other) => return Err(StoreError::Extract(other)),
-            Ok(parsed) => (parsed, false),
-        };
+        let (extract, budget_skip) = Self::extract_or_skip(language, source)?;
         rows::replace_extract(
             &mut self.conn,
             path,
@@ -375,10 +385,7 @@ impl Store {
             language.name(),
             &extract,
         )?;
-        if budget_skip {
-            self.add_source_skipped(1)?;
-        }
-        Ok(())
+        self.add_source_skipped(u64::from(budget_skip))
     }
 
     /// Deletes the rows stored for `path` and the file row, with every

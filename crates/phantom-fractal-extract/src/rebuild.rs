@@ -189,19 +189,28 @@ fn parse_kept_text(
     if lang.has_parse_errors(text) {
         out.parse_errors += 1;
     }
-    let extract = match lang.extract(text) {
-        Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded) => {
-            out.parse_errors += 1;
-            phantom_fractal_lang::Extract::default()
-        }
-        Err(other) => return Err(StoreError::Extract(other).into()),
-        Ok(parsed) => parsed,
-    };
+    let extract = scan_or_default(lang.extract(text), out)?;
     if is_stored_text(store, path, text)? {
         out.own_tests
             .push((path.to_owned(), own_test_flags(&extract)));
     }
     Ok(extract)
+}
+
+/// The extract of one kept file, or an empty one counted as a parse skip when
+/// the body scan exceeded its budget. Every other extract error propagates.
+fn scan_or_default(
+    parsed: Result<Extract, phantom_fractal_lang::ExtractError>,
+    out: &mut ExtractedSources,
+) -> Result<Extract, IndexError> {
+    match parsed {
+        Ok(extract) => Ok(extract),
+        Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded) => {
+            out.parse_errors += 1;
+            Ok(Extract::default())
+        }
+        Err(other) => Err(StoreError::Extract(other).into()),
+    }
 }
 
 fn driver_index_for(drivers: &[&dyn LanguageDriver], path: &str) -> Option<usize> {
@@ -595,5 +604,40 @@ mod tests {
         assert_eq!(next_module, 3);
         assert_eq!(merged.modules.len(), 2);
         assert_eq!(merged.modules[1].id, 2);
+    }
+
+    fn empty_sources() -> ExtractedSources {
+        ExtractedSources {
+            by_driver: Vec::new(),
+            raw_sources: HashMap::new(),
+            own_tests: Vec::new(),
+            parse_errors: 0,
+        }
+    }
+
+    #[test]
+    fn scan_or_default_counts_a_budget_skip() {
+        let mut out = empty_sources();
+        let extract = scan_or_default(
+            Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded),
+            &mut out,
+        )
+        .expect("a budget skip is not an error");
+        assert!(extract.items.is_empty() && extract.refs.is_empty());
+        assert_eq!(out.parse_errors, 1);
+    }
+
+    #[test]
+    fn scan_or_default_propagates_other_errors() {
+        let mut out = empty_sources();
+        let err = scan_or_default(Err(phantom_fractal_lang::ExtractError::Parse), &mut out)
+            .expect_err("a parse error propagates");
+        assert!(matches!(
+            err,
+            IndexError::Store(StoreError::Extract(
+                phantom_fractal_lang::ExtractError::Parse
+            ))
+        ));
+        assert_eq!(out.parse_errors, 0);
     }
 }

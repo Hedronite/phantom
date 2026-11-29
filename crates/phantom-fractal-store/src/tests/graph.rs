@@ -1559,3 +1559,36 @@ other.com/mod	Other
     );
     assert_eq!(store.target_name(999999).expect("missing"), None);
 }
+
+struct ParseErrorOnlyLang;
+impl phantom_fractal_lang::Language for ParseErrorOnlyLang {
+    fn name(&self) -> &'static str {
+        "go"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["go"]
+    }
+    fn qualifier_separator(&self) -> &'static str {
+        "."
+    }
+    fn extract(
+        &self,
+        _source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        Err(phantom_fractal_lang::ExtractError::Parse)
+    }
+}
+#[test]
+fn put_source_propagates_extract_errors_without_counting_skips() {
+    let db = TempDb::new("putparse");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let err = store
+        .put_source("pkg/a.go", "package p\n", 0, &ParseErrorOnlyLang)
+        .expect_err("parse error propagates");
+    assert!(matches!(
+        err,
+        StoreError::Extract(phantom_fractal_lang::ExtractError::Parse)
+    ));
+    assert_eq!(store.source_skipped().expect("read"), None);
+}
