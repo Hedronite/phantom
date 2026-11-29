@@ -1386,4 +1386,19 @@ mod peel_tests {
                 .any(|r| r.kind == RefKind::Call && r.text == "Tail")
         );
     }
+
+    #[test]
+    fn test_scan_limits_restore_the_previous_limits() {
+        let outer = with_test_scan_limits(7, 9, || {
+            let nested = with_test_scan_limits(11, 13, default_scan_limits);
+            assert_eq!((nested.max_visits, nested.max_stack_depth), (11, 13));
+            default_scan_limits()
+        });
+        assert_eq!((outer.max_visits, outer.max_stack_depth), (7, 9));
+        let base = default_scan_limits();
+        assert_eq!(
+            (base.max_visits, base.max_stack_depth),
+            (MAX_VISITS, MAX_STACK_DEPTH)
+        );
+    }
 }
