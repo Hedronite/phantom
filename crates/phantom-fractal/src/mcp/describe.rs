@@ -13,6 +13,7 @@ pub(crate) const INSTRUCTIONS: &str = "Phantom answers questions about a Rust tr
 - How X reaches Y: symbol_path, by name or stable key.
 - What a change to X reaches: impact. What the uncommitted change reaches: diff_impact, on a git root.
 - What matters most here: top_ranked; an overview that fits your context: repo_map with a budget in tokens.
+- What the graph looks like: repo_graph returns the whole index as nodes and edges, for files or symbols, or one focus's neighbourhood; a truncated or stale graph is not exact.
 - What usually changes with a file: cochange. It is decay-weighted, lift-filtered and over indexed Rust files only; for raw commit counts over every tracked file use mode count, or git.
 - Names: a bare name such as parse, Type::method such as App::watch_dir, a module path such as tui::app::App::watch_dir or app::watch_dir, the same under a workspace crate's name, or path:line of a definition while the index is fresh.
 - On ambiguous, pick a candidate and call show_symbol with its stable_key as id. On not_found nothing is guessed: read did_you_mean; data.retry is the command line that asks about the first suggestion.
@@ -67,6 +68,13 @@ pub(crate) const REPO_MAP: &str = "Start here in an unfamiliar tree: a ranked ma
     estimated tokens never exceed `budget`. With `focus`, those files come first. Use instead of \
     listing directories and grepping for `pub fn`.";
 
+pub(crate) const GRAPH: &str = "The whole index as one graph snapshot for a canvas: nodes \
+    are files, or symbols with their stable keys, and edges are the stored calls, impls and \
+    embeds, aggregated between files when `kind` is `file`. With `focus`, only its \
+    neighbourhood out to `depth`. Above `max_nodes` the highest-ranked nodes are kept and \
+    `truncated` is true. `exact` is true only when `reasons` is empty, so a truncated or stale \
+    graph is not exact, and no edge is `exact` unless the store asserts the dependency. Use \
+    instead of exporting callers and callees and joining them by hand.";
 pub(crate) const COCHANGE: &str = "Which files tend to change with this file in recent history, \
     from the git history `index` read on a git root. Use instead of `git log --name-only` and \
     counting by hand. By default: decay-weighted, lift-filtered, indexed Rust files only, not a \

@@ -121,6 +121,22 @@ pub fn head(root: &Path) -> Result<Option<String>, GitError> {
     Ok(history::open(root)?.map(|(_, head)| head.to_string()))
 }
 
+/// The committer time, in unix seconds, of the commit `hex` names at
+/// `root`. `Ok(None)` when `root` is not the top of a git work tree, HEAD
+/// is unborn, or `hex` names no commit there. Reads objects only.
+pub fn commit_time(root: &Path, hex: &str) -> Result<Option<i64>, GitError> {
+    let Some((repo, _)) = history::open(root)? else {
+        return Ok(None);
+    };
+    let Ok(oid) = gix::ObjectId::from_hex(hex.as_bytes()) else {
+        return Ok(None);
+    };
+    match repo.find_commit(oid) {
+        Ok(commit) => Ok(Some(commit.time().map_err(GitError::new)?.seconds)),
+        Err(_) => Ok(None),
+    }
+}
+
 /// The raw co-change counts of `path` at `root` over `window`: every other
 /// tracked path with the kept non-merge commits it shares, no decay, no
 /// lift floor, bulk commits skipped and counted, sorted by count then

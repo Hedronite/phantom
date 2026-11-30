@@ -28,6 +28,34 @@ pub struct SymbolFacts {
     pub target_kind: Option<String>,
 }
 
+/// The name counts of `refs`, for the names in `names`, given the refs an
+/// edge places.
+fn tally(
+    refs: &[(i64, String, String)],
+    placed: &std::collections::BTreeSet<i64>,
+    names: &std::collections::BTreeSet<&str>,
+) -> (i64, i64, i64) {
+    let mut out = (0, 0, 0);
+    for (id, name, kind) in refs {
+        if names.contains(name.as_str()) {
+            add_count(&mut out, placed.contains(id), kind);
+        }
+    }
+    out
+}
+
+/// Add one ref to the `(unresolved, macro_args, value_refs)` counts.
+fn add_count(out: &mut (i64, i64, i64), placed: bool, kind: &str) {
+    match kind {
+        "call" | "method_call" | "value_ref" if !placed => out.0 += 1,
+        "macro_arg" if !placed => out.1 += 1,
+        _ => {}
+    }
+    if kind == "value_ref" {
+        out.2 += 1;
+    }
+}
+
 impl crate::Store {
     /// The facts of symbol `id`, or nothing when there is no row.
     pub fn symbol_facts(&self, id: i64) -> Result<Option<SymbolFacts>, StoreError> {
@@ -62,6 +90,75 @@ impl crate::Store {
         }
     }
 
+    /// Every symbol's facts, ordered by id, in one read. A graph export
+    /// asks for the whole region at once, where [`Self::symbol_facts`] per
+    /// id would prepare and join the same query thousands of times.
+    pub fn symbol_facts_all(&self) -> Result<Vec<SymbolFacts>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT s.id, s.name, s.kind, f.path, s.start_line, s.visibility,
+                    s.trait_name, s.is_test, p.name, t.kind
+             FROM symbols s
+             JOIN files f ON f.id = s.file_id
+             LEFT JOIN modules m ON m.id = s.module_id
+             LEFT JOIN targets t ON t.id = m.target_id
+             LEFT JOIN packages p ON p.id = t.package_id
+             ORDER BY s.id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SymbolFacts {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                file: row.get(3)?,
+                line: row.get(4)?,
+                visibility: row.get(5)?,
+                trait_name: row.get(6)?,
+                is_test: row.get::<_, i64>(7)? != 0,
+                package: row.get(8)?,
+                target_kind: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+    /// The `(unresolved, macro_args, value_refs)` counts summed over
+    /// `names`, in two scans of `refs` and `edges` instead of three
+    /// queries per name. The counts are the ones [`Self::unresolved_named`],
+    /// [`Self::macro_args_named`] and [`Self::value_refs_named`] give.
+    /// `edges.ref_id` has no index, so a correlated `NOT EXISTS` per row
+    /// would scan every edge; the placed ids are read once instead.
+    pub fn name_counts(
+        &self,
+        names: &std::collections::BTreeSet<&str>,
+    ) -> Result<(i64, i64, i64), StoreError> {
+        let placed = self.placed_ref_ids()?;
+        let refs = self.ref_kinds()?;
+        Ok(tally(&refs, &placed, names))
+    }
+    /// Every `refs.ref_id` an edge places.
+    fn placed_ref_ids(&self) -> Result<std::collections::BTreeSet<i64>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT DISTINCT ref_id FROM edges WHERE ref_id IS NOT NULL")?;
+        let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
+        rows.collect::<Result<std::collections::BTreeSet<_>, _>>()
+            .map_err(StoreError::from)
+    }
+    /// Every ref as `(id, last_segment, kind)`, in row order.
+    fn ref_kinds(&self) -> Result<Vec<(i64, String, String)>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, last_segment, kind FROM refs")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
     /// How many `call` or `method_call` refs end in `name` and carry no
     /// edge.
     pub fn unresolved_named(&self, name: &str) -> Result<i64, StoreError> {

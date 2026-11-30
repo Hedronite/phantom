@@ -41,7 +41,7 @@ use rusqlite::{Connection, OpenFlags};
 pub use crate::alias::{AliasRewrite, IndexState, PackageAlias, PathLine, parse_path_line};
 pub use crate::cochange::{CochangeGroup, CochangePartner, CochangeScan, FileRow, PairRow};
 pub use crate::detail::SymbolDetail;
-pub use crate::graph::{CallHit, EdgeRow, FindRow, Package, SymbolMatch};
+pub use crate::graph::{CallHit, EdgeRow, FindRow, GraphFile, GraphSymbol, Package, SymbolMatch};
 pub use crate::lock::{LockState, WriterLock, lock_state};
 pub use crate::rank::{MapFile, MapRow, RankEdge, RankImportEdge, RankSymbolRow};
 pub use crate::rows::FileStat;

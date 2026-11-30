@@ -1214,6 +1214,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lapis-graph"
+version = "0.1.0"
+source = "git+https://github.com/Hedronite/lapis-lattice?rev=fb627597c6bbde9ca697859a461323b03c784514#fb627597c6bbde9ca697859a461323b03c784514"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1325,6 +1333,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "clap",
+ "lapis-graph",
  "phantom-fractal-analyze",
  "phantom-fractal-extract",
  "phantom-fractal-git",

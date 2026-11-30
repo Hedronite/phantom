@@ -599,6 +599,29 @@ fn top_ranked_and_repo_map_match_the_cli_and_write_nothing() {
                     "map", "--budget", "100000", "--focus", "nope.rs", "--repo", repo,
                 ],
             ),
+            case(
+                "repo_graph",
+                json!({ "repo": repo }),
+                &["graph", "--repo", repo],
+            ),
+            case(
+                "repo_graph",
+                json!({ "kind": "symbol", "max_nodes": 50, "repo": repo }),
+                &[
+                    "graph",
+                    "--kind",
+                    "symbol",
+                    "--max-nodes",
+                    "50",
+                    "--repo",
+                    repo,
+                ],
+            ),
+            case(
+                "repo_graph",
+                json!({ "focus": "nope.rs", "repo": repo }),
+                &["graph", "--focus", "nope.rs", "--repo", repo],
+            ),
         ]);
         for budget in [60, 150, 500] {
             for detail in ["files", "symbols", "full"] {
@@ -642,6 +665,7 @@ fn top_ranked_and_repo_map_match_the_cli_and_write_nothing() {
     let mut want = Vec::new();
     for _ in 0..2 {
         want.extend(["ok", "ok", "ok", "not_found", "usage", "ok", "not_found"]);
+        want.extend(["ok", "ok", "not_found"]);
         want.extend(["ok"; 9]);
     }
     want.extend(["ok", "ok"]);

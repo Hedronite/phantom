@@ -364,6 +364,7 @@ fn tools_list_matches_the_spec_table() {
             "impact",
             "top_ranked",
             "repo_map",
+            "repo_graph",
             "cochange",
             "diff_impact",
             "symbol_path",
@@ -382,6 +383,7 @@ fn tools_list_matches_the_spec_table() {
             "impact",
             "top_ranked",
             "repo_map",
+            "repo_graph",
             "cochange",
             "diff_impact",
             "symbol_path",
@@ -390,7 +392,7 @@ fn tools_list_matches_the_spec_table() {
             "index_repo"
         ]
     );
-    assert_eq!(all[..12], read[..]);
+    assert_eq!(all[..13], read[..]);
     let properties = |tool: &Value| -> Vec<String> {
         let mut keys: Vec<String> = tool["inputSchema"]["properties"]
             .as_object()
@@ -401,7 +403,7 @@ fn tools_list_matches_the_spec_table() {
         keys.sort();
         keys
     };
-    let want: [(&str, &[&str], &[&str]); 13] = [
+    let want: [(&str, &[&str], &[&str]); 14] = [
         ("find_symbols", &["max_tokens", "query", "repo"], &["query"]),
         (
             "show_symbol",
@@ -433,6 +435,11 @@ fn tools_list_matches_the_spec_table() {
             "repo_map",
             &["budget", "detail", "focus", "repo"],
             &["budget"],
+        ),
+        (
+            "repo_graph",
+            &["depth", "focus", "kind", "max_nodes", "repo"],
+            &[],
         ),
         (
             "cochange",
