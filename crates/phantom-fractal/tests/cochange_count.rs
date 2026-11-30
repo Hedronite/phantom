@@ -448,19 +448,22 @@ fn mode_count_over_mcp_prints_the_command_line_reply() {
     }
 }
 
-/// The README line that starts with `prefix`.
-fn readme_line(prefix: &str) -> String {
-    let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"))
-        .expect("README");
-    readme
+/// The reference line that starts with `prefix`.
+fn reference_line(prefix: &str) -> String {
+    let reference = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/reference.md"
+    ))
+    .expect("docs/reference.md");
+    reference
         .lines()
         .find(|line| line.starts_with(prefix))
-        .unwrap_or_else(|| panic!("no README line starts {prefix}"))
+        .unwrap_or_else(|| panic!("no reference line starts {prefix}"))
         .to_owned()
 }
 
 #[test]
-fn the_readme_examples_are_the_replies() {
+fn the_reference_examples_are_the_replies() {
     let repo = Repo::new("readme", &history());
     let store = TempDir::new("readme-data");
     data(&repo.root, store.path(), &["index", "."]);
@@ -476,6 +479,6 @@ fn the_readme_examples_are_the_replies() {
     ] {
         let (code, line) = cli(&repo.root, store.path(), args);
         assert_eq!(code, Some(0), "{line}");
-        assert_eq!(readme_line(prefix), line, "{args:?}");
+        assert_eq!(reference_line(prefix), line, "{args:?}");
     }
 }
