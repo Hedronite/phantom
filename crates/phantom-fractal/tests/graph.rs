@@ -144,7 +144,7 @@ fn rust_unplaced() -> Vec<(&'static str, &'static str)> {
         ),
         (
             "src/caller.rs",
-            "use crate::tr::Tr;\n\npub(crate) fn amb(x: &dyn Tr) {\n    x.m();\n}\n",
+            "use crate::tr::Tr;\n\npub(crate) fn amb(x: &dyn Tr) {\n    x.m();\n    x.nope();\n}\n",
         ),
         (
             "src/ufcs.rs",
@@ -529,13 +529,21 @@ fn a_focus_region_counts_the_calls_its_symbols_make() {
         reason_names(&init).contains(&"unresolved_refs".to_owned()),
         "{init}"
     );
-    // A whole graph counts every unplaced ref, whichever name it calls.
+    // A whole graph counts every unplaced ref, whichever name it calls, and
+    // the name side and the origin side merge into one entry.
     let whole = world.graph(&[]);
     assert_eq!(whole["exact"], false, "{whole}");
-    assert!(
-        reason_names(&whole).contains(&"unresolved_refs".to_owned()),
-        "{whole}"
-    );
+    let reasons = whole["reasons"].as_array().expect("reasons");
+    let unresolved = reasons
+        .iter()
+        .find(|reason| reason["reason"] == "unresolved_refs")
+        .expect("unresolved_refs");
+    assert_eq!(unresolved["count"], 4, "{whole}");
+    for reason in reasons {
+        if reason["reason"] != "unresolved_refs" {
+            assert!(reason["count"].is_null(), "no count for {reason}");
+        }
+    }
 }
 
 #[test]
