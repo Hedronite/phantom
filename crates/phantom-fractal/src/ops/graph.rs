@@ -663,8 +663,10 @@ mod tests {
     }
 
     #[test]
-    fn civil_days_round_trip_over_two_centuries() {
-        let start = days_from_civil(1900, 1, 1);
+    fn civil_days_round_trip_over_three_millennia() {
+        // Before 0000-03-01 the era term goes negative, so the range starts
+        // well before it.
+        let start = days_from_civil(-1000, 1, 1);
         let end = days_from_civil(2100, 12, 31);
         for days in start..=end {
             let (year, month, day) = civil_from_days(days);
