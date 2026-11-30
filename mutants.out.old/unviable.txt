@@ -1,7 +1,0 @@
-crates/phantom-fractal-store/src/graph.rs:480:9: replace crate::Store::graph_files -> Result<Vec<GraphFile>, StoreError> with Ok(vec![Default::default()])
-crates/phantom-fractal-store/src/graph.rs:496:9: replace crate::Store::graph_symbols -> Result<Vec<GraphSymbol>, StoreError> with Ok(vec![Default::default()])
-crates/phantom-fractal-store/src/impact.rs:97:9: replace crate::Store::symbol_facts_all -> Result<Vec<SymbolFacts>, StoreError> with Ok(vec![Default::default()])
-crates/phantom-fractal-store/src/impact.rs:140:9: replace crate::Store::placed_ref_ids -> Result<std::collections::BTreeSet<i64>, StoreError> with Ok(BTreeSet::new())
-crates/phantom-fractal-store/src/impact.rs:140:9: replace crate::Store::placed_ref_ids -> Result<std::collections::BTreeSet<i64>, StoreError> with Ok(BTreeSet::from_iter([0]))
-crates/phantom-fractal-store/src/impact.rs:140:9: replace crate::Store::placed_ref_ids -> Result<std::collections::BTreeSet<i64>, StoreError> with Ok(BTreeSet::from_iter([1]))
-crates/phantom-fractal-store/src/impact.rs:140:9: replace crate::Store::placed_ref_ids -> Result<std::collections::BTreeSet<i64>, StoreError> with Ok(BTreeSet::from_iter([-1]))

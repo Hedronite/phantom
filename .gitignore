@@ -1,2 +1,4 @@
 /target
 crates/*/target/
+mutants.out/
+mutants.out.old/
