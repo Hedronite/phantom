@@ -335,12 +335,10 @@ fn pair<'a>(
 fn symbol_edge_rows(store: &Store) -> Result<Vec<EdgeRow>, Failure> {
     let mut out = Vec::new();
     for kind in EDGE_KINDS {
-        out.extend(
-            store
-                .edges_of_kind(kind)?
-                .into_iter()
-                .filter(|row| row.src_kind == "symbol" && row.dst_kind == "symbol"),
-        );
+        // Every stored edge of these kinds joins two symbols: call edges come
+        // from the resolver's symbol refs, impl and embeds links from symbol
+        // rows, so no module endpoint can appear here.
+        out.extend(store.edges_of_kind(kind)?);
     }
     Ok(out)
 }
@@ -545,29 +543,27 @@ fn facts(store: &Store, nodes: &[&Node]) -> Result<Vec<SymbolFacts>, Failure> {
 /// Only a stale index is diffed; anything unreadable leaves `stale_index`
 /// alone rather than failing the read.
 fn diff_state(root: &Path, store: &Store, stale: bool) -> DiffState {
-    if !stale {
-        return DiffState::default();
-    }
-    let unreadable = DiffState {
-        stale_index: true,
+    let mut state = DiffState {
+        stale_index: stale,
         ..DiffState::default()
     };
+    if !stale {
+        return state;
+    }
     let Ok(registry) = default_registry() else {
-        return unreadable;
+        return state;
     };
     let Ok(Some(diff)) = diff_with(root, &Base::Head, &registry) else {
-        return unreadable;
+        return state;
     };
     let unindexed = diff
         .changed
         .iter()
         .filter(|symbol| matches!(store.symbol_by_stable_key(&symbol.key), Ok(None)))
         .count();
-    DiffState {
-        stale_index: true,
-        unindexed_changes: u64::try_from(unindexed).unwrap_or(u64::MAX),
-        manifest_changed: diff.manifest_changed,
-    }
+    state.unindexed_changes = u64::try_from(unindexed).unwrap_or(u64::MAX);
+    state.manifest_changed = diff.manifest_changed;
+    state
 }
 /// The repo label replies already use: the tree's directory name.
 fn label(root: &Path) -> String {
@@ -633,6 +629,47 @@ mod tests {
             Some(GraphKind::Symbol)
         ));
         assert!(GraphKind::parse("files").is_none());
+    }
+
+    #[test]
+    fn out_of_range_arguments_are_usage() {
+        for (depth, max_nodes) in [(0, 2_000), (DEPTH_MAX + 1, 2_000), (1, 0)] {
+            let request = GraphRequest {
+                kind: GraphKind::File,
+                focus: None,
+                depth,
+                max_nodes,
+                repo: PathBuf::new(),
+            };
+            assert!(checked(&request).is_err(), "{depth} {max_nodes}");
+        }
+    }
+
+    #[test]
+    fn the_vault_label_is_the_tree_directory() {
+        assert_eq!(label(Path::new("/a/b/notes")), "notes");
+        assert_eq!(label(Path::new("/")), ".");
+    }
+
+    /// Hinnant's inverse, so every day can be checked against it.
+    fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+        let y = if month <= 2 { year - 1 } else { year };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = (y - era * 400) as u64;
+        let mp = if month > 2 { month - 3 } else { month + 9 } as u64;
+        let doy = (153 * mp + 2) / 5 + u64::from(day) - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe as i64 - 719_468
+    }
+
+    #[test]
+    fn civil_days_round_trip_over_two_centuries() {
+        let start = days_from_civil(1900, 1, 1);
+        let end = days_from_civil(2100, 12, 31);
+        for days in start..=end {
+            let (year, month, day) = civil_from_days(days);
+            assert_eq!(days_from_civil(year, month, day), days, "{days}");
+        }
     }
 
     #[test]

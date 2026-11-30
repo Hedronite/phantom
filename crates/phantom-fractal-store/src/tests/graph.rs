@@ -1,8 +1,11 @@
 //! Crate-graph API rows (G1c): write, resolve, replace, match, and the
 //! caller counters.
 
+use std::collections::BTreeSet;
+
 use phantom_fractal_lang::{Edge, Reason, ResolveInput};
 use phantom_fractal_lang_rust::RustLanguage;
+use rusqlite::params;
 
 use super::{TempDb, assert_outside_workspace, fixture};
 use crate::{Package, Store, StoreError};
@@ -1591,4 +1594,117 @@ fn put_source_propagates_extract_errors_without_counting_skips() {
         StoreError::Extract(phantom_fractal_lang::ExtractError::Parse)
     ));
     assert_eq!(store.source_skipped().expect("read"), None);
+}
+
+/// The graph reads: files, symbols, facts and name counts, against the
+/// per-row reads they must agree with.
+#[test]
+fn graph_reads_agree_with_the_row_reads() {
+    let db = TempDb::new("graph-reads");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let language = language();
+    let source = "pub fn pick() -> u8 { 1 }\npub fn outer() { pick(); }\n";
+    put(&mut store, &language, "src/flow.rs", source);
+    write_graph(&mut store, "src/flow.rs", 1);
+
+    let files = store.graph_files().expect("files");
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, "src/flow.rs");
+    assert_eq!(files[0].lang, "rust");
+
+    let symbols = store.graph_symbols().expect("symbols");
+    let names: Vec<&str> = symbols.iter().map(|symbol| symbol.name.as_str()).collect();
+    assert_eq!(names, ["pick", "outer"], "id order");
+    for symbol in &symbols {
+        assert_eq!(symbol.path, "src/flow.rs");
+        assert_eq!(symbol.lang, "rust");
+        assert_eq!(symbol.kind, "function");
+        assert!(!symbol.stable_key.is_empty());
+    }
+
+    let facts = store.symbol_facts_all().expect("facts");
+    assert_eq!(facts.len(), symbols.len());
+    for (fact, symbol) in facts.iter().zip(&symbols) {
+        assert_eq!(fact.id, symbol.id);
+        assert_eq!(
+            Some(fact.clone()),
+            store.symbol_facts(symbol.id).expect("one")
+        );
+    }
+
+    // One placed call ref, then unplaced refs of every counted kind, so each
+    // count is exercised.
+    let file_id: i64 = {
+        let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+        conn.query_row(
+            "SELECT id FROM files WHERE path = 'src/flow.rs'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("file id")
+    };
+    let pick_ref: i64 = {
+        let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+        conn.query_row(
+            "SELECT id FROM refs WHERE last_segment = 'pick'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("pick ref")
+    };
+    {
+        let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+        conn.execute(
+            "INSERT INTO edges(kind, src_kind, src_id, dst_kind, dst_id, confidence, reason, ref_id)
+             VALUES ('call', 'symbol', 2, 'symbol', 1, 1.0, 'path-exact', ?1)",
+            [pick_ref],
+        )
+        .expect("edge");
+        for (id, kind) in [
+            (900, "call"),
+            (901, "macro_arg"),
+            (902, "value_ref"),
+            (903, "value_ref"),
+            (905, "macro_arg"),
+            (906, "call"),
+            (907, "macro_arg"),
+        ] {
+            conn.execute(
+                "INSERT INTO refs(id, file_id, kind, text, last_segment)
+                 VALUES (?1, ?2, ?3, 'ghost', 'ghost')",
+                params![id, file_id, kind],
+            )
+            .expect("ref");
+        }
+        conn.execute(
+            "INSERT INTO refs(id, file_id, kind, text, last_segment)
+             VALUES (904, ?1, 'value_ref', 'pick', 'pick')",
+            [file_id],
+        )
+        .expect("value ref");
+        // A placed macro arg: its guard must exclude it from the count.
+        conn.execute(
+            "INSERT INTO edges(kind, src_kind, src_id, dst_kind, dst_id, confidence, reason, ref_id)
+             VALUES ('call', 'symbol', 2, 'symbol', 1, 1.0, 'path-exact', 905)",
+            [],
+        )
+        .expect("macro edge");
+    }
+    let asked: BTreeSet<&str> = BTreeSet::from(["pick", "ghost"]);
+    let counts = store.name_counts(&asked).expect("counts");
+    assert_eq!(
+        counts,
+        (5, 2, 3),
+        "unplaced calls and value refs, macro args, value refs"
+    );
+    let per_name = (
+        store.unresolved_named("pick").expect("pick")
+            + store.unresolved_named("ghost").expect("ghost"),
+        store.macro_args_named("pick").expect("pick")
+            + store.macro_args_named("ghost").expect("ghost"),
+        store.value_refs_named("pick").expect("pick")
+            + store.value_refs_named("ghost").expect("ghost"),
+    );
+    assert_eq!(counts, per_name);
 }

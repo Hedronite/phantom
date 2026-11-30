@@ -1,0 +1,27 @@
+--- crates/phantom-fractal-store/src/impact.rs
++++ replace tally -> (i64, i64, i64) with (0, -1, 0)
+@@ -30,23 +30,17 @@
+ 
+ /// The name counts of `refs`, for the names in `names`, given the refs an
+ /// edge places.
+ fn tally(
+     refs: &[(i64, String, String)],
+     placed: &std::collections::BTreeSet<i64>,
+     names: &std::collections::BTreeSet<&str>,
+ ) -> (i64, i64, i64) {
+-    let mut out = (0, 0, 0);
+-    for (id, name, kind) in refs {
+-        if names.contains(name.as_str()) {
+-            add_count(&mut out, placed.contains(id), kind);
+-        }
+-    }
+-    out
++    (0, -1, 0) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Add one ref to the `(unresolved, macro_args, value_refs)` counts.
+ fn add_count(out: &mut (i64, i64, i64), placed: bool, kind: &str) {
+     match kind {
+         "call" | "method_call" | "value_ref" if !placed => out.0 += 1,
+         "macro_arg" if !placed => out.1 += 1,
+         _ => {}

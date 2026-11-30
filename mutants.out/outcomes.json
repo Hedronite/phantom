@@ -1,0 +1,304 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 8.382315167,
+          "process_status": "Success",
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.9022013749999998,
+          "process_status": "Success",
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(None)",
+          "package": "phantom-fractal-git",
+          "file": "crates/phantom-fractal-git/src/lib.rs",
+          "function": {
+            "function_name": "commit_time",
+            "return_type": "-> Result<Option<i64>, GitError>",
+            "span": {
+              "start": {
+                "line": 124,
+                "column": 1
+              },
+              "end": {
+                "line": 138,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 128,
+              "column": 5
+            },
+            "end": {
+              "line": 137,
+              "column": 6
+            }
+          },
+          "replacement": "Ok(None)",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__phantom-fractal-git__src__lib.rs_line_128_col_5.log",
+      "diff_path": "diff/crates__phantom-fractal-git__src__lib.rs_line_128_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.411136708,
+          "process_status": "Success",
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.189536584,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(Some(1))",
+          "package": "phantom-fractal-git",
+          "file": "crates/phantom-fractal-git/src/lib.rs",
+          "function": {
+            "function_name": "commit_time",
+            "return_type": "-> Result<Option<i64>, GitError>",
+            "span": {
+              "start": {
+                "line": 124,
+                "column": 1
+              },
+              "end": {
+                "line": 138,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 128,
+              "column": 5
+            },
+            "end": {
+              "line": 137,
+              "column": 6
+            }
+          },
+          "replacement": "Ok(Some(1))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__phantom-fractal-git__src__lib.rs_line_128_col_5_002.log",
+      "diff_path": "diff/crates__phantom-fractal-git__src__lib.rs_line_128_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.140719542,
+          "process_status": "Success",
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.128638375,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(Some(-1))",
+          "package": "phantom-fractal-git",
+          "file": "crates/phantom-fractal-git/src/lib.rs",
+          "function": {
+            "function_name": "commit_time",
+            "return_type": "-> Result<Option<i64>, GitError>",
+            "span": {
+              "start": {
+                "line": 124,
+                "column": 1
+              },
+              "end": {
+                "line": 138,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 128,
+              "column": 5
+            },
+            "end": {
+              "line": 137,
+              "column": 6
+            }
+          },
+          "replacement": "Ok(Some(-1))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__phantom-fractal-git__src__lib.rs_line_128_col_5_003.log",
+      "diff_path": "diff/crates__phantom-fractal-git__src__lib.rs_line_128_col_5_003.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.952621208,
+          "process_status": "Success",
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.077107375,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(Some(0))",
+          "package": "phantom-fractal-git",
+          "file": "crates/phantom-fractal-git/src/lib.rs",
+          "function": {
+            "function_name": "commit_time",
+            "return_type": "-> Result<Option<i64>, GitError>",
+            "span": {
+              "start": {
+                "line": 124,
+                "column": 1
+              },
+              "end": {
+                "line": 138,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 128,
+              "column": 5
+            },
+            "end": {
+              "line": 137,
+              "column": 6
+            }
+          },
+          "replacement": "Ok(Some(0))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__phantom-fractal-git__src__lib.rs_line_128_col_5_001.log",
+      "diff_path": "diff/crates__phantom-fractal-git__src__lib.rs_line_128_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 10.5187485,
+          "process_status": "Success",
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.002332459,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/abdul-qadir/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=phantom-fractal-git@0.0.0"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 4,
+  "missed": 0,
+  "caught": 4,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-11-30T19:57:10.029311Z",
+  "end_time": "2026-11-30T19:57:33.150242Z",
+  "cargo_mutants_version": "27.1.0"
+}

@@ -1,0 +1,32 @@
+--- crates/phantom-fractal-store/src/impact.rs
++++ replace crate::Store::ref_kinds -> Result<Vec<(i64, String, String)>, StoreError> with Ok(vec![(-1, String::new(), "xyzzy".into())])
+@@ -141,28 +141,17 @@
+             .conn
+             .prepare("SELECT DISTINCT ref_id FROM edges WHERE ref_id IS NOT NULL")?;
+         let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
+         rows.collect::<Result<std::collections::BTreeSet<_>, _>>()
+             .map_err(StoreError::from)
+     }
+     /// Every ref as `(id, last_segment, kind)`, in row order.
+     fn ref_kinds(&self) -> Result<Vec<(i64, String, String)>, StoreError> {
+-        let mut statement = self
+-            .conn
+-            .prepare("SELECT id, last_segment, kind FROM refs")?;
+-        let rows = statement.query_map([], |row| {
+-            Ok((
+-                row.get::<_, i64>(0)?,
+-                row.get::<_, String>(1)?,
+-                row.get::<_, String>(2)?,
+-            ))
+-        })?;
+-        rows.collect::<Result<Vec<_>, _>>()
+-            .map_err(StoreError::from)
++        Ok(vec![(-1, String::new(), "xyzzy".into())]) /* ~ changed by cargo-mutants ~ */
+     }
+     /// How many `call` or `method_call` refs end in `name` and carry no
+     /// edge.
+     pub fn unresolved_named(&self, name: &str) -> Result<i64, StoreError> {
+         Ok(self.conn.query_row(
+             "SELECT COUNT(*) FROM refs r
+              WHERE r.kind IN ('call', 'method_call', 'value_ref')
+                AND r.last_segment = ?1

@@ -1,0 +1,21 @@
+--- crates/phantom-fractal-store/src/impact.rs
++++ replace != with == in crate::Store::symbol_facts_all
+@@ -108,17 +108,17 @@
+             Ok(SymbolFacts {
+                 id: row.get(0)?,
+                 name: row.get(1)?,
+                 kind: row.get(2)?,
+                 file: row.get(3)?,
+                 line: row.get(4)?,
+                 visibility: row.get(5)?,
+                 trait_name: row.get(6)?,
+-                is_test: row.get::<_, i64>(7)? != 0,
++                is_test: row.get::<_, i64>(7)? == /* ~ changed by cargo-mutants ~ */ 0,
+                 package: row.get(8)?,
+                 target_kind: row.get(9)?,
+             })
+         })?;
+         rows.collect::<Result<Vec<_>, _>>()
+             .map_err(StoreError::from)
+     }
+     /// The `(unresolved, macro_args, value_refs)` counts summed over

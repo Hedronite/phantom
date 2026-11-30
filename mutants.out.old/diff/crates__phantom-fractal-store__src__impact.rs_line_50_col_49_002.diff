@@ -1,0 +1,21 @@
+--- crates/phantom-fractal-store/src/impact.rs
++++ delete ! in add_count
+@@ -42,17 +42,17 @@
+         }
+     }
+     out
+ }
+ 
+ /// Add one ref to the `(unresolved, macro_args, value_refs)` counts.
+ fn add_count(out: &mut (i64, i64, i64), placed: bool, kind: &str) {
+     match kind {
+-        "call" | "method_call" | "value_ref" if !placed => out.0 += 1,
++        "call" | "method_call" | "value_ref" if  /* ~ changed by cargo-mutants ~ */placed => out.0 += 1,
+         "macro_arg" if !placed => out.1 += 1,
+         _ => {}
+     }
+     if kind == "value_ref" {
+         out.2 += 1;
+     }
+ }
+ 

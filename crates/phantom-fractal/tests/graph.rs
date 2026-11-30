@@ -281,6 +281,25 @@ fn focus_and_depth_bound_the_neighbourhood() {
         ["src/a.rs", "src/b.rs", "src/c.rs"],
         "one hop in both directions"
     );
+    let pairs: Vec<(String, String)> = one["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .map(|edge| {
+            (
+                edge["src"].as_str().expect("src").to_owned(),
+                edge["dst"].as_str().expect("dst").to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            ("src/a.rs".to_owned(), "src/b.rs".to_owned()),
+            ("src/b.rs".to_owned(), "src/c.rs".to_owned()),
+        ],
+        "no edge leaves the neighbourhood"
+    );
     let two = world.graph(&["--focus", "./src/b.rs", "--depth", "2"]);
     assert_eq!(
         node_ids(&two),
@@ -318,6 +337,32 @@ fn truncation_keeps_the_highest_ranked_and_is_inexact() {
     let whole = world.graph(&[]);
     assert_eq!(whole["truncated"], false);
     assert_eq!(node_ids(&whole).len(), 5, "Cargo.toml and four sources");
+    // A cap equal to the node count does not truncate.
+    let exact_cap = world.graph(&["--max-nodes", "5"]);
+    assert_eq!(exact_cap["truncated"], false);
+    assert!(!reason_names(&exact_cap).contains(&"truncated".to_owned()));
+    let degrees: Vec<(String, u64)> = whole["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .map(|node| {
+            (
+                node["id"].as_str().expect("id").to_owned(),
+                node["degree"].as_u64().expect("degree"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        degrees,
+        [
+            ("src/a.rs".to_owned(), 1),
+            ("src/b.rs".to_owned(), 2),
+            ("src/c.rs".to_owned(), 2),
+            ("src/d.rs".to_owned(), 1),
+            ("src/lib.rs".to_owned(), 0),
+        ],
+        "degree counts the returned edges"
+    );
 }
 
 #[test]
@@ -376,6 +421,16 @@ fn the_same_index_gives_the_same_bytes() {
     );
     let data = first.data();
     assert_eq!(data["generated_at"], "1970-01-01T00:00:00Z");
+    assert_eq!(
+        data["vault"],
+        world
+            .tree
+            .path()
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .as_ref()
+    );
     let ids = node_ids(&data);
     let mut sorted = ids.clone();
     sorted.sort();

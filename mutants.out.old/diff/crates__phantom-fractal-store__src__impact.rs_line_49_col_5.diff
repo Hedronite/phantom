@@ -1,0 +1,28 @@
+--- crates/phantom-fractal-store/src/impact.rs
++++ replace add_count with ()
+@@ -41,24 +41,17 @@
+             add_count(&mut out, placed.contains(id), kind);
+         }
+     }
+     out
+ }
+ 
+ /// Add one ref to the `(unresolved, macro_args, value_refs)` counts.
+ fn add_count(out: &mut (i64, i64, i64), placed: bool, kind: &str) {
+-    match kind {
+-        "call" | "method_call" | "value_ref" if !placed => out.0 += 1,
+-        "macro_arg" if !placed => out.1 += 1,
+-        _ => {}
+-    }
+-    if kind == "value_ref" {
+-        out.2 += 1;
+-    }
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ impl crate::Store {
+     /// The facts of symbol `id`, or nothing when there is no row.
+     pub fn symbol_facts(&self, id: i64) -> Result<Option<SymbolFacts>, StoreError> {
+         let mut statement = self.conn.prepare(
+             "SELECT s.id, s.name, s.kind, f.path, s.start_line, s.visibility,
+                     s.trait_name, s.is_test, p.name, t.kind

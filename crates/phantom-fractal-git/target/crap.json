@@ -1,0 +1,410 @@
+{
+  "$schema": "https://raw.githubusercontent.com/minikin/cargo-crap/main/schemas/report-v1.json",
+  "version": "0.5.0",
+  "entries": [
+    {
+      "file": "./src/changes.rs",
+      "function": "changes",
+      "line": 135,
+      "cyclomatic": 24.0,
+      "coverage": 100.0,
+      "crap": 24.0
+    },
+    {
+      "file": "./src/history.rs",
+      "function": "read",
+      "line": 96,
+      "cyclomatic": 19.0,
+      "coverage": 97.87234042553192,
+      "crap": 19.00347707155447,
+      "uncovered": [
+        {
+          "start": 142,
+          "end": 142
+        }
+      ]
+    },
+    {
+      "file": "./src/history.rs",
+      "function": "changes",
+      "line": 213,
+      "cyclomatic": 16.0,
+      "coverage": 95.91836734693877,
+      "crap": 16.01740771277274,
+      "uncovered": [
+        {
+          "start": 243,
+          "end": 244
+        }
+      ]
+    },
+    {
+      "file": "./src/changes.rs",
+      "function": "resolve",
+      "line": 227,
+      "cyclomatic": 14.0,
+      "coverage": 93.75,
+      "crap": 14.0478515625,
+      "uncovered": [
+        {
+          "start": 256,
+          "end": 256
+        },
+        {
+          "start": 258,
+          "end": 258
+        }
+      ]
+    },
+    {
+      "file": "./src/rename.rs",
+      "function": "pair",
+      "line": 78,
+      "cyclomatic": 13.0,
+      "coverage": 100.0,
+      "crap": 13.0
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "score",
+      "line": 128,
+      "cyclomatic": 11.0,
+      "coverage": 100.0,
+      "crap": 11.0
+    },
+    {
+      "file": "./src/history.rs",
+      "function": "open",
+      "line": 69,
+      "cyclomatic": 8.0,
+      "coverage": 90.0,
+      "crap": 8.064,
+      "uncovered": [
+        {
+          "start": 78,
+          "end": 78
+        },
+        {
+          "start": 82,
+          "end": 82
+        }
+      ]
+    },
+    {
+      "file": "./src/history.rs",
+      "function": "diff",
+      "line": 182,
+      "cyclomatic": 8.0,
+      "coverage": 100.0,
+      "crap": 8.0
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "touch",
+      "line": 103,
+      "cyclomatic": 6.0,
+      "coverage": 100.0,
+      "crap": 6.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "commit_time",
+      "line": 127,
+      "cyclomatic": 5.0,
+      "coverage": 66.66666666666666,
+      "crap": 5.925925925925927,
+      "uncovered": [
+        {
+          "start": 129,
+          "end": 129
+        },
+        {
+          "start": 132,
+          "end": 132
+        },
+        {
+          "start": 136,
+          "end": 136
+        }
+      ]
+    },
+    {
+      "file": "./src/history.rs",
+      "function": "tracked_at",
+      "line": 171,
+      "cyclomatic": 5.0,
+      "coverage": 100.0,
+      "crap": 5.0
+    },
+    {
+      "file": "./src/changes.rs",
+      "function": "ChangesError::fmt",
+      "line": 105,
+      "cyclomatic": 4.0,
+      "coverage": 71.42857142857143,
+      "crap": 4.373177842565598,
+      "uncovered": [
+        {
+          "start": 111,
+          "end": 112
+        }
+      ]
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "cochange_counts",
+      "line": 150,
+      "cyclomatic": 4.0,
+      "coverage": 94.11764705882352,
+      "crap": 4.003256665988195,
+      "uncovered": [
+        {
+          "start": 159,
+          "end": 159
+        }
+      ]
+    },
+    {
+      "file": "./src/rename.rs",
+      "function": "spans",
+      "line": 46,
+      "cyclomatic": 4.0,
+      "coverage": 100.0,
+      "crap": 4.0
+    },
+    {
+      "file": "./src/changes.rs",
+      "function": "FileChange::as_str",
+      "line": 63,
+      "cyclomatic": 4.0,
+      "coverage": 100.0,
+      "crap": 4.0
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "touched",
+      "line": 81,
+      "cyclomatic": 4.0,
+      "coverage": 100.0,
+      "crap": 4.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "GitError::fmt",
+      "line": 102,
+      "cyclomatic": 3.0,
+      "coverage": 66.66666666666666,
+      "crap": 3.333333333333334,
+      "uncovered": [
+        {
+          "start": 105,
+          "end": 106
+        }
+      ]
+    },
+    {
+      "file": "./src/history.rs",
+      "function": "tracks",
+      "line": 163,
+      "cyclomatic": 3.0,
+      "coverage": 80.0,
+      "crap": 3.072,
+      "uncovered": [
+        {
+          "start": 165,
+          "end": 165
+        }
+      ]
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "Aliases::current",
+      "line": 53,
+      "cyclomatic": 3.0,
+      "coverage": 100.0,
+      "crap": 3.0
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "top_partners",
+      "line": 235,
+      "cyclomatic": 3.0,
+      "coverage": 100.0,
+      "crap": 3.0
+    },
+    {
+      "file": "./src/count.rs",
+      "function": "touched",
+      "line": 37,
+      "cyclomatic": 3.0,
+      "coverage": 100.0,
+      "crap": 3.0
+    },
+    {
+      "file": "./src/count.rs",
+      "function": "count",
+      "line": 52,
+      "cyclomatic": 3.0,
+      "coverage": 100.0,
+      "crap": 3.0
+    },
+    {
+      "file": "./src/count.rs",
+      "function": "kept",
+      "line": 79,
+      "cyclomatic": 3.0,
+      "coverage": 100.0,
+      "crap": 3.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "Window::in_range",
+      "line": 59,
+      "cyclomatic": 2.0,
+      "coverage": 100.0,
+      "crap": 2.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "head",
+      "line": 120,
+      "cyclomatic": 2.0,
+      "coverage": 100.0,
+      "crap": 2.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "mine",
+      "line": 176,
+      "cyclomatic": 2.0,
+      "coverage": 100.0,
+      "crap": 2.0
+    },
+    {
+      "file": "./src/rename.rs",
+      "function": "similarity",
+      "line": 37,
+      "cyclomatic": 2.0,
+      "coverage": 100.0,
+      "crap": 2.0
+    },
+    {
+      "file": "./src/changes.rs",
+      "function": "ChangesError::from",
+      "line": 120,
+      "cyclomatic": 1.0,
+      "coverage": 0.0,
+      "crap": 2.0,
+      "uncovered": [
+        {
+          "start": 120,
+          "end": 122
+        }
+      ]
+    },
+    {
+      "file": "./src/history.rs",
+      "function": "push",
+      "line": 275,
+      "cyclomatic": 2.0,
+      "coverage": 100.0,
+      "crap": 2.0
+    },
+    {
+      "file": "./src/count.rs",
+      "function": "count_partners",
+      "line": 96,
+      "cyclomatic": 2.0,
+      "coverage": 100.0,
+      "crap": 2.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "Window::to_json",
+      "line": 66,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "Window::default",
+      "line": 76,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    },
+    {
+      "file": "./src/lib.rs",
+      "function": "GitError::new",
+      "line": 96,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    },
+    {
+      "file": "./src/rename.rs",
+      "function": "shared",
+      "line": 62,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    },
+    {
+      "file": "./src/rename.rs",
+      "function": "fnv1a",
+      "line": 69,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "decay",
+      "line": 40,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "Aliases::link",
+      "line": 60,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    },
+    {
+      "file": "./src/score.rs",
+      "function": "descending",
+      "line": 264,
+      "cyclomatic": 1.0,
+      "coverage": 100.0,
+      "crap": 1.0
+    }
+  ],
+  "diagnostics": {
+    "analyzed_files": 6,
+    "lcov_files": 96,
+    "matched_files": 6,
+    "source_only": {
+      "count": 0,
+      "examples": []
+    },
+    "lcov_only": {
+      "count": 90,
+      "examples": [
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/main.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/mcp/describe.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/mcp/frame.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/mcp/roots.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/mcp/rpc.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/mcp/tools.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/mcp.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/ops/agents.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/ops/budget.rs",
+        "/Users/abdul-qadir/Projects/a1-writer-graph.fT105V6d/phantom/crates/phantom-fractal/src/ops/calls.rs"
+      ]
+    }
+  }
+}
