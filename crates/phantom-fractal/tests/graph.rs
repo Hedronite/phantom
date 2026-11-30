@@ -124,6 +124,49 @@ fn reason_names(data: &Value) -> Vec<String> {
         .map(|reason| reason["reason"].as_str().expect("reason").to_owned())
         .collect()
 }
+
+/// A bin package whose focused symbols make calls the index never placed: a
+/// `dyn` trait call with two impls, a full-path trait call, and a call in a
+/// const initialiser. No symbol is `pub`, so nothing reports external users.
+fn rust_unplaced() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "Cargo.toml",
+            "[package]\nname = \"unplaced\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "src/main.rs",
+            "mod tr;\nmod caller;\nmod ufcs;\nmod a;\nmod init;\n\nfn main() {\n    caller::amb(&tr::A);\n}\n",
+        ),
+        (
+            "src/tr.rs",
+            "pub(crate) trait Tr {\n    fn m(&self);\n}\npub(crate) struct A;\nimpl Tr for A {\n    fn m(&self) {}\n}\npub(crate) struct B;\nimpl Tr for B {\n    fn m(&self) {}\n}\n",
+        ),
+        (
+            "src/caller.rs",
+            "use crate::tr::Tr;\n\npub(crate) fn amb(x: &dyn Tr) {\n    x.m();\n}\n",
+        ),
+        (
+            "src/ufcs.rs",
+            "use crate::tr::{A, Tr};\n\npub(crate) fn via_path() {\n    let s = A;\n    crate::tr::Tr::m(&s);\n}\n",
+        ),
+        ("src/a.rs", "pub(crate) fn k() -> i32 {\n    1\n}\n"),
+        ("src/init.rs", "const C: i32 = crate::a::k();\n"),
+    ]
+}
+
+/// A Go package whose focused function calls an anonymous interface method
+/// that the index never placed.
+fn go_unplaced() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("go.mod", "module amb\n\ngo 1.22\n"),
+        (
+            "amb/amb.go",
+            "package amb\n\ntype Shape interface{ Area() int }\n\ntype Sq struct{}\n\nfunc (s Sq) Area() int { return 1 }\n\ntype Ci struct{}\n\nfunc (c Ci) Area() int { return 2 }\n\nfunc Amb2(x interface{ Area() int }) int { return x.Area() }\n",
+        ),
+    ]
+}
+
 /// A bin package whose `main.rs` calls `a.rs` three times, once by a tier
 /// below path-exact, and a method through a dispatch tier.
 fn rust_calls() -> Vec<(&'static str, &'static str)> {
@@ -453,4 +496,62 @@ fn the_reply_data_deserializes_into_the_shared_snapshot() {
         assert!(!snapshot.truncated);
         assert!(snapshot.nodes.iter().all(|node| !node.dangling));
     }
+}
+
+#[test]
+fn a_focus_region_counts_the_calls_its_symbols_make() {
+    let world = World::new("unplaced", &rust_unplaced());
+    // A `dyn` trait call with two impls: no edge.
+    let amb = world.graph(&["--kind", "symbol", "--focus", "amb"]);
+    assert_eq!(amb["exact"], false, "{amb}");
+    assert!(
+        reason_names(&amb).contains(&"unresolved_refs".to_owned()),
+        "{amb}"
+    );
+    // A full-path trait call: no edge, by symbol and by file.
+    for args in [
+        vec!["--kind", "symbol", "--focus", "via_path"],
+        vec!["--focus", "src/ufcs.rs"],
+    ] {
+        let reply = world.graph(&args);
+        assert_eq!(reply["exact"], false, "{args:?}: {reply}");
+        assert!(
+            reason_names(&reply).contains(&"unresolved_refs".to_owned()),
+            "{args:?}: {reply}"
+        );
+    }
+    // A call in a const initialiser: no enclosing symbol, no edge.
+    let init = world.graph(&["--focus", "src/init.rs"]);
+    assert_eq!(init["exact"], false, "{init}");
+    assert_eq!(init["nodes"].as_array().expect("nodes").len(), 1, "{init}");
+    assert_eq!(init["edges"], serde_json::json!([]), "{init}");
+    assert!(
+        reason_names(&init).contains(&"unresolved_refs".to_owned()),
+        "{init}"
+    );
+    // A whole graph counts every unplaced ref, whichever name it calls.
+    let whole = world.graph(&[]);
+    assert_eq!(whole["exact"], false, "{whole}");
+    assert!(
+        reason_names(&whole).contains(&"unresolved_refs".to_owned()),
+        "{whole}"
+    );
+}
+
+#[test]
+fn a_go_focus_region_counts_its_unplaced_interface_call() {
+    let world = World::new("go-unplaced", &go_unplaced());
+    let amb = world.graph(&["--kind", "symbol", "--focus", "Amb2"]);
+    assert_eq!(amb["exact"], false, "{amb}");
+    assert!(
+        reason_names(&amb).contains(&"unresolved_refs".to_owned()),
+        "{amb}"
+    );
+    assert_eq!(amb["edges"], serde_json::json!([]), "{amb}");
+    let file = world.graph(&["--focus", "amb/amb.go"]);
+    assert_eq!(file["exact"], false, "{file}");
+    assert!(
+        reason_names(&file).contains(&"unresolved_refs".to_owned()),
+        "{file}"
+    );
 }

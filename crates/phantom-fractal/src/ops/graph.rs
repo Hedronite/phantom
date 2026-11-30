@@ -8,8 +8,9 @@
 //!
 //! The reply's `data` is the snapshot's own fields, from the shared type, plus
 //! the reply-level `exact` and `reasons`. It is true only when `reasons` is
-//! empty, as for `impact`; no edge is `exact` unless the store's confidence
-//! says the dependency exists.
+//! empty, as for `impact`. An edge is `exact` only when the store scores it
+//! 1.0 and its reason is not a dispatch tier: a dispatch reason names a
+//! candidate or an interface method, not the code that runs.
 use super::impact::{ReasonOut, reason_out};
 use super::lookup::{Names, Query, Retry, current_index, lookup};
 use super::{Failure, Reply, canonical_repo, fresh};
@@ -34,8 +35,12 @@ pub(crate) const DEPTH_DEFAULT: u8 = 1;
 pub(crate) const DEPTH_MAX: u8 = 5;
 /// The edge kinds a code graph is built from: the symbol-to-symbol ones.
 const EDGE_KINDS: [&str; 3] = ["call", "impl", "embeds"];
-/// Reasons that reach a target through a dispatch tier. The store may hold
-/// one at confidence 1.0, but it does not assert that the dependency exists.
+/// Reasons that reach a target through a dispatch tier. `interface-method`
+/// names the interface's method, not the method that runs, so a 1.0 edge of
+/// that reason is not exact and the reply's `interface_dispatch` carries the
+/// uncertainty. `unique-method` (0.5 Rust, 0.70 Go) and `embedded-method`
+/// (0.95 Go) are never stored at 1.0 today; they stay here as a guard, so a
+/// tier change cannot quietly make one exact.
 const DISPATCH_REASONS: [&str; 3] = ["unique-method", "interface-method", "embedded-method"];
 /// The instant `generated_at` carries when the index has no git head.
 const NO_INDEX_TIME: &str = "1970-01-01T00:00:00Z";
@@ -89,6 +94,10 @@ struct Node {
     kind: String,
     lang: Option<String>,
     rank: Option<f64>,
+    /// The symbol row, for a symbol node.
+    symbol: Option<i64>,
+    /// The file row, for a file node and for a symbol node's file.
+    file: Option<i64>,
 }
 /// One edge before it becomes a [`GraphEdge`].
 struct Edge {
@@ -230,6 +239,8 @@ fn nodes(
                         kind: "file".to_owned(),
                         lang: Some(file.lang.clone()),
                         rank: file_rank.get(&file.id).copied(),
+                        symbol: None,
+                        file: Some(file.id),
                     },
                 );
             }
@@ -246,6 +257,8 @@ fn nodes(
                         kind: symbol.kind.clone(),
                         lang: Some(symbol.lang.clone()),
                         rank: symbol_rank.get(&symbol.id).copied(),
+                        symbol: Some(symbol.id),
+                        file: Some(symbol.file_id),
                     },
                 );
             }
@@ -379,7 +392,7 @@ fn answer(
     let start = focus(&universe, store, names, request.focus.as_deref(), root)?;
     let (nodes, edges) = universe.region(start.as_deref(), request.depth);
     let (nodes, edges, truncated) = capped(nodes, edges, request.max_nodes);
-    let reasons = completeness(store, root, &nodes, stale, truncated)?;
+    let reasons = completeness(store, root, request.kind, &nodes, stale, truncated)?;
     let exact = reasons.is_empty();
     let graph = snapshot(root, store, &nodes, &edges, truncated);
     Ok(GraphResult {
@@ -456,12 +469,25 @@ fn edge_order(a: &Edge, b: &Edge) -> std::cmp::Ordering {
 fn completeness(
     store: &Store,
     root: &Path,
+    kind: GraphKind,
     nodes: &[&Node],
     stale: bool,
     truncated: bool,
 ) -> Result<Vec<ReasonCount>, Failure> {
     let diff = diff_state(root, store, stale);
-    let mut reasons = reasons_of(store, &facts(store, nodes)?, &diff)?;
+    let facts = facts(store, nodes, kind)?;
+    let mut reasons = reasons_of(store, &facts, &diff)?;
+    // `reasons_of` reads the caller side: refs that name a region symbol.
+    // The refs the region's symbols make are the other half, and a file-level
+    // ref (a const initialiser) belongs to a file region too.
+    let symbols: BTreeSet<i64> = facts.iter().map(|facts| facts.id).collect();
+    let names: BTreeSet<&str> = facts.iter().map(|facts| facts.name.as_str()).collect();
+    let files: BTreeSet<i64> = match kind {
+        GraphKind::File => nodes.iter().filter_map(|node| node.file).collect(),
+        GraphKind::Symbol => BTreeSet::new(),
+    };
+    let (calls, macros) = store.unplaced_refs_from(&symbols, &files, &names)?;
+    reasons = with_counts(reasons, calls, macros);
     if truncated {
         reasons.push(ReasonCount {
             reason: CompletenessReason::Truncated,
@@ -469,6 +495,33 @@ fn completeness(
         });
     }
     Ok(reasons)
+}
+
+/// `reasons` with `calls` added to `unresolved_refs` and `macros` to
+/// `macro_boundary`, kept in [`CompletenessReason::ALL`] order.
+fn with_counts(mut reasons: Vec<ReasonCount>, calls: i64, macros: i64) -> Vec<ReasonCount> {
+    for (reason, count) in [
+        (CompletenessReason::UnresolvedRefs, calls),
+        (CompletenessReason::MacroBoundary, macros),
+    ] {
+        let Some(add) = u64::try_from(count).ok().filter(|count| *count > 0) else {
+            continue;
+        };
+        match reasons.iter_mut().find(|entry| entry.reason == reason) {
+            Some(entry) => entry.count = entry.count.map(|count| count.saturating_add(add)),
+            None => reasons.push(ReasonCount {
+                reason,
+                count: Some(add),
+            }),
+        }
+    }
+    reasons.sort_by_key(|entry| {
+        CompletenessReason::ALL
+            .iter()
+            .position(|reason| *reason == entry.reason)
+            .unwrap_or(usize::MAX)
+    });
+    reasons
 }
 /// The snapshot `data` carries, with `degree` counted within the region.
 fn snapshot(
@@ -527,17 +580,27 @@ fn edge_is_exact(confidence: f64, reason: &str) -> bool {
     confidence == 1.0 && !DISPATCH_REASONS.contains(&reason)
 }
 /// The stored facts of every symbol the returned nodes cover, which the
-/// completeness reasons are evaluated over.
-fn facts(store: &Store, nodes: &[&Node]) -> Result<Vec<SymbolFacts>, Failure> {
-    let paths: BTreeSet<&str> = nodes
-        .iter()
-        .filter_map(|node| node.path.as_deref())
-        .collect();
-    Ok(store
-        .symbol_facts_all()?
-        .into_iter()
-        .filter(|facts| paths.contains(facts.file.as_str()))
-        .collect())
+/// completeness reasons are evaluated over: the symbols themselves at symbol
+/// granularity, and every symbol of the returned files at file granularity.
+fn facts(store: &Store, nodes: &[&Node], kind: GraphKind) -> Result<Vec<SymbolFacts>, Failure> {
+    let all = store.symbol_facts_all()?;
+    Ok(match kind {
+        GraphKind::Symbol => {
+            let ids: BTreeSet<i64> = nodes.iter().filter_map(|node| node.symbol).collect();
+            all.into_iter()
+                .filter(|facts| ids.contains(&facts.id))
+                .collect()
+        }
+        GraphKind::File => {
+            let paths: BTreeSet<&str> = nodes
+                .iter()
+                .filter_map(|node| node.path.as_deref())
+                .collect();
+            all.into_iter()
+                .filter(|facts| paths.contains(facts.file.as_str()))
+                .collect()
+        }
+    })
 }
 /// What the work tree changed against HEAD that the index does not hold.
 /// Only a stale index is diffed; anything unreadable leaves `stale_index`

@@ -1707,4 +1707,45 @@ fn graph_reads_agree_with_the_row_reads() {
             + store.value_refs_named("ghost").expect("ghost"),
     );
     assert_eq!(counts, per_name);
+
+    // The refs a region makes, which the name reads never see. A name the
+    // reads already counted is left out, so the halves never double count.
+    let outer = symbols
+        .iter()
+        .find(|symbol| symbol.name == "outer")
+        .expect("outer")
+        .id;
+    let other: BTreeSet<&str> = BTreeSet::from(["other"]);
+    assert_eq!(
+        store
+            .unplaced_refs_from(&BTreeSet::from([outer]), &BTreeSet::new(), &other)
+            .expect("from symbol"),
+        (0, 0),
+        "the placed call is not unplaced"
+    );
+    assert_eq!(
+        store
+            .unplaced_refs_from(&BTreeSet::new(), &BTreeSet::from([file_id]), &other)
+            .expect("from file"),
+        (5, 2),
+        "refs outside a symbol count through their file"
+    );
+    assert_eq!(
+        store
+            .unplaced_refs_from(&BTreeSet::from([outer]), &BTreeSet::from([file_id]), &other)
+            .expect("both"),
+        (5, 2),
+        "a ref with both its symbol and its file in the region counts once"
+    );
+    assert_eq!(
+        store
+            .unplaced_refs_from(
+                &BTreeSet::new(),
+                &BTreeSet::from([file_id]),
+                &BTreeSet::from(["ghost"])
+            )
+            .expect("named"),
+        (1, 0),
+        "the pick value ref is the only one not named ghost"
+    );
 }

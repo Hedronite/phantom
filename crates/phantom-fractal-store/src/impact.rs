@@ -44,6 +44,48 @@ fn tally(
     out
 }
 
+/// The `(calls, macro_args)` an unplaced ref adds to a region.
+/// One ref as the origin counts read it.
+struct RefOrigin {
+    id: i64,
+    file: i64,
+    from: Option<i64>,
+    kind: String,
+    name: String,
+}
+
+fn tally_origins(
+    refs: &[RefOrigin],
+    placed: &std::collections::BTreeSet<i64>,
+    symbols: &std::collections::BTreeSet<i64>,
+    files: &std::collections::BTreeSet<i64>,
+    names: &std::collections::BTreeSet<&str>,
+) -> (i64, i64) {
+    let mut out = (0, 0);
+    for origin in refs {
+        if placed.contains(&origin.id) || names.contains(origin.name.as_str()) {
+            continue;
+        }
+        let inside = match origin.from {
+            Some(symbol) => symbols.contains(&symbol),
+            None => files.contains(&origin.file),
+        };
+        if inside {
+            add_origin(&mut out, &origin.kind);
+        }
+    }
+    out
+}
+
+/// Add one unplaced ref of `kind` to the `(calls, macro_args)` counts.
+fn add_origin(out: &mut (i64, i64), kind: &str) {
+    match kind {
+        "call" | "method_call" | "value_ref" => out.0 += 1,
+        "macro_arg" => out.1 += 1,
+        _ => {}
+    }
+}
+
 /// Add one ref to the `(unresolved, macro_args, value_refs)` counts.
 fn add_count(out: &mut (i64, i64, i64), placed: bool, kind: &str) {
     match kind {
@@ -116,6 +158,40 @@ impl crate::Store {
                 is_test: row.get::<_, i64>(7)? != 0,
                 package: row.get(8)?,
                 target_kind: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+    /// The unplaced refs made from the region `symbols`, plus those a file
+    /// in `files` makes outside any symbol (a const initialiser, say), as
+    /// `(calls, macro_args)`. A ref whose last segment is in `names` is left
+    /// out, because the name reads already counted it, so the two halves
+    /// never double count. A ref counts once when both its symbol and its
+    /// file are in the region. `calls` covers `call`, `method_call` and
+    /// `value_ref`; `macro_args` covers `macro_arg`.
+    pub fn unplaced_refs_from(
+        &self,
+        symbols: &std::collections::BTreeSet<i64>,
+        files: &std::collections::BTreeSet<i64>,
+        names: &std::collections::BTreeSet<&str>,
+    ) -> Result<(i64, i64), StoreError> {
+        let placed = self.placed_ref_ids()?;
+        let refs = self.ref_origins()?;
+        Ok(tally_origins(&refs, &placed, symbols, files, names))
+    }
+    /// Every ref as [`RefOrigin`], in row order.
+    fn ref_origins(&self) -> Result<Vec<RefOrigin>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, file_id, from_symbol, kind, last_segment FROM refs")?;
+        let rows = statement.query_map([], |row| {
+            Ok(RefOrigin {
+                id: row.get(0)?,
+                file: row.get(1)?,
+                from: row.get(2)?,
+                kind: row.get(3)?,
+                name: row.get(4)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>()
