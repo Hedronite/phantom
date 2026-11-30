@@ -289,7 +289,7 @@ pub(crate) fn list(allow_index: bool) -> Vec<Value> {
                         "enum": ["decayed", "count"],
                         "default": "decayed",
                         "description": "`decayed`: the stored, decay-weighted, lift-filtered \
-                            partners among indexed Rust files. `count`: for every tracked file, \
+                            partners among indexed files. `count`: for every tracked file, \
                             the commits it shared with `file`, with no decay and no lift floor.",
                     },
                     "min_lift": {
