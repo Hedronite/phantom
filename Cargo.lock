@@ -1216,7 +1216,7 @@ dependencies = [
 [[package]]
 name = "lapis-graph"
 version = "0.1.0"
-source = "git+https://github.com/Hedronite/lapis-lattice?rev=fb627597c6bbde9ca697859a461323b03c784514#fb627597c6bbde9ca697859a461323b03c784514"
+source = "git+https://github.com/Hedronite/lapis-lattice?rev=0b91987fa8b7c47912288559b0f09ac39cf8aab4#0b91987fa8b7c47912288559b0f09ac39cf8aab4"
 dependencies = [
  "serde",
 ]
