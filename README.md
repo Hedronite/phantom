@@ -214,7 +214,7 @@ Pre-release, version `0.0.0`. The command line and the envelope (`schema: 1`) ar
 
 ## Reference
 
-[docs/reference.md](docs/reference.md) documents every command, reply field and exit code: [Calls](docs/reference.md#calls), [Impact](docs/reference.md#impact), [Diff impact](docs/reference.md#diff-impact), [Show](docs/reference.md#show), [Rank](docs/reference.md#rank), [Map](docs/reference.md#map), [Co-change](docs/reference.md#co-change), [Freshness](docs/reference.md#freshness), [Watch](docs/reference.md#watch), [Path](docs/reference.md#path), [Registry](docs/reference.md#registry), [Doctor](docs/reference.md#doctor), [MCP](docs/reference.md#mcp), [Version](docs/reference.md#version) and [Quality](docs/reference.md#quality).
+[docs/reference.md](docs/reference.md) documents the commands, their reply fields and their exit codes: [Calls](docs/reference.md#calls), [Impact](docs/reference.md#impact), [Diff impact](docs/reference.md#diff-impact), [Show](docs/reference.md#show), [Rank](docs/reference.md#rank), [Map](docs/reference.md#map), [Co-change](docs/reference.md#co-change), [Freshness](docs/reference.md#freshness), [Watch](docs/reference.md#watch), [Path](docs/reference.md#path), [Registry](docs/reference.md#registry), [Doctor](docs/reference.md#doctor), [MCP](docs/reference.md#mcp), [Version](docs/reference.md#version) and [Quality](docs/reference.md#quality).
 
 ## Licence
 

@@ -56,7 +56,7 @@ The `index` envelope holds counts only, never a path:
 
 - files: `written`, `unchanged`, `not_utf8`, and `skipped`;
 - the graph: `modules`, `orphans` (`.rs` files no target reaches), and `edges`, the call edges only;
-- `edges_by_reason`: the edges for each of the nine [reasons](#resolution), keyed by reason, every key present even when it is 0;
+- `edges_by_reason`: the edges for each of the ten [reasons](#resolution), keyed by reason, every key present even when it is 0;
 - calls left without an edge: `unresolved`, `external`, `no_source`, `method_calls` (method calls on a receiver other than `self` that got no edge), and `macros`;
 - on a git root only, `cochange`: the stored scan's `head`, `commits_seen`, `skipped_bulk`, `pairs`, and `window`, as [Co-change](#co-change) describes. On any other tree the key is absent.
 
@@ -319,10 +319,11 @@ Canon §7.3 describes more than this command does. The impact of a diff is [Diff
 - `base`: `{kind, ref, oid}`, where `kind` is `head` or `ref`, `ref` is the name `--against` gave or `null`, and `oid` is the commit's full hex id.
 - `changed`: `{path, key, name, change, in_index}` for each changed symbol, by path, then key. `in_index` says whether the index holds that key.
 - `files_only`: `{path, change}` for each changed file with no changed symbol: a file that is not `.rs`, or a `.rs` change that touches no symbol's lines, such as a comment between items.
-- `manifest_changed`: true when a `Cargo.toml` changed.
-- `impact`: `{risk, exact, reasons, counts, groups, tests, options}`, the shape of [Impact](#impact) without its `symbol`. The walk starts from every changed symbol the index holds, and each reached symbol keeps its best path. A changed symbol is never a hit. Two reasons join the five of [Completeness](#completeness), after them:
+- `manifest_changed`: true when a manifest changed: a `Cargo.toml`, `go.mod` or `go.work`.
+- `impact`: `{risk, exact, reasons, counts, groups, tests, options}`, the shape of [Impact](#impact) without its `symbol`. The walk starts from every changed symbol the index holds, and each reached symbol keeps its best path. A changed symbol is never a hit. Three reasons join those of [Completeness](#completeness), after them:
   - `stale_index` (no count): the index is stale, as `meta.stale` says, so it may not hold the change's calls. Run `index` first.
   - `unindexed_changes`: how many changed symbols the index does not hold, such as one added since the last `index` or one removed by it.
+  - `manifest_changed` (no count): a manifest changed (`Cargo.toml`, `go.mod` or `go.work`), which changes what resolves but is no symbol a walk can start from.
 
 Under `--max-tokens`, the deepest group's hits go first, from the end, then the next group's, then `tests`, then `files_only`, then `changed`, each from the end. `base`, the counts, `risk`, `exact`, and `reasons` are never dropped.
 
@@ -897,7 +898,7 @@ Two Go trees: [go-tops](https://github.com/Hedronite/go-tops) at `9bba70bb` and 
 
 ### The quality gate
 
-Each crate runs `cargo-tops gate` from its own directory, with cargo-tops 0.2.0 from an isolated install. [RUST-TOPS.md](../RUST-TOPS.md) gives each crate's thresholds and how to run the gate. All eight crates exit 0.
+Each crate runs `cargo-tops gate` from its own directory, with cargo-tops 0.2.0 from an isolated install. [RUST-TOPS.md](../RUST-TOPS.md) gives each crate's thresholds and how to run the gate. At `c3185a0` all eight crates then in the workspace exit 0. `phantom-fractal-lang-go`, added since, passes the same gate at `134f4c8a` with 0 missed mutants, and is not in the table below.
 
 0.2.0 applies no coverage or CRAP threshold. So each crate's figures are read from the cargo-llvm-cov summary, cargo-crap's report and cargo-mutants' outcomes, and compared with its `rust-tops.yaml`. cargo-tops 0.4.0, with protocol 1.2.0, is merged upstream and not yet run here.
 
