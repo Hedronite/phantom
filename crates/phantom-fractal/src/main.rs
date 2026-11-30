@@ -75,7 +75,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Index the Rust files under PATH. The database is written to the data
+    /// Index the Rust and Go files under PATH. The database is written to the data
     /// directory, never under PATH. On a git root, also store the co-change
     /// of its history, read without running git.
     Index {

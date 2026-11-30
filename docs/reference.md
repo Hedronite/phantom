@@ -508,7 +508,7 @@ On a git root, `index`'s `data` ends with `cochange: {head, commits_seen, skippe
 `cochange FILE [--min-lift X] [--limit N] [--repo PATH] [--max-tokens N]` lists FILE's partners from the stored scan. `cochange FILE --count` gives raw counts instead, as [below](#cochange---count) describes.
 
 - **Arguments.** FILE is an indexed file, relative to the indexed tree; a leading `./` is allowed. `--min-lift` is a number from 0 to 1000, 1.5 by default. `--limit` is 1 to 100, 20 by default, and a larger one is [cut to 100](#limits-above-100).
-- **Errors.** Any other value is usage, exit 1. No index is `no_index`, exit 2. A FILE that is not indexed, such as a `README.md`, a `Cargo.toml` or a file deleted since, is `not_found`, exit 3, with the message `file is not indexed at HEAD: co-change is kept only for indexed Rust files; give a path relative to the repo, or for raw counts over every tracked file use cochange --count or git log`. The message never holds the path.
+- **Errors.** Any other value is usage, exit 1. No index is `no_index`, exit 2. A FILE that is not indexed, such as a `README.md`, a `Cargo.toml` or a file deleted since, is `not_found`, exit 3, with the message `file is not indexed at HEAD: co-change is kept only for indexed files; give a path relative to the repo, or for raw counts over every tracked file use cochange --count or git log`, or `indexed Rust files` in place of `indexed files` when the index holds only Rust. The message never holds the path.
 - **It never writes.** The same index and arguments always give the same bytes.
 
 `data` holds these keys, in this order:
