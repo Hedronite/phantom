@@ -1,4 +1,0 @@
-crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(None)
-crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(Some(1))
-crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(Some(-1))
-crates/phantom-fractal-git/src/lib.rs:128:5: replace commit_time -> Result<Option<i64>, GitError> with Ok(Some(0))
