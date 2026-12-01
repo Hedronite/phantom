@@ -44,7 +44,6 @@ fn tally(
     out
 }
 
-/// The `(calls, macro_args)` an unplaced ref adds to a region.
 /// One ref as the origin counts read it.
 struct RefOrigin {
     id: i64,
@@ -54,6 +53,7 @@ struct RefOrigin {
     name: String,
 }
 
+/// The `(calls, macro_args)` an unplaced ref adds to a region.
 fn tally_origins(
     refs: &[RefOrigin],
     placed: &std::collections::BTreeSet<i64>,
