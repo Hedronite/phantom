@@ -544,6 +544,11 @@ fn a_focus_region_counts_the_calls_its_symbols_make() {
             assert!(reason["count"].is_null(), "no count for {reason}");
         }
     }
+    assert_eq!(
+        reason_names(&whole),
+        ["unresolved_refs", "trait_dispatch"],
+        "the merged entry keeps the fixed reason order"
+    );
 }
 
 #[test]
