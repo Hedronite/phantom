@@ -63,18 +63,38 @@ fn tally_origins(
 ) -> (i64, i64) {
     let mut out = (0, 0);
     for origin in refs {
-        if placed.contains(&origin.id) || names.contains(origin.name.as_str()) {
-            continue;
-        }
-        let inside = match origin.from {
-            Some(symbol) => symbols.contains(&symbol),
-            None => files.contains(&origin.file),
-        };
-        if inside {
+        if counts_for(origin, placed, symbols, files, names) {
             add_origin(&mut out, &origin.kind);
         }
     }
     out
+}
+
+/// True when an unplaced ref belongs to the region and no name read counted
+/// it.
+fn counts_for(
+    origin: &RefOrigin,
+    placed: &std::collections::BTreeSet<i64>,
+    symbols: &std::collections::BTreeSet<i64>,
+    files: &std::collections::BTreeSet<i64>,
+    names: &std::collections::BTreeSet<&str>,
+) -> bool {
+    !placed.contains(&origin.id)
+        && !names.contains(origin.name.as_str())
+        && in_region(origin, symbols, files)
+}
+
+/// True when the ref is made from the region: by one of its symbols, or, with
+/// no enclosing symbol, from one of its files.
+fn in_region(
+    origin: &RefOrigin,
+    symbols: &std::collections::BTreeSet<i64>,
+    files: &std::collections::BTreeSet<i64>,
+) -> bool {
+    match origin.from {
+        Some(symbol) => symbols.contains(&symbol),
+        None => files.contains(&origin.file),
+    }
 }
 
 /// Add one unplaced ref of `kind` to the `(calls, macro_args)` counts.

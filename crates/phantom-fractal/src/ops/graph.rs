@@ -477,16 +477,7 @@ fn completeness(
     let diff = diff_state(root, store, stale);
     let facts = facts(store, nodes, kind)?;
     let mut reasons = reasons_of(store, &facts, &diff)?;
-    // `reasons_of` reads the caller side: refs that name a region symbol.
-    // The refs the region's symbols make are the other half, and a file-level
-    // ref (a const initialiser) belongs to a file region too.
-    let symbols: BTreeSet<i64> = facts.iter().map(|facts| facts.id).collect();
-    let names: BTreeSet<&str> = facts.iter().map(|facts| facts.name.as_str()).collect();
-    let files: BTreeSet<i64> = match kind {
-        GraphKind::File => nodes.iter().filter_map(|node| node.file).collect(),
-        GraphKind::Symbol => BTreeSet::new(),
-    };
-    let (calls, macros) = store.unplaced_refs_from(&symbols, &files, &names)?;
+    let (calls, macros) = origin_counts(store, kind, nodes, &facts)?;
     reasons = with_counts(reasons, calls, macros);
     if truncated {
         reasons.push(ReasonCount {
@@ -497,6 +488,23 @@ fn completeness(
     Ok(reasons)
 }
 
+/// The unplaced refs the region makes, which `reasons_of` does not see: it
+/// reads the caller side, the refs that name a region symbol. A file-level ref
+/// (a const initialiser call) belongs to a file region too.
+fn origin_counts(
+    store: &Store,
+    kind: GraphKind,
+    nodes: &[&Node],
+    facts: &[SymbolFacts],
+) -> Result<(i64, i64), Failure> {
+    let symbols: BTreeSet<i64> = facts.iter().map(|facts| facts.id).collect();
+    let names: BTreeSet<&str> = facts.iter().map(|facts| facts.name.as_str()).collect();
+    let files: BTreeSet<i64> = match kind {
+        GraphKind::File => nodes.iter().filter_map(|node| node.file).collect(),
+        GraphKind::Symbol => BTreeSet::new(),
+    };
+    Ok(store.unplaced_refs_from(&symbols, &files, &names)?)
+}
 /// `reasons` with `calls` added to `unresolved_refs` and `macros` to
 /// `macro_boundary`, kept in [`CompletenessReason::ALL`] order.
 fn with_counts(mut reasons: Vec<ReasonCount>, calls: i64, macros: i64) -> Vec<ReasonCount> {
