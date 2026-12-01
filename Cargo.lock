@@ -1216,7 +1216,8 @@ dependencies = [
 [[package]]
 name = "lapis-graph"
 version = "0.1.0"
-source = "git+https://github.com/Hedronite/lapis-lattice?rev=0b91987fa8b7c47912288559b0f09ac39cf8aab4#0b91987fa8b7c47912288559b0f09ac39cf8aab4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0458624fb1187991d512f8c4361995be5187a81359eda0216b181f4675707ea"
 dependencies = [
  "serde",
 ]
