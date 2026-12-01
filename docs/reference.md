@@ -280,6 +280,7 @@ A test that is reached goes to `tests`, with its depth, and never to `groups`. I
 | `interface_dispatch` | SYMBOL is a Go method that a call through an interface value can reach by structural satisfaction, with no edge. | null |
 | `value_reference` | SYMBOL's name is used as a value rather than called, such as a Go func value or callback, so calls through that value have no edge. | how many |
 | `build_excluded` | Go files were left out by build constraints under the pinned configuration (`linux/amd64`, `unix`, `cgo` off, `gc`). | how many |
+| `truncated` | The answer was cut to its node cap, so it is a partial graph. `graph` only. | null |
 
 `exact` is true only when `reasons` is empty. The reasons are worked out for SYMBOL alone, not for the symbols it reaches.
 
@@ -475,6 +476,18 @@ app/src/shapes.rs  [r 0.191]
 ```
 
 The header costs 16, each file line 9, the symbol lines 7 to 13, and the footer 19: 132 in all. Packing gets 142, 95% of 150. Keeping back the header and the footer leaves 107, the lines shown take 97, and the next one, `fn Circle::name`, costs 14, so the map stops there.
+
+## Graph
+
+`graph [--kind file|symbol] [--focus PATH-OR-SYMBOL] [--depth N] [--max-nodes N] [--repo PATH]` returns the whole index as one `lapis_graph::GraphSnapshot`, the shared contract Lapis draws: `generated_at`, `vault`, `truncated`, `nodes`, `edges`, then the reply-level `exact` and `reasons`.
+
+- **Arguments.** `--kind file`, the default, gives one node per indexed file and aggregates the stored symbol edges between two distinct files; `--kind symbol` gives one node per indexed symbol, keyed by its stable key. `--focus` takes an indexed file path, or a symbol as `show` takes it, and returns only its neighbourhood out to `--depth`, 1 to 5, default 1, walking both directions; without `--focus`, `--depth` is ignored. `--max-nodes` is 1 to 20000, default 2000.
+- **Nodes.** `id` is the file path, or the symbol's stable key; `path` is repo-relative; `title` is the path, or the symbol's display name; `kind` is `file` or the stored symbol kind; `lang` is `rust` or `go`; `rank` is the PageRank `rank` uses; `degree` counts the returned edges. `dangling` is false and `x` and `y` are absent: layout is the canvas's job.
+- **Edges.** A symbol edge carries the store's `confidence` and `reason`, and `exact` is true only at confidence 1.0 with a reason that is not a dispatch tier. A dispatch reason names a candidate or an interface method, not the code that runs: a Go `interface-method` edge at 1.0 points at the interface's method spec, and the reply's `interface_dispatch` reason carries the uncertainty. `unique-method` and `embedded-method` are never stored at 1.0 today; they stay in the tier list as a guard. A file edge carries `weight`, the number of symbol edges between the two files, `exact` when at least one of them is, and `reasons`, the reasons of the non-exact ones.
+- **Order and time.** Nodes are sorted by `id`, edges by `src` then `dst`. `generated_at` is the committer time of the commit the last index pass stored, never the clock, so an unchanged index serializes to the same bytes; it is `1970-01-01T00:00:00Z` when the tree has no git head.
+- **Completeness.** `exact` is true only when `reasons` is empty. The reasons are worked out over every symbol the returned nodes cover, in both directions: unplaced refs that name one of them (`unresolved_refs`, `macro_boundary`, `value_reference`) and unplaced refs they make (`unresolved_refs` for a call, method call or value reference, `macro_boundary` for a macro argument), plus `trait_dispatch` or `interface_dispatch` where a region symbol is such a method, `stale_index`, `unindexed_changes` and `manifest_changed` from the work tree against HEAD, and `truncated` when the cap cut the graph. At file granularity a ref a file makes outside any symbol, such as a const initialiser call, counts through its file.
+- **Errors.** A bad `--kind`, `--depth` or `--max-nodes` is usage, exit 1. No index is `no_index`, exit 2. A `--focus` that no node answers is `not_found`, exit 3; an ambiguous symbol name is `ambiguous`, exit 6, with its candidates.
+- **It never writes.** The same index and arguments give the same bytes.
 
 ## Co-change
 
@@ -735,6 +748,7 @@ The server is read-only by default. It offers these tools:
 | `impact` | `symbol`, `repo?`, `depth?` (1 to 5, default 3), `min_confidence?` (above 0 and at most 1, default 0.2), `include_tests?` (default true), `summary?` (default false), `limit?` (1 to 100; above is cut to 100), `max_tokens?` | `impact` |
 | `top_ranked` | `kind?` (`symbols` or `files`, default `symbols`), `focus?` (an array of at most 100 paths), `limit?` (1 to 100, default 20; above is cut to 100), `repo?`, `max_tokens?` | `rank` |
 | `repo_map` | `budget` (1 to 100000), `focus?` (an array of at most 100 paths), `detail?` (`files`, `symbols`, or `full`, default `symbols`), `repo?` | `map` |
+| `repo_graph` | `kind?` (`file` or `symbol`, default `file`), `focus?` (a path or a symbol), `depth?` (1 to 5, default 1), `max_nodes?` (1 to 20000, default 2000), `repo?` | `graph` |
 | `cochange` | `file`, `mode?` (`decayed` or `count`, default `decayed`), `min_lift?` (0 to 1000, default 1.5; `decayed` only), `limit?` (1 to 100, default 20; above is cut to 100), `repo?`, `max_tokens?` | `cochange`, or with `mode: "count"` `cochange --count` |
 | `diff_impact` | `against?` (a branch, a tag, or a commit id of at least 7 hex digits), `depth?`, `min_confidence?` and `include_tests?` as for `impact`, `summary_only?` (default false), `max_tokens?`, `repo?` | `impact --diff`, or `--against` |
 | `symbol_path` | `from`, `to`, `max_depth?` (1 to 20, default 10), `max_tokens?`, `repo?` | `path` |

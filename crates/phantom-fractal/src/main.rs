@@ -47,8 +47,8 @@ use serde::Serialize;
 
 use crate::ops::{
     CallsRequest, CochangeRequest, CountRequest, DiffRequest, DoctorRequest, Failure, FindRequest,
-    ImpactRequest, IndexRequest, MapRequest, PathRequest, RankKind, RankRequest, Reply,
-    ShowRequest, StatusRequest, Target, VersionRequest,
+    GraphKind, GraphRequest, ImpactRequest, IndexRequest, MapRequest, PathRequest, RankKind,
+    RankRequest, Reply, ShowRequest, StatusRequest, Target, VersionRequest,
 };
 
 /// Canon exit 1: usage or internal error.
@@ -272,6 +272,33 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Export the index as one graph snapshot: nodes are files, or symbols
+    /// with their stable keys, and edges are the stored calls, impls and
+    /// embeds. `--focus` returns one node's neighbourhood out to `--depth`;
+    /// above `--max-nodes` the highest-ranked nodes are kept and
+    /// `truncated` is true. A truncated or stale graph is not `exact`.
+    Graph {
+        /// Granularity: files, the default, or symbols.
+        #[arg(long, default_value = "file", value_parser = ["file", "symbol"])]
+        kind: String,
+        /// An indexed file path, or a symbol as `show` takes it: return only
+        /// its neighbourhood out to `--depth`.
+        #[arg(long)]
+        focus: Option<String>,
+        /// Hops in both directions from `--focus`, 1 to 5. Ignored without
+        /// one.
+        #[arg(long, default_value_t = ops::graph::DEPTH_DEFAULT,
+              value_parser = clap::value_parser!(u8).range(1..=i64::from(ops::graph::DEPTH_MAX)))]
+        depth: u8,
+        /// Most nodes returned, 1 to 20000. Above it the highest-ranked
+        /// nodes are kept, `truncated` is true and the reply is not exact.
+        #[arg(long, default_value_t = ops::graph::MAX_NODES_DEFAULT,
+              value_parser = clap::value_parser!(u64).range(1..=ops::graph::MAX_NODES_MAX))]
+        max_nodes: u64,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// Say whether the index is stale and why: what an index pass would
     /// change, HEAD now and at the last pass, the stored counts, versions
     /// and epochs, and whether a writer holds the index. Writes nothing.
@@ -370,6 +397,7 @@ impl Command {
             | Self::Rank { repo, .. }
             | Self::Cochange { repo, .. }
             | Self::Map { repo, .. }
+            | Self::Graph { repo, .. }
             | Self::Status { repo }
             | Self::Path { repo, .. }
             | Self::Watch { repo, .. } => Some(repo),
@@ -554,6 +582,20 @@ fn main() -> ExitCode {
             focus,
             // clap admits only the three names.
             detail: ops::map::detail(&detail).unwrap_or_default(),
+            repo,
+        })),
+        Command::Graph {
+            kind,
+            focus,
+            depth,
+            max_nodes,
+            repo,
+        } => emit(ops::graph(&GraphRequest {
+            // clap admits only the two names.
+            kind: GraphKind::parse(&kind).unwrap_or_default(),
+            focus,
+            depth,
+            max_nodes,
             repo,
         })),
         Command::Status { repo } => emit(ops::status(&StatusRequest { repo })),

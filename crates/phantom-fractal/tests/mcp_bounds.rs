@@ -15,7 +15,7 @@ use support::{Repo, TempDir, history};
 const BIN: &str = env!("CARGO_BIN_EXE_phantom-fractal");
 
 /// The tools that take `repo`.
-const REPO_TOOLS: [&str; 11] = [
+const REPO_TOOLS: [&str; 12] = [
     "find_symbols",
     "show_symbol",
     "callers",
@@ -23,6 +23,7 @@ const REPO_TOOLS: [&str; 11] = [
     "impact",
     "top_ranked",
     "repo_map",
+    "repo_graph",
     "cochange",
     "diff_impact",
     "symbol_path",
@@ -56,6 +57,8 @@ fn bounds() -> Vec<(&'static str, &'static str, usize)> {
         ("top_ranked", "focus", 4096),
         ("repo_map", "focus", 4096),
         ("repo_map", "detail", 1024),
+        ("repo_graph", "focus", 4096),
+        ("repo_graph", "kind", 1024),
         ("cochange", "file", 4096),
         ("cochange", "mode", 1024),
         ("diff_impact", "against", 256),
@@ -82,7 +85,8 @@ fn text(count: usize, wide: bool) -> String {
 fn call(tool: &'static str, name: &str, count: usize, wide: bool) -> (&'static str, Value) {
     let mut arguments = base(tool);
     let value = text(count, wide);
-    arguments[name] = if name == "focus" {
+    // `top_ranked` and `repo_map` take a focus array; `repo_graph` one path.
+    arguments[name] = if name == "focus" && tool != "repo_graph" {
         json!([value])
     } else {
         json!(value)

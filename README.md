@@ -84,6 +84,7 @@ Each command prints one JSON envelope, `{"ok", "data", "meta", "error", "schema"
 | How does A reach B? | `path FROM TO` | The shortest call path, with the confidence of each hop. |
 | What else changes with this file? | `cochange FILE` | From git history: decayed, lift-filtered weights, or raw counts with `--count`. |
 | Where do I start? | `map --budget N`, `rank` | A ranked map that never exceeds the token budget, and the most central symbols or files. |
+| What does the whole graph look like? | `graph --kind file\|symbol` | One snapshot of nodes and edges for a canvas: files or symbols, a focus's neighbourhood, and `exact` with its reasons. |
 | Is the index current? | `status` | What changed since the last `index`, and why the index is stale. |
 
 Names can be bare (`helper`), qualified (`Type::method`, `module::name`, `<crate>::item`), by definition site (`src/util.rs:5`, on a fresh index), or a `display` copied from any reply. Go names use `.`: `pkg.Func`, `Type.Method`, `import/path.Func`, `dir/f.go::Type.Method`. A name that matches nothing returns `did_you_mean`; one that matches several returns the candidates.

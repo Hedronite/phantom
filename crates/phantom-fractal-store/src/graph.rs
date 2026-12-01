@@ -64,6 +64,31 @@ pub struct EdgeRow {
     pub ref_id: Option<i64>,
 }
 
+/// One file as the graph export reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphFile {
+    pub id: i64,
+    /// Repo-relative path.
+    pub path: String,
+    /// `rust`, `go`, or whatever the extractor stored.
+    pub lang: String,
+}
+
+/// One symbol as the graph export reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphSymbol {
+    pub id: i64,
+    /// The key `show --id` takes.
+    pub stable_key: String,
+    pub name: String,
+    /// Lowercase stored kind: `function`, `struct`, `method`, among others.
+    pub kind: String,
+    pub file_id: i64,
+    /// Repo-relative path of the declaring file.
+    pub path: String,
+    pub lang: String,
+}
+
 /// One edge as [`callers`](crate::Store::callers) or
 /// [`callees`](crate::Store::callees) returns it.
 #[derive(Debug, Clone, PartialEq)]
@@ -448,6 +473,46 @@ impl crate::Store {
             });
         }
         Ok(out)
+    }
+
+    /// Every stored file, ordered by path.
+    pub fn graph_files(&self) -> Result<Vec<GraphFile>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, path, lang FROM files ORDER BY path")?;
+        let rows = statement.query_map([], |row| {
+            Ok(GraphFile {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                lang: row.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    /// Every stored non-module symbol, ordered by id.
+    pub fn graph_symbols(&self) -> Result<Vec<GraphSymbol>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT s.id, s.stable_key, s.name, s.kind, s.file_id, f.path, f.lang
+             FROM symbols s
+             JOIN files f ON f.id = s.file_id
+             WHERE s.kind <> 'module'
+             ORDER BY s.id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(GraphSymbol {
+                id: row.get(0)?,
+                stable_key: row.get(1)?,
+                name: row.get(2)?,
+                kind: row.get(3)?,
+                file_id: row.get(4)?,
+                path: row.get(5)?,
+                lang: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     /// The stored workspace fingerprint, or nothing when it was never

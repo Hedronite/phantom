@@ -35,7 +35,7 @@ pub use rank::{
     Converged, EdgeKind, IMPL_WEIGHT, IMPORT_WEIGHT, Iteration, PRIOR_BOOST, RankEdge, RankNode,
     RankSource, Ranks, TEST_FACTOR, pagerank, personalised, rank,
 };
-pub use risk::{CompletenessReason, ReasonCount, Risk};
+pub use risk::{CompletenessReason, ReasonCount, Risk, reasons_of};
 
 /// What [`impact`] reads.
 pub trait ImpactSource {
@@ -71,9 +71,30 @@ pub trait ImpactSource {
     fn target_name(&self, _id: i64) -> Result<Option<String>, StoreError> {
         Ok(None)
     }
+    /// `(unresolved, macro_args, value_refs)` summed over `names`. The
+    /// default asks per name; a source that can count them in one read
+    /// overrides this.
+    fn name_counts(
+        &self,
+        names: &std::collections::BTreeSet<&str>,
+    ) -> Result<(i64, i64, i64), StoreError> {
+        let mut out = (0, 0, 0);
+        for name in names {
+            out.0 += self.unresolved_named(name)?;
+            out.1 += self.macro_args_named(name)?;
+            out.2 += self.value_refs_named(name)?;
+        }
+        Ok(out)
+    }
 }
 
 impl ImpactSource for Store {
+    fn name_counts(
+        &self,
+        names: &std::collections::BTreeSet<&str>,
+    ) -> Result<(i64, i64, i64), StoreError> {
+        Store::name_counts(self, names)
+    }
     fn callers(&self, id: i64) -> Result<Vec<CallHit>, StoreError> {
         Store::callers(self, id)
     }

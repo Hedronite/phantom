@@ -24,6 +24,9 @@ use crate::ops::budget::{MAX_TOKENS_MAX, MAX_TOKENS_MIN};
 use crate::ops::cochange::{
     self as cochange, DEFAULT_MIN_LIFT, MIN_LIFT_MAX, min_lift_in_range, min_lift_usage,
 };
+use crate::ops::graph::{
+    DEPTH_DEFAULT, DEPTH_MAX, GraphKind, GraphRequest, MAX_NODES_DEFAULT, MAX_NODES_MAX,
+};
 use crate::ops::limit::LIMIT_MIN;
 use crate::ops::map::{BUDGET_MAX, BUDGET_MIN};
 use crate::ops::rank::{DEFAULT_LIMIT, FOCUS_MAX, focus_cap};
@@ -228,6 +231,46 @@ pub(crate) fn list(allow_index: bool) -> Vec<Value> {
                     "repo": { "type": "string", "description": REPO },
                 }),
                 &["budget"],
+            ),
+            "annotations": read,
+        }),
+        json!({
+            "name": "repo_graph",
+            "description": describe::GRAPH,
+            "inputSchema": schema(
+                json!({
+                    "kind": {
+                        "type": "string",
+                        "enum": ["file", "symbol"],
+                        "default": "file",
+                        "description": "`file`: one node per indexed file, edges aggregated \
+                            between files. `symbol`: one node per indexed symbol, with the \
+                            stored call, impl and embed edges.",
+                    },
+                    "focus": {
+                        "type": "string",
+                        "description": "An indexed file path, or a symbol as `show_symbol` \
+                            takes it. Returns only its neighbourhood out to `depth`.",
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": DEPTH_MAX,
+                        "default": DEPTH_DEFAULT,
+                        "description": "Hops in both directions from `focus`. Ignored \
+                            without one.",
+                    },
+                    "max_nodes": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_NODES_MAX,
+                        "default": MAX_NODES_DEFAULT,
+                        "description": "The most nodes returned. Above it the \
+                            highest-ranked nodes are kept and `truncated` is true.",
+                    },
+                    "repo": { "type": "string", "description": REPO },
+                }),
+                &[],
             ),
             "annotations": read,
         }),
@@ -446,6 +489,7 @@ pub(crate) fn call(
         "impact" => run(impact_request(arguments, roots), ops::impact),
         "top_ranked" => run(rank_request(arguments, roots), ops::rank),
         "repo_map" => run(map_request(arguments, roots), ops::map),
+        "repo_graph" => run(graph_request(arguments, roots), ops::graph),
         "cochange" => cochange_call(arguments, roots),
         "diff_impact" => run(diff_request(arguments, roots), ops::impact_diff),
         "symbol_path" => run(path_request(arguments, roots), ops::symbol_path),
@@ -459,6 +503,27 @@ pub(crate) fn call(
     Some(outcome)
 }
 
+fn graph_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<GraphRequest, Failure> {
+    let args = Args::new(arguments, &["kind", "focus", "depth", "max_nodes", "repo"])?;
+    let kind = args
+        .read(args.choice("kind", GraphKind::parse, "kind must be file or symbol"))
+        .unwrap_or_default();
+    let focus = args.read(args.string("focus"));
+    let depth = args
+        .read(args.integer("depth", 1, u64::from(DEPTH_MAX)))
+        // The range above fits in u8.
+        .map_or(DEPTH_DEFAULT, |depth| depth as u8);
+    let max_nodes = args.read(args.integer("max_nodes", 1, MAX_NODES_MAX));
+    let repo = args.read(args.string("repo"));
+    args.checked()?;
+    Ok(GraphRequest {
+        kind,
+        focus,
+        depth,
+        max_nodes: max_nodes.unwrap_or(MAX_NODES_DEFAULT),
+        repo: roots.indexed(repo.as_deref())?,
+    })
+}
 fn find_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<FindRequest, Failure> {
     let args = Args::new(arguments, &["query", "repo", "max_tokens"])?;
     let query = args.read(args.required_string("query"));

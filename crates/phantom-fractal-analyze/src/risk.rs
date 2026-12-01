@@ -37,11 +37,14 @@ pub enum CompletenessReason {
     BuildExcluded,
     /// A workspace manifest changed without indexed symbol edits to walk.
     ManifestChanged,
+    /// The answer was cut to its node cap, so what it holds is a partial
+    /// graph. A graph reply only.
+    Truncated,
 }
 
 impl CompletenessReason {
     /// Every reason, in the fixed order of an answer.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::UnresolvedRefs,
         Self::MacroBoundary,
         Self::TraitDispatch,
@@ -53,6 +56,7 @@ impl CompletenessReason {
         Self::ValueReference,
         Self::BuildExcluded,
         Self::ManifestChanged,
+        Self::Truncated,
     ];
 
     const TEXTS: &[(Self, &str)] = &[
@@ -67,6 +71,7 @@ impl CompletenessReason {
         (Self::ValueReference, "value_reference"),
         (Self::BuildExcluded, "build_excluded"),
         (Self::ManifestChanged, "manifest_changed"),
+        (Self::Truncated, "truncated"),
     ];
 
     /// The stable snake-case name.
@@ -134,7 +139,7 @@ struct ReasonInputs {
     external_users: bool,
 }
 
-pub(crate) fn reasons_of(
+pub fn reasons_of(
     source: &impl ImpactSource,
     targets: &[SymbolFacts],
     diff: &DiffState,
@@ -171,15 +176,7 @@ fn sum_name_counts(
     source: &impl ImpactSource,
     names: &BTreeSet<&str>,
 ) -> Result<(i64, i64, i64), StoreError> {
-    let mut unresolved = 0;
-    let mut macro_args = 0;
-    let mut value_refs = 0;
-    for name in names {
-        unresolved += source.unresolved_named(name)?;
-        macro_args += source.macro_args_named(name)?;
-        value_refs += source.value_refs_named(name)?;
-    }
-    Ok((unresolved, macro_args, value_refs))
+    source.name_counts(names)
 }
 
 fn eval_reason(

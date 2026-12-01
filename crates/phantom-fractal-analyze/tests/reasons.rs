@@ -124,6 +124,7 @@ fn every_reason_at_once_keeps_the_fixed_order() {
             "value_reference",
             "build_excluded",
             "manifest_changed",
+            "truncated",
         ]
     );
     assert!(!g.impact(1).exact);
@@ -568,6 +569,11 @@ fn every_completeness_reason_variant_is_reachable() {
         .map(|r| r.reason.as_str())
         .collect();
     for variant in CompletenessReason::ALL {
+        // `truncated` is set by the graph reply when its node cap cuts the
+        // answer, never by a walk.
+        if variant == CompletenessReason::Truncated {
+            continue;
+        }
         assert!(
             seen.contains(variant.as_str()),
             "unreachable CompletenessReason::{variant:?} in {seen:?}"

@@ -108,6 +108,7 @@ fn the_tool_sits_after_repo_map_with_the_cli_ranges() {
         names[6..],
         [
             "repo_map",
+            "repo_graph",
             "cochange",
             "diff_impact",
             "symbol_path",
@@ -116,7 +117,7 @@ fn the_tool_sits_after_repo_map_with_the_cli_ranges() {
             "index_repo"
         ]
     );
-    let tool = &tools[7];
+    let tool = &tools[8];
     assert_eq!(
         tool["annotations"],
         json!({ "readOnlyHint": true, "idempotentHint": true })
