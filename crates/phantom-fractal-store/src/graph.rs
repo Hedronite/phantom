@@ -960,13 +960,15 @@ impl crate::Store {
         for id in &ids {
             params.push(rusqlite::types::Value::from(*id));
         }
-        let n: i64 = self
-            .conn
-            .query_row(&sql, rusqlite::params_from_iter(params.iter()), |row| row.get(0))?;
+        let n: i64 =
+            self.conn
+                .query_row(&sql, rusqlite::params_from_iter(params.iter()), |row| {
+                    row.get(0)
+                })?;
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
-        /// Inbound call edges whose ref is `macro_arg` with confidence below 1.0.
+    /// Inbound call edges whose ref is `macro_arg` with confidence below 1.0.
     pub fn inbound_macro_arg_edges(&self, id: i64) -> Result<u64, StoreError> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM edges e

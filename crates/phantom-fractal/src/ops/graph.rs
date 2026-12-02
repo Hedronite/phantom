@@ -504,7 +504,8 @@ fn origin_counts(
         GraphKind::Symbol => BTreeSet::new(),
     };
     let (calls, macros) = store.unplaced_refs_from(&symbols, &files, &names)?;
-    let placed = i64::try_from(store.placed_macro_arg_edges_in_region(&symbols)?).unwrap_or(i64::MAX);
+    let placed =
+        i64::try_from(store.placed_macro_arg_edges_in_region(&symbols)?).unwrap_or(i64::MAX);
     Ok((calls, macros, placed))
 }
 /// `reasons` with `calls` added to `unresolved_refs` and `macros` to

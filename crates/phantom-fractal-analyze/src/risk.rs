@@ -173,7 +173,6 @@ fn collect_reason_inputs(
     })
 }
 
-
 fn placed_macro_inbound(
     source: &impl ImpactSource,
     targets: &[SymbolFacts],
