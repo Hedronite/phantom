@@ -320,7 +320,7 @@ fn version_1_database_indexes_open_ledger_on_open() {
 
 #[test]
 fn existing_open_ledger_matches_after_version_1_open() {
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     let db = TempDb::new("pre");
     assert_outside_workspace(db.path());
     drop(Store::open(db.path()).expect("create"));
@@ -350,7 +350,7 @@ fn existing_open_ledger_matches_after_version_1_open() {
 
 #[test]
 fn version_2_database_migrates_to_4() {
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     let db = TempDb::new("v2");
     assert_outside_workspace(db.path());
     drop(Store::open(db.path()).expect("create"));
