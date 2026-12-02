@@ -60,7 +60,7 @@ pub fn db_digest(s: &Setup) -> blake3::Hash {
 }
 
 pub fn run(s: &mut Setup) -> IndexReport {
-    index(s.repo.path(), &mut s.store, &s.rust).expect("index")
+    index(s.repo.path(), &mut s.store).expect("index")
 }
 
 /// The store's text for `reason`, and its confidence.

@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Workspace dependencies by line scan (SPEC-w4 G2a).
 
 use phantom_fractal_extract::deps::scan;

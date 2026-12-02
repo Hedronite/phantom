@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The workspace fingerprint decides a rebuild (SPEC-w5 G0b). Each case
 //! runs a first pass over a scratch workspace, makes one edit, and runs a
 //! second pass.

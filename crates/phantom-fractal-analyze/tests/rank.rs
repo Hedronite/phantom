@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! PageRank on small graphs with known scores (SPEC-w7 G1b).
 //!
 //! Each expected list is what the iteration gives, to 1e-9: an independent

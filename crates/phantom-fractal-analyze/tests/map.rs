@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! The map of indexed fixtures against goldens, and its use of the
 //! store (SPEC-w7 G2).
 //!
@@ -60,7 +61,7 @@ fn indexed(name: &str) -> (TempDir, Store) {
     let db = TempDir::new(name);
     let mut store = Store::open(&db.0.join("graph.db")).expect("open store");
     let rust = RustLanguage::new().expect("query compiles");
-    index(&Path::new(FIXTURES).join(name), &mut store, &rust).expect("index");
+    index(&Path::new(FIXTURES).join(name), &mut store).expect("index");
     (db, store)
 }
 

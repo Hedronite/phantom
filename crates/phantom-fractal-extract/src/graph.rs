@@ -95,6 +95,7 @@ pub fn build(manifests: &[Manifest], files: &[SourceFile]) -> Graph {
             name,
             version: scan.version,
             manifest_path: manifest.path.clone(),
+            workspace_private: None,
         });
     }
     for target in tests {

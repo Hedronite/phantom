@@ -16,6 +16,7 @@ fn write_graph(store: &mut Store, file: &str, module_input_id: i64) {
             name: "sample".to_owned(),
             version: None,
             manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
         },
         std::iter::once(phantom_fractal_lang::Target {
             id: 1,
@@ -119,6 +120,7 @@ fn rank_input_carries_the_rank_fields() {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
             }],
             &[phantom_fractal_lang::Target {
                 id: 4,
@@ -262,6 +264,7 @@ fn rank_import_edges_carry_both_ends_and_rank_edges_kinds() {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
             }],
             &[phantom_fractal_lang::Target {
                 id: 1,
@@ -531,11 +534,13 @@ fn go_entry_points_and_rust_main_rules() {
                     name: "example.com/go".to_owned(),
                     version: None,
                     manifest_path: "go.mod".to_owned(),
+            workspace_private: None,
                 },
                 crate::Package {
                     name: "rust_bin".to_owned(),
                     version: None,
                     manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
                 },
             ],
             &[

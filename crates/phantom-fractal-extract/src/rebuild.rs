@@ -186,10 +186,10 @@ fn parse_kept_text(
     store: &Store,
     out: &mut ExtractedSources,
 ) -> Result<Extract, IndexError> {
-    if lang.has_parse_errors(text) {
+    if lang.has_parse_errors_path(path, text) {
         out.parse_errors += 1;
     }
-    let extract = scan_or_default(lang.extract(text), out)?;
+    let extract = scan_or_default(lang.extract_path(path, text), out)?;
     if is_stored_text(store, path, text)? {
         out.own_tests
             .push((path.to_owned(), own_test_flags(&extract)));

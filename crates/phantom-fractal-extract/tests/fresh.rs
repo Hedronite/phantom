@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The freshness probe (SPEC-w9 G0b). Each case indexes a tree, makes one
 //! change, and checks the probe's lists and flags; then it runs the index
 //! pass and checks that the pass did exactly what the probe said, and that
@@ -17,7 +18,6 @@ use common::{FixtureRepo, TempDir, rust_bytes, write};
 use phantom_fractal_extract::{
     EXTRACTOR_VERSION, Freshness, IndexReport, MAX_FILE_BYTES, index, probe,
 };
-use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_store::Store;
 
 /// A tree, a store beside it, and the extractor.
@@ -25,19 +25,16 @@ struct Probed {
     root: PathBuf,
     db_dir: TempDir,
     store: Store,
-    rust: RustLanguage,
 }
 
 impl Probed {
     fn new(root: &Path) -> Self {
         let db_dir = TempDir::new("fresh-db");
         let store = Store::open(&db_dir.path().join("graph.db")).expect("open store");
-        let rust = RustLanguage::new().expect("query compiles");
         let mut out = Self {
             root: root.to_path_buf(),
             db_dir,
             store,
-            rust,
         };
         out.index();
         out
@@ -45,7 +42,7 @@ impl Probed {
 
     /// One index pass, then stores HEAD as G0c's `index` will.
     fn index(&mut self) -> IndexReport {
-        let report = index(&self.root, &mut self.store, &self.rust).expect("index");
+        let report = index(&self.root, &mut self.store).expect("index");
         let head = phantom_fractal_git::head(&self.root).expect("head");
         self.store
             .set_index_head(head.as_deref())

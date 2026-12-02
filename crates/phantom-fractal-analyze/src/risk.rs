@@ -37,6 +37,10 @@ pub enum CompletenessReason {
     BuildExcluded,
     /// A workspace manifest changed without indexed symbol edits to walk.
     ManifestChanged,
+    /// A non-literal `import()` / `require()` edge the resolver does not place.
+    TypeScriptDynamicImport,
+    /// A callee known only from ambient `.d.ts` or unindexed JS.
+    TypeScriptAmbientTarget,
     /// The answer was cut to its node cap, so what it holds is a partial
     /// graph. A graph reply only.
     Truncated,
@@ -44,7 +48,7 @@ pub enum CompletenessReason {
 
 impl CompletenessReason {
     /// Every reason, in the fixed order of an answer.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::UnresolvedRefs,
         Self::MacroBoundary,
         Self::TraitDispatch,
@@ -56,6 +60,8 @@ impl CompletenessReason {
         Self::ValueReference,
         Self::BuildExcluded,
         Self::ManifestChanged,
+        Self::TypeScriptDynamicImport,
+        Self::TypeScriptAmbientTarget,
         Self::Truncated,
     ];
 
@@ -71,6 +77,8 @@ impl CompletenessReason {
         (Self::ValueReference, "value_reference"),
         (Self::BuildExcluded, "build_excluded"),
         (Self::ManifestChanged, "manifest_changed"),
+        (Self::TypeScriptDynamicImport, "typescript_dynamic_import"),
+        (Self::TypeScriptAmbientTarget, "typescript_ambient_target"),
         (Self::Truncated, "truncated"),
     ];
 
@@ -137,6 +145,8 @@ struct ReasonInputs {
     trait_dispatch: bool,
     interface_dispatch: bool,
     external_users: bool,
+    ts_dynamic_import: bool,
+    ts_ambient: bool,
 }
 
 pub fn reasons_of(
@@ -170,6 +180,8 @@ fn collect_reason_inputs(
         trait_dispatch: has_trait_dispatch(targets),
         interface_dispatch: has_go_method(source, targets)?,
         external_users: has_external_users(source, targets)?,
+        ts_dynamic_import: has_typescript_dynamic(source, targets)?,
+        ts_ambient: has_typescript_ambient(source, targets)?,
     })
 }
 
@@ -226,6 +238,8 @@ fn eval_target_reason(
         CompletenessReason::ExternalUsersPossible => inputs.external_users.then_some(None),
         CompletenessReason::ParseSkippedFiles => skipped_count(inputs.skipped),
         CompletenessReason::BuildExcluded => inputs.build_excluded.filter(|&n| n > 0).map(Some),
+        CompletenessReason::TypeScriptDynamicImport => inputs.ts_dynamic_import.then_some(None),
+        CompletenessReason::TypeScriptAmbientTarget => inputs.ts_ambient.then_some(None),
         _ => return None,
     })
 }
@@ -269,6 +283,9 @@ fn has_external_users(
     targets: &[SymbolFacts],
 ) -> Result<bool, StoreError> {
     for target in targets {
+        if target.package_workspace_private == Some(true) {
+            continue;
+        }
         if target.visibility == "public"
             && target.target_kind.as_deref() == Some("lib")
             && !is_go_internal_or_main(source, target)?
@@ -276,6 +293,20 @@ fn has_external_users(
             return Ok(true);
         }
     }
+    Ok(false)
+}
+
+fn has_typescript_dynamic(
+    _source: &impl ImpactSource,
+    _targets: &[SymbolFacts],
+) -> Result<bool, StoreError> {
+    Ok(false)
+}
+
+fn has_typescript_ambient(
+    _source: &impl ImpactSource,
+    _targets: &[SymbolFacts],
+) -> Result<bool, StoreError> {
     Ok(false)
 }
 

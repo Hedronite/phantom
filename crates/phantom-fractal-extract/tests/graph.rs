@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Packages, targets, and the module tree (SPEC-w3 G2a).
 
 use phantom_fractal_extract::graph::{Graph, Manifest, SourceFile, build};

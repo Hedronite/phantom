@@ -195,6 +195,7 @@ mod tests {
             is_test: false,
             package: None,
             target_kind: None,
+            package_workspace_private: None,
         };
         assert!(order(&fact(Some(i64::MAX)), &fact(None)).is_lt());
     }

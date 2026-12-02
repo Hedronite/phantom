@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The scorer run (W10 G1, D3), ignored by default: it reads the
 //! `PHANTOM_SCIP` export and the `PHANTOM_SCORE_ROOT` the PM names,
 //! indexes that root into a temporary data dir with the crate's own
@@ -16,7 +17,6 @@ use std::path::PathBuf;
 
 use phantom_fractal_extract::index;
 use phantom_fractal_lang::{Edge, Reason};
-use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_store::{ScoreCallRef, Store};
 use scip::foreign::Members;
 use score_support::{Temp, line_of, occurrence};
@@ -49,7 +49,6 @@ fn score() {
     index(
         &root_path,
         &mut store,
-        &RustLanguage::new().expect("grammar"),
     )
     .expect("index the scored root");
     let report = scip::score::score(&parsed, &store).expect("score");
@@ -87,7 +86,7 @@ fn each_band_carries_its_covered_figure() {
     )
     .expect("out");
     let mut store = Store::open(&temp.db()).expect("open store");
-    index(&repo, &mut store, &RustLanguage::new().expect("grammar")).expect("index");
+    index(&repo, &mut store).expect("index");
 
     let occurrence = |line, first, last, name: &str, is_definition| scip::wire::Occurrence {
         range: scip::wire::Range {
@@ -226,7 +225,7 @@ pub fn caller_other(v: Vec<i32>) {
 "#;
     std::fs::write(repo.join("src/lib.rs"), source).expect("lib");
     let mut store = Store::open(&temp.db()).expect("open store");
-    index(&repo, &mut store, &RustLanguage::new().expect("grammar")).expect("index");
+    index(&repo, &mut store).expect("index");
 
     let lines: Vec<&str> = source.lines().collect();
     let document = scip::wire::Document {
@@ -367,7 +366,7 @@ fn the_origin_line_counts_macro_arg_edges() {
         )
         .expect("lib");
         let mut store = Store::open(&temp.db()).expect("open store");
-        index(&repo, &mut store, &RustLanguage::new().expect("grammar")).expect("index");
+        index(&repo, &mut store).expect("index");
 
         let macro_arg_refs = store.ref_ids_of_kind("macro_arg").expect("macro_arg refs");
         assert_eq!(macro_arg_refs.len(), 1, "one macro_arg ref");
@@ -467,7 +466,7 @@ fn the_members_scope_leaves_foreign_documents_out() {
         )
         .expect("vendor lib");
         let mut store = Store::open(&temp.db()).expect("open store");
-        index(&repo, &mut store, &RustLanguage::new().expect("grammar")).expect("index");
+        index(&repo, &mut store).expect("index");
 
         let document =
             |path: &str, occurrences: Vec<scip::wire::Occurrence>| scip::wire::Document {
@@ -532,7 +531,7 @@ fn an_uncovered_edge_reads_its_graded_precision_beside_the_full_one() {
     )
     .expect("lib");
     let mut store = Store::open(&temp.db()).expect("open store");
-    index(&repo, &mut store, &RustLanguage::new().expect("grammar")).expect("index");
+    index(&repo, &mut store).expect("index");
 
     let spans = store.symbol_spans().expect("spans");
     let id_of = |name: &str| {
@@ -608,7 +607,7 @@ fn the_w13_buckets_hold_their_extracted_cases() {
     std::fs::write(repo.join("src/spare.rs"), "pub fn reach() {}\n").expect("spare");
     std::fs::write(repo.join("src/user.rs"), user_source).expect("user");
     let mut store = Store::open(&temp.db()).expect("open store");
-    index(&repo, &mut store, &RustLanguage::new().expect("grammar")).expect("index");
+    index(&repo, &mut store).expect("index");
 
     let lib_lines: Vec<&str> = lib_source.lines().collect();
     let helper_lines: Vec<&str> = helper_source.lines().collect();
@@ -738,7 +737,7 @@ fn a_nested_package_that_is_not_a_member_stays_out_of_scope() {
     )
     .expect("fixture lib");
     let mut store = Store::open(&temp.db()).expect("open store");
-    index(&repo, &mut store, &RustLanguage::new().expect("grammar")).expect("index");
+    index(&repo, &mut store).expect("index");
 
     let document = |path: &str, occurrences: Vec<scip::wire::Occurrence>| scip::wire::Document {
         relative_path: path.to_owned(),

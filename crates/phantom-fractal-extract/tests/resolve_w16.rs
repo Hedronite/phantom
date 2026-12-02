@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! Integration tests for W16 G1a `extract::resolve_query`:
 //! `<crate>::` workspace aliases and `path:line` freshness enforcement.
 
@@ -32,7 +33,7 @@ fn resolve_query_enforces_freshness_on_path_line_and_resolves_crate_alias() {
     let db = dir.path().join("graph.db");
     let mut store = Store::open(&db).expect("open");
     let lang = RustLanguage::new().expect("lang");
-    index(&root, &mut store, &lang).expect("index");
+    index(&root, &mut store).expect("index");
 
     // <crate>:: alias resolves cleanly.
     let alias_hits = resolve_query(&root, &store, "my_crate::Widget::ping").expect("alias");

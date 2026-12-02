@@ -23,7 +23,6 @@ use std::path::Path;
 
 use phantom_fractal_git::GitError;
 use phantom_fractal_lang::{Edge, Reason, ResolveCounts};
-use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_store::{IndexState, Store, StoreError, SymbolMatch, parse_path_line};
 
 use fingerprint::{Unread, read_manifests_with, stamp_with_extra};
@@ -55,7 +54,7 @@ pub use walk::{Candidate, MAX_FILE_BYTES, SkipReason, Skipped, Walk, is_secret, 
 /// same-file field hints; version 12 adds the `use-glob` edges and the
 /// parse budget; version 13 stores the visibility of each `use` row, so a
 /// `pub use` re-export reads differently from a private import.
-pub const EXTRACTOR_VERSION: u32 = 15;
+pub const EXTRACTOR_VERSION: u32 = 16;
 
 /// What one [`index`] pass did, by repo-relative path, in walk order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -233,11 +232,7 @@ pub fn resolve_query(
     Ok(store.symbols_matching(query)?)
 }
 
-pub fn index(
-    root: &Path,
-    store: &mut Store,
-    _language: &RustLanguage,
-) -> Result<IndexReport, IndexError> {
+pub fn index(root: &Path, store: &mut Store) -> Result<IndexReport, IndexError> {
     let registry = default_registry().map_err(StoreError::Extract)?;
     index_with(root, store, &registry)
 }
@@ -563,10 +558,10 @@ impl phantom_fractal_lang::Language for DynLang<'_> {
 
 #[cfg(test)]
 mod tests {
+    use phantom_fractal_lang_rust::RustLanguage;
     use std::collections::HashMap;
 
     use phantom_fractal_lang::{Language, ResolveInput, Resolver};
-    use phantom_fractal_lang_rust::RustLanguage;
 
     use super::{DynLang, PrefilterState, RustResolver, driver_unread_owned};
     use crate::fingerprint::Unread;

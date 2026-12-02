@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! `fixtures/impact` against its `EXPECTED.md`, at the default options
 //! (SPEC-w5 G2d).
 
@@ -157,7 +158,7 @@ fn indexed() -> (TempDir, Store) {
     let dir = TempDir::new();
     let mut store = Store::open(&dir.0.join("graph.db")).expect("open store");
     let rust = RustLanguage::new().expect("query compiles");
-    let report = index(Path::new(FIXTURE), &mut store, &rust).expect("index");
+    let report = index(Path::new(FIXTURE), &mut store).expect("index");
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
     (dir, store)
 }

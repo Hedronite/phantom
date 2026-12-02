@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! Contract tests covering G0 Go battery semantics across build tags, go.mod/go.work,
 //! GoLanguage extraction, and GoResolver Tiers 1-3.
 
@@ -1609,7 +1610,7 @@ fn f1_concat_indexes_via_store_index_path() {
     let db = tempfile::tempdir().expect("dbdir");
     let mut store = Store::open(&db.path().join("g.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(root, &mut store, &rust).expect("index path must succeed for 160k concat");
+    index(root, &mut store).expect("index path must succeed for 160k concat");
 }
 
 #[test]
@@ -1632,7 +1633,7 @@ fn f1_scan_backstop_indexes_with_parse_skipped_count() {
     let mut store = Store::open(&db.path().join("g.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
     let _report = phantom_fractal_lang_go::with_test_scan_limits(32, 131_072, || {
-        index(root.path(), &mut store, &rust).expect("index rc 0 under scan backstop")
+        index(root.path(), &mut store).expect("index rc 0 under scan backstop")
     });
     let skipped = store.source_skipped().expect("skipped").unwrap_or(0);
     assert!(skipped >= 1, "expected source_skipped >= 1, got {skipped}");
@@ -1663,7 +1664,7 @@ fn f1_scan_budget_caller_reindex_marks_target_impact_inexact() {
     let db = tempfile::tempdir().expect("dbdir");
     let mut store = Store::open(&db.path().join("g.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(root, &mut store, &rust).expect("initial index");
+    index(root, &mut store).expect("initial index");
     let target = store
         .symbols_matching("scanbug.Target")
         .expect("match")
@@ -1688,7 +1689,7 @@ fn f1_scan_budget_caller_reindex_marks_target_impact_inexact() {
     fs::write(root.join("caller.go"), heavy).expect("write heavy caller");
 
     phantom_fractal_lang_go::with_test_scan_limits(32, 131_072, || {
-        index(root, &mut store, &rust).expect("reindex after budget caller");
+        index(root, &mut store).expect("reindex after budget caller");
     });
     assert!(
         store.source_skipped().expect("skipped").unwrap_or(0) >= 1,
@@ -1720,7 +1721,7 @@ fn index_b40(files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, S
     let db = tempfile::tempdir().expect("dbdir");
     let mut store = Store::open(&db.path().join("g.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(root.path(), &mut store, &rust).expect("index");
+    index(root.path(), &mut store).expect("index");
     (root, db, store)
 }
 

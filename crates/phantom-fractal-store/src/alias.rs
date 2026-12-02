@@ -121,7 +121,37 @@ fn resolve_alias_targets(
     if !rust.is_empty() {
         return rust;
     }
-    go_package_aliases(targets, query)
+    let go = go_package_aliases(targets, query);
+    if !go.is_empty() {
+        return go;
+    }
+    ts_scope_aliases(targets, query)
+}
+
+fn ts_scope_aliases(targets: &[StoredTarget], query: &str) -> Vec<(ScopeFilter, AliasRewrite)> {
+    let Some((pkg, rest)) = query.split_once("::") else {
+        return Vec::new();
+    };
+    if rest.is_empty() {
+        return Vec::new();
+    }
+    let qual = parse_qual_input("ts", rest);
+    targets
+        .iter()
+        .filter(|t| t.lang == "ts" && (t.package_name == pkg || t.module_path == pkg))
+        .filter_map(|t| {
+            let module_id = t.module_id?;
+            Some((
+                ScopeFilter::Module(module_id),
+                AliasRewrite {
+                    prefix: pkg.to_owned(),
+                    package: t.package_name.clone(),
+                    target: t.target_name.clone(),
+                    rewritten: format!("{}::{qual}", t.module_path),
+                },
+            ))
+        })
+        .collect()
 }
 
 fn rust_crate_aliases(targets: &[StoredTarget], query: &str) -> Vec<(ScopeFilter, AliasRewrite)> {

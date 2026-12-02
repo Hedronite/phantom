@@ -88,6 +88,7 @@ fn lib_graph(
             name: "sample".to_owned(),
             version: Some("0.0.0".to_owned()),
             manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
         },
         vec![phantom_fractal_lang::Target {
             id: 1,
@@ -139,6 +140,7 @@ fn write_crate_graph_replaces_tables_and_links_ids() {
         name: "other".to_owned(),
         version: None,
         manifest_path: "other/Cargo.toml".to_owned(),
+            workspace_private: None,
     });
     let modules = vec![phantom_fractal_lang::Module {
         id: 5,
@@ -350,6 +352,7 @@ fn symbols_matching_takes_bare_and_qualified_names() {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
             }],
             &[phantom_fractal_lang::Target {
                 id: 1,
@@ -815,6 +818,7 @@ fn reset_symbol_test_flags_restores_own_flags() {
             name: "sample".to_owned(),
             version: None,
             manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
         }],
         &[phantom_fractal_lang::Target {
             id: 1,
@@ -1090,6 +1094,7 @@ fn multi_file_go_package_populates_file_and_symbol_module_ids_and_display() {
                 name: "example.com/app".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
+            workspace_private: None,
             }],
             &targets,
             &modules,
@@ -1198,6 +1203,7 @@ mod tests { pub fn check() {} }
         name: "sample".to_owned(),
         version: None,
         manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
     }];
     let targets = vec![phantom_fractal_lang::Target {
         id: 1,
@@ -1323,6 +1329,7 @@ fn did_you_mean_handles_go_dots_and_excludes_init_and_blank() {
                 name: "example.com/mod".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
+            workspace_private: None,
             }],
             &[Target {
                 id: 1,
@@ -1383,6 +1390,7 @@ fn rust_shared_file_multi_mount_answers_exact_and_scoped_lookups() {
                 name: "probe_pkg".to_owned(),
                 version: Some("0.1.0".to_owned()),
                 manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
             }],
             &[
                 Target {
@@ -1466,6 +1474,7 @@ fn stores_build_excluded_target_name_and_disambiguates_same_named_multi_driver_p
         is_test: false,
         package: Some("example.com/mod/pkg".to_owned()),
         target_kind: Some("lib".to_owned()),
+        package_workspace_private: None,
     };
     let f2 = crate::SymbolFacts {
         id: 2,
@@ -1478,6 +1487,7 @@ fn stores_build_excluded_target_name_and_disambiguates_same_named_multi_driver_p
         is_test: false,
         package: Some("example.com/mod/pkg".to_owned()),
         target_kind: Some("lib".to_owned()),
+        package_workspace_private: None,
     };
     assert_eq!(
         store
@@ -1523,11 +1533,13 @@ other.com/mod	Other
                     name: "app".to_owned(),
                     version: None,
                     manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
                 },
                 crate::Package {
                     name: "app".to_owned(),
                     version: None,
                     manifest_path: "go/go.mod".to_owned(),
+            workspace_private: None,
                 },
             ],
             &[

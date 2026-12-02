@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! Verifies `fixtures/go-basic`, `fixtures/go-embed-iface`, and `fixtures/go-testpkg`
 //! against their `EXPECTED.md` ground truth at default options.
 
@@ -132,7 +133,7 @@ fn index_fixture(name: &str) -> (TempDir, Store) {
     let mut store = Store::open(&db).expect("open");
     let lang = RustLanguage::new().expect("rust lang");
     let fixture = Path::new(FIXTURES_DIR).join(name);
-    index(&fixture, &mut store, &lang).expect("index");
+    index(&fixture, &mut store).expect("index");
     (tmp, store)
 }
 

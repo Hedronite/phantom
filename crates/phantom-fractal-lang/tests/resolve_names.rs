@@ -203,3 +203,27 @@ fn w17_kinds_reasons_links_and_display_helpers_round_trip() {
     assert_eq!(graph.calls.len(), 1);
     assert_eq!(graph.counts.unresolved, 1);
 }
+
+#[test]
+fn ts_parse_qual_rewrites_dots_only_after_file_separator() {
+    use phantom_fractal_lang::{format_file_display, parse_qual_input};
+    assert_eq!(
+        parse_qual_input("ts", "src/foo.ts::Class.method"),
+        "src/foo.ts::Class::method"
+    );
+    assert_eq!(
+        parse_qual_input("ts", "@scope/pkg::Symbol.name"),
+        "@scope/pkg::Symbol::name"
+    );
+    assert_eq!(
+        format_file_display("ts", "src/foo.ts", "Class::method"),
+        "src/foo.ts::Class.method"
+    );
+}
+
+#[test]
+fn class_kind_round_trips_symbol_kind() {
+    use phantom_fractal_lang::{ItemKind, SymbolKind};
+    assert_eq!(ItemKind::Class.as_str(), "class");
+    assert_eq!(SymbolKind::from(ItemKind::Class).as_str(), "class");
+}

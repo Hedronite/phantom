@@ -21,6 +21,8 @@ pub struct Package {
     pub name: String,
     pub version: Option<String>,
     pub manifest_path: String,
+    /// `Some(true)` for a private workspace package (`package.json`).
+    pub workspace_private: Option<bool>,
 }
 
 /// One symbol found by [`Store::symbols_matching`](crate::Store::symbols_matching).
@@ -766,6 +768,7 @@ impl crate::Store {
         // so one bound value covers both spellings.
         let qualified = query.strip_prefix("crate::").unwrap_or(query);
         let go_query = parse_qual_input("go", query);
+        let ts_query = parse_qual_input("ts", query);
         let mut statement = self.conn.prepare(
             "SELECT s.id, s.kind, COALESCE(m.path, ''), s.qual_name, f.path, s.start_line
              FROM symbols s
@@ -774,6 +777,7 @@ impl crate::Store {
              WHERE s.name = ?1
                 OR s.qual_name = ?1
                 OR (f.lang = 'go' AND s.qual_name = ?3)
+                OR (f.lang = 'ts' AND s.qual_name = ?4)
                 OR EXISTS (
                     SELECT 1 FROM modules fm
                     WHERE (
@@ -791,11 +795,15 @@ impl crate::Store {
                                   END
                               WHEN fm.scope = '' THEN fm.path || '::' || s.qual_name
                               ELSE substr(fm.path, 1, length(fm.path) - length(fm.scope) - 2) || '::' || s.qual_name
-                          END = CASE WHEN f.lang = 'rust' THEN ?2 ELSE ?3 END
+                          END = CASE
+                              WHEN f.lang = 'rust' THEN ?2
+                              WHEN f.lang = 'go' THEN ?3
+                              ELSE ?4
+                          END
                 )
              ORDER BY s.qual_name, f.path, s.id",
         )?;
-        let queried = statement.query([query, qualified, go_query.as_str()]);
+        let queried = statement.query((query, qualified, go_query.as_str(), ts_query.as_str()));
         #[cfg(test)]
         let queried = crate::fault::tick(queried);
         let mut rows = queried?;
@@ -1055,8 +1063,13 @@ fn insert_packages(
     let mut package_ids: PackageIndex = HashMap::new();
     for package in packages {
         tx.execute(
-            "INSERT INTO packages(name, version, manifest_path) VALUES (?1, ?2, ?3)",
-            (&package.name, &package.version, &package.manifest_path),
+            "INSERT INTO packages(name, version, manifest_path, workspace_private) VALUES (?1, ?2, ?3, ?4)",
+            (
+                &package.name,
+                &package.version,
+                &package.manifest_path,
+                package.workspace_private.map(i64::from),
+            ),
         )?;
         package_ids
             .entry(package.name.clone())
@@ -1101,16 +1114,27 @@ fn resolve_package_id(
         return Ok(entries[0].1);
     }
     let want_go = target_root.ends_with(".go");
+    let want_ts = target_root.ends_with(".ts")
+        || target_root.ends_with(".tsx")
+        || target_root.ends_with(".mts")
+        || target_root.ends_with(".cts");
     entries
         .iter()
-        .max_by_key(|(manifest, _)| manifest_match_score(manifest, target_root, want_go))
+        .max_by_key(|(manifest, _)| manifest_match_score(manifest, target_root, want_go, want_ts))
         .map(|(_, id)| *id)
         .ok_or_else(|| StoreError::UnknownPackage(package_name.to_owned()))
 }
 
-fn manifest_match_score(manifest: &str, target_root: &str, want_go: bool) -> (usize, usize) {
+fn manifest_match_score(
+    manifest: &str,
+    target_root: &str,
+    want_go: bool,
+    want_ts: bool,
+) -> (usize, usize) {
     let is_go_manifest = manifest.ends_with("go.mod") || manifest.ends_with("go.work");
-    let lang_match = usize::from(want_go == is_go_manifest);
+    let is_ts_manifest = manifest.ends_with("package.json");
+    let lang_match =
+        usize::from(want_go == is_go_manifest) + usize::from(want_ts == is_ts_manifest);
     let dir = manifest.rsplit_once('/').map_or("", |(d, _)| d);
     let prefix = if target_root.starts_with(dir) {
         dir.len() + 1
@@ -1276,18 +1300,24 @@ mod resolve_pkg_tests {
     #[test]
     fn resolve_package_id_prefers_matching_language_and_longest_dir() {
         // Go targets match go.mod/go.work over longer Rust prefixes, and disambiguate nested dirs.
-        assert_eq!(manifest_match_score("go.work", "sub/main.go", true), (1, 1));
         assert_eq!(
-            manifest_match_score("sub/Cargo.toml", "sub/main.go", true),
+            manifest_match_score("go.work", "sub/main.go", true, false),
+            (1, 1)
+        );
+        assert_eq!(
+            manifest_match_score("sub/Cargo.toml", "sub/main.go", true, false),
             (0, 4)
         );
         assert_eq!(
-            manifest_match_score("sub/Cargo.toml", "sub/lib.rs", false),
+            manifest_match_score("sub/Cargo.toml", "sub/lib.rs", false, false),
             (1, 4)
         );
-        assert_eq!(manifest_match_score("a/go.mod", "a/main.go", true), (1, 2));
         assert_eq!(
-            manifest_match_score("other/go.mod", "a/main.go", true),
+            manifest_match_score("a/go.mod", "a/main.go", true, false),
+            (1, 2)
+        );
+        assert_eq!(
+            manifest_match_score("other/go.mod", "a/main.go", true, false),
             (1, 0)
         );
 

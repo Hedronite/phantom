@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! `estimate_tokens`, the estimator the map and budgeted replies share
 //! (SPEC-w8 G0a).
 

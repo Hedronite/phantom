@@ -43,6 +43,7 @@ fn put_all(store: &mut Store) {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
             }],
             &[Target {
                 id: 1,

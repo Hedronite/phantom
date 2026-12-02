@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The map with a co-change scan, on a synthetic git fixture
 //! (SPEC-w8 G2).
 //!
@@ -180,7 +181,7 @@ fn fixture(tag: &str, scan: bool) -> (TempDir, Store, String) {
     git(&root, &home, &["reset", "-q", "--hard", "main"], None);
     let mut store = Store::open(&dir.0.join("graph.db")).expect("open store");
     let rust = RustLanguage::new().expect("query compiles");
-    index(&root, &mut store, &rust).expect("index");
+    index(&root, &mut store).expect("index");
     let paths = store
         .files()
         .expect("files")

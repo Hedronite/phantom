@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! `fract watch` (SPEC-w9 G1). Each sequence starts a watch on a temp
 //! tree with a fresh data directory, makes one change at a time, and
 //! after each batch line checks that the watched database's
@@ -815,7 +816,7 @@ fn a_mid_batch_interruption_with_barrier_recovers_all_new_files() {
         let language = phantom_fractal_lang_rust::RustLanguage::new().expect("lang");
         let res: Result<(), phantom_fractal_extract::IndexError> = store.atomic_batch(|s| {
             // Write all 30 files + rebuild inside the outer batch, then interrupt before commit.
-            let report = phantom_fractal_extract::index(&root_c, s, &language)?;
+            let report = phantom_fractal_extract::index(&root_c, s)?;
             assert_eq!(report.written.len(), 30);
             mid_c.wait();
             proc_c.wait();

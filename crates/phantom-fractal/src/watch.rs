@@ -505,6 +505,7 @@ mod tests {
                         name: "tiny".to_owned(),
                         version: None,
                         manifest_path: "tiny.mod".to_owned(),
+                        workspace_private: None,
                     }],
                     targets: vec![Target {
                         id: 1,
@@ -699,11 +700,11 @@ mod tests {
 
         // Initial index completes batch 1.
         let db = data.0.join("repos/app/graph.db");
-        let lang = RustLanguage::new().expect("lang");
+        let _lang = RustLanguage::new().expect("lang");
         {
             let _lock = WriterLock::acquire(&db).expect("lock");
             let mut store = Store::open(&db).expect("open");
-            let batch1 = store.atomic_batch(|s| pass(&tree.0, s, &lang, Window::default()));
+            let batch1 = store.atomic_batch(|s| pass(&tree.0, s, Window::default()));
             assert!(batch1.is_ok(), "batch 1 failed");
         }
 
@@ -727,9 +728,9 @@ mod tests {
         let handle = thread::spawn(move || {
             let _lock = WriterLock::acquire(&db_c).expect("lock");
             let mut store = Store::open(&db_c).expect("open");
-            let lang = RustLanguage::new().expect("lang");
+            let _lang = RustLanguage::new().expect("lang");
             let res: Result<(), crate::ops::Failure> = store.atomic_batch(|s| {
-                let _ = phantom_fractal_extract::index(&root_c, s, &lang)?;
+                let _ = phantom_fractal_extract::index(&root_c, s)?;
                 mid_c.wait();
                 abort_c.wait();
                 Err(crate::ops::Failure::new(
@@ -753,11 +754,11 @@ mod tests {
         let fresh_data = TempDir::new("fresh");
 
         let mut recovered = Store::open(&db).expect("open recovered");
-        let recovered_pass = pass(&tree.0, &mut recovered, &lang, Window::default());
+        let recovered_pass = pass(&tree.0, &mut recovered, Window::default());
         assert!(recovered_pass.is_ok(), "recovered pass failed");
         assert_eq!(recovered.file_paths().expect("all").len(), 31);
         let mut fresh = Store::open(&fresh_data.0.join("graph.db")).expect("fresh");
-        let fresh_pass = pass(&tree.0, &mut fresh, &lang, Window::default());
+        let fresh_pass = pass(&tree.0, &mut fresh, Window::default());
         assert!(fresh_pass.is_ok(), "fresh pass failed");
         assert_eq!(
             recovered.canonical_dump().expect("dump"),

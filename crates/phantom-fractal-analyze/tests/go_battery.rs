@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! End-to-end G0 red-first 0-false-exact Go battery (`B01`..`B28b`) through
 //! `phantom_fractal_extract::{index, diff}`, `Store`, and `phantom_fractal_analyze::{impact, impact_many}`.
 
@@ -343,7 +344,7 @@ fn b01_to_b27_zero_false_exact_and_exact_controls() {
     write_battery_tree(&repo.0, false);
     let mut store = Store::open(&db_dir.0.join("graph.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    let report = index(&repo.0, &mut store, &rust).expect("index");
+    let report = index(&repo.0, &mut store).expect("index");
     assert_eq!(report.not_utf8.len(), 0);
 
     // B01: Sq.Area
@@ -526,7 +527,7 @@ fn b28_parse_errors_and_b17_to_b20_diff_impact_hold_zero_false_exact() {
     write_battery_tree(&ns_repo.0, true);
     let mut store = Store::open(&ns_db.0.join("graph.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(&ns_repo.0, &mut store, &rust).expect("index");
+    index(&ns_repo.0, &mut store).expect("index");
     assert!(store.source_skipped().unwrap().unwrap_or(0) >= 2);
     for q in [
         "example.com/battery/internal/core.Leaf",
@@ -548,7 +549,7 @@ fn b28_parse_errors_and_b17_to_b20_diff_impact_hold_zero_false_exact() {
     run_git(&grepo.0, &["commit", "-q", "-m", "base"]);
 
     let mut store = Store::open(&gdb.0.join("graph.db")).expect("open");
-    index(&grepo.0, &mut store, &rust).expect("index");
+    index(&grepo.0, &mut store).expect("index");
 
     // B17: body edit of core.Leaf
     let core_orig = fs::read_to_string(grepo.0.join("internal/core/core.go")).unwrap();
@@ -670,7 +671,7 @@ fn b35_bad_package_clause_makes_impact_mid_inexact() {
     );
     let mut store = Store::open(&db.0.join("graph.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(&repo.0, &mut store, &rust).expect("index");
+    index(&repo.0, &mut store).expect("index");
     let mid = sym_impact(&store, "example.com/battery/internal/core.Mid");
     assert!(!mid.exact);
     assert!(has_reason(&mid, CompletenessReason::ParseSkippedFiles));
@@ -691,7 +692,7 @@ fn b36_non_utf8_byte_makes_impact_mid_inexact() {
         .unwrap();
     let mut store = Store::open(&db.0.join("graph.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(&repo.0, &mut store, &rust).expect("index");
+    index(&repo.0, &mut store).expect("index");
     let mid = sym_impact(&store, "example.com/battery/internal/core.Mid");
     assert!(!mid.exact);
     assert!(has_reason(&mid, CompletenessReason::ParseSkippedFiles));
@@ -714,7 +715,7 @@ fn b37_unicode_caller_in_build_excluded_makes_groesse_inexact() {
     );
     let mut store = Store::open(&db.0.join("graph.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(&repo.0, &mut store, &rust).expect("index");
+    index(&repo.0, &mut store).expect("index");
     let imp = sym_impact(&store, "example.com/battery/internal/core.größe");
     assert!(!imp.exact);
     assert!(has_reason(&imp, CompletenessReason::BuildExcluded));
@@ -737,7 +738,7 @@ fn b38_nested_module_caller_makes_impact_mid_inexact() {
     );
     let mut store = Store::open(&db.0.join("graph.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(&repo.0, &mut store, &rust).expect("index");
+    index(&repo.0, &mut store).expect("index");
     let mid = sym_impact(&store, "example.com/battery/internal/core.Mid");
     assert!(!mid.exact);
     assert!(has_reason(&mid, CompletenessReason::BuildExcluded));

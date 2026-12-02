@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Completeness reasons, `exact`, and risk on constructed graphs
 //! (SPEC-w5 G2c, G2d).
 
@@ -240,6 +241,7 @@ fn multilang_interface_value_build_manifest_and_go_external_rules() {
         is_test: false,
         package: Some("app".to_owned()),
         target_kind: Some("lib".to_owned()),
+        package_workspace_private: None,
     });
     assert_eq!(minimal.file_lang("src/a.rs").unwrap(), None);
     assert_eq!(minimal.value_refs_named("Fn").unwrap(), 0);
@@ -477,6 +479,7 @@ fn store_impact_source_reads_go_lang_value_refs_and_source_skipped() {
                 name: "example.com/app".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
+            workspace_private: None,
             }],
             &[Target {
                 id: 1,
