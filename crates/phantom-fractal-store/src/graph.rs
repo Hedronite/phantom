@@ -1134,7 +1134,7 @@ fn manifest_match_score(
     let is_go_manifest = manifest.ends_with("go.mod") || manifest.ends_with("go.work");
     let is_ts_manifest = manifest.ends_with("package.json");
     let lang_match =
-        usize::from(want_go == is_go_manifest) + usize::from(want_ts == is_ts_manifest);
+        usize::from(want_go == is_go_manifest) + usize::from(want_ts && is_ts_manifest);
     let dir = manifest.rsplit_once('/').map_or("", |(d, _)| d);
     let prefix = if target_root.starts_with(dir) {
         dir.len() + 1
