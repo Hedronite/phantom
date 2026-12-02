@@ -154,36 +154,89 @@ pub fn reasons_of(
     Ok(out)
 }
 
+fn target_name_set(targets: &[SymbolFacts]) -> BTreeSet<&str> {
+    targets.iter().map(|target| target.name.as_str()).collect()
+}
+
+fn macro_boundary_total(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+    unplaced: i64,
+) -> Result<i64, StoreError> {
+    let mut placed = 0i64;
+    for target in targets {
+        placed = placed.saturating_add(
+            i64::try_from(source.inbound_macro_arg_edges(target.id)?).unwrap_or(i64::MAX),
+        );
+    }
+    Ok(unplaced.saturating_add(placed))
+}
+
+fn name_counts_with_macro_boundary(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+) -> Result<(i64, i64, i64), StoreError> {
+    let names = target_name_set(targets);
+    let (unresolved, unplaced, value_refs) = sum_name_counts(source, &names)?;
+    let macro_args = macro_boundary_total(source, targets, unplaced)?;
+    Ok((unresolved, macro_args, value_refs))
+}
+
+fn skipped_fields(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+) -> Result<(Option<u64>, Option<u64>), StoreError> {
+    Ok((
+        source.rs_skipped()?,
+        source.build_excluded_for_targets(targets)?,
+    ))
+}
+
+fn dispatch_flags(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+) -> Result<(bool, bool, bool), StoreError> {
+    Ok((
+        has_trait_dispatch(targets),
+        has_go_method(source, targets)?,
+        has_external_users(source, targets)?,
+    ))
+}
+
+fn reason_inputs_frame(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+    unresolved: i64,
+    macro_args: i64,
+    value_refs: i64,
+) -> Result<ReasonInputs, StoreError> {
+    let (skipped, build_excluded) = skipped_fields(source, targets)?;
+    let (trait_dispatch, interface_dispatch, external_users) = dispatch_flags(source, targets)?;
+    Ok(ReasonInputs {
+        unresolved,
+        macro_args,
+        value_refs,
+        skipped,
+        build_excluded,
+        trait_dispatch,
+        interface_dispatch,
+        external_users,
+    })
+}
+
+fn build_reason_inputs(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+) -> Result<ReasonInputs, StoreError> {
+    let (unresolved, macro_args, value_refs) = name_counts_with_macro_boundary(source, targets)?;
+    reason_inputs_frame(source, targets, unresolved, macro_args, value_refs)
+}
+
 fn collect_reason_inputs(
     source: &impl ImpactSource,
     targets: &[SymbolFacts],
 ) -> Result<ReasonInputs, StoreError> {
-    let names: BTreeSet<&str> = targets.iter().map(|target| target.name.as_str()).collect();
-    let (unresolved, macro_args, value_refs) = sum_name_counts(source, &names)?;
-    let placed_inbound = placed_macro_inbound(source, targets)?;
-    Ok(ReasonInputs {
-        unresolved,
-        macro_args: macro_args.saturating_add(placed_inbound),
-        value_refs,
-        skipped: source.rs_skipped()?,
-        build_excluded: source.build_excluded_for_targets(targets)?,
-        trait_dispatch: has_trait_dispatch(targets),
-        interface_dispatch: has_go_method(source, targets)?,
-        external_users: has_external_users(source, targets)?,
-    })
-}
-
-fn placed_macro_inbound(
-    source: &impl ImpactSource,
-    targets: &[SymbolFacts],
-) -> Result<i64, StoreError> {
-    let mut total = 0i64;
-    for target in targets {
-        total = total.saturating_add(
-            i64::try_from(source.inbound_macro_arg_edges(target.id)?).unwrap_or(i64::MAX),
-        );
-    }
-    Ok(total)
+    build_reason_inputs(source, targets)
 }
 
 fn sum_name_counts(
