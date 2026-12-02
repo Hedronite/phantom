@@ -396,18 +396,18 @@ fn version_2_database_migrates_to_4() {
 }
 
 #[test]
-fn schema_six_fails_to_open() {
-    let db = TempDb::new("v6");
+fn schema_seven_fails_to_open() {
+    let db = TempDb::new("v7");
     assert_outside_workspace(db.path());
     let conn = Connection::open(db.path()).expect("sqlite");
     conn.execute_batch(
         "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
          INSERT INTO meta(key, value) VALUES ('producer', 'phantom-fractal');
-         INSERT INTO meta(key, value) VALUES ('schema_version', '6');
-         PRAGMA user_version = 6;",
+         INSERT INTO meta(key, value) VALUES ('schema_version', '7');
+         PRAGMA user_version = 7;",
     )
     .expect("stamp");
     drop(conn);
     let opened = Store::open(db.path());
-    assert!(matches!(opened, Err(StoreError::SchemaNewer { found: 6 })));
+    assert!(matches!(opened, Err(StoreError::SchemaNewer { found: 7 })));
 }
