@@ -190,6 +190,7 @@ struct Index<'a> {
     unique_methods: HashMap<&'a str, Option<&'a Symbol>>,
     uses_by_file: HashMap<&'a str, Vec<&'a UseBinding>>,
     embeds_adj: HashMap<Id, Vec<Id>>,
+    type_params: HashMap<Id, Vec<TypeParam>>,
 }
 
 impl<'a> Index<'a> {
@@ -204,6 +205,7 @@ impl<'a> Index<'a> {
             unique_methods: HashMap::new(),
             uses_by_file: HashMap::new(),
             embeds_adj: HashMap::new(),
+            type_params: HashMap::new(),
         };
         for m in &input.modules {
             idx.modules_by_path.insert(m.path.as_str(), m.id);
@@ -215,7 +217,20 @@ impl<'a> Index<'a> {
             idx.insert_symbol(sym);
         }
         idx.build_unique_methods();
+        idx.register_type_params(input);
         idx
+    }
+
+    fn register_type_params(&mut self, input: &ResolveInput) {
+        for sym in &input.symbols {
+            if !matches!(sym.kind, SymbolKind::Function | SymbolKind::Method) {
+                continue;
+            }
+            let params = parse_fn_type_params(sym.signature.as_deref().unwrap_or(""));
+            if !params.is_empty() {
+                self.type_params.insert(sym.id, params);
+            }
+        }
     }
 
     fn insert_symbol(&mut self, sym: &'a Symbol) {
@@ -305,7 +320,8 @@ fn collect_embed_links(input: &ResolveInput, idx: &mut Index<'_>, links: &mut Ve
         let Some(&outer) = idx.types_by_mod.get(&(mod_id, owner_name)) else {
             continue;
         };
-        let ResolvedType::Workspace(inner) = resolve_type_name(idx, &r.file, Some(mod_id), &r.text)
+        let ResolvedType::Workspace(inner) =
+            resolve_type_name(idx, &r.file, Some(mod_id), &r.text, None)
         else {
             continue;
         };
@@ -390,8 +406,8 @@ fn explicit_assert_pair(idx: &Index<'_>, r: &CallRef) -> Option<(Id, Id)> {
     }
     let concrete_name = r.receiver.as_deref()?;
     let (ResolvedType::Workspace(st), ResolvedType::Workspace(iface)) = (
-        resolve_type_name(idx, &r.file, r.module, concrete_name),
-        resolve_type_name(idx, &r.file, r.module, &r.text),
+        resolve_type_name(idx, &r.file, r.module, concrete_name, None),
+        resolve_type_name(idx, &r.file, r.module, &r.text, None),
     ) else {
         return None;
     };
@@ -614,7 +630,26 @@ fn resolve_method_call(idx: &Index<'_>, call_ref: &CallRef, source: Id, out: &mu
     }
 }
 
+fn hint_names_type_param(idx: &Index<'_>, call_ref: &CallRef) -> bool {
+    let Some(hint) = call_ref.receiver_type.as_deref() else {
+        return false;
+    };
+    let Some(ty) = hint.strip_prefix("type:") else {
+        return false;
+    };
+    let Some(from) = call_ref.from else {
+        return false;
+    };
+    idx.type_params
+        .get(&from)
+        .is_some_and(|ps| ps.iter().any(|p| p.name == ty))
+}
+
 fn resolve_unknown_method(idx: &Index<'_>, call_ref: &CallRef, source: Id, out: &mut CallOut) {
+    if hint_names_type_param(idx, call_ref) {
+        mark_unresolved_method(out);
+        return;
+    }
     if !GO_STDLIB_METHODS.contains(&call_ref.text.as_str())
         && let Some(Some(target)) = idx.unique_methods.get(call_ref.text.as_str()).copied()
     {
@@ -831,7 +866,7 @@ fn resolve_hint_type_d<'a>(
         return ResolvedType::Unknown;
     }
     if let Some(ty_name) = hint.strip_prefix("type:") {
-        return resolve_type_name(idx, &call_ref.file, call_ref.module, ty_name);
+        return resolve_type_name(idx, &call_ref.file, call_ref.module, ty_name, call_ref.from);
     }
     if let Some(mret) = hint.strip_prefix("mret:") {
         return resolve_method_return_type(idx, call_ref, mret, depth + 1);
@@ -877,7 +912,7 @@ fn resolve_method_return_type<'a>(
     let Some(ret_type) = m_sym.signature.as_deref().and_then(parse_first_return_type) else {
         return ResolvedType::Unknown;
     };
-    resolve_type_name(idx, &m_sym.file, m_sym.module, &ret_type)
+    resolve_type_name(idx, &m_sym.file, m_sym.module, &ret_type, call_ref.from)
 }
 
 fn resolve_embedded_field_type<'a>(
@@ -960,7 +995,7 @@ fn resolve_callee_return_type<'a>(
     else {
         return ResolvedType::Unknown;
     };
-    resolve_type_name(idx, &fn_sym.file, fn_sym.module, &ret_type)
+    resolve_type_name(idx, &fn_sym.file, fn_sym.module, &ret_type, call_ref.from)
 }
 
 fn lookup_callee_sym<'a>(idx: &Index<'a>, call_ref: &CallRef, callee_name: &str) -> Lookup<'a> {
@@ -978,12 +1013,110 @@ fn strip_ret_prefix(hint: &str) -> Option<&str> {
         .or_else(|| hint.strip_prefix("ctor?:"))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TypeParam {
+    name: String,
+    constraint: Option<String>,
+}
+
+fn bracket_inner(s: &str, open: char, close: char) -> Option<&str> {
+    if !s.starts_with(open) {
+        return None;
+    }
+    let tail = skip_balanced(s, open, close)?;
+    let close_idx = s.len() - tail.len() - close.len_utf8();
+    Some(s[open.len_utf8()..close_idx].trim())
+}
+
+fn parse_type_param_entry(entry: &str) -> Option<TypeParam> {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return None;
+    }
+    let mut words = entry.split_whitespace();
+    let name = words.next()?.to_owned();
+    let constraint = words.next().map(str::to_owned);
+    Some(TypeParam { name, constraint })
+}
+
+fn type_params_in_brackets(s: &str) -> Vec<TypeParam> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(pos) = rest.find('[') {
+        let slice = &rest[pos..];
+        if let Some(inner) = bracket_inner(slice, '[', ']') {
+            for entry in inner.split(',') {
+                if let Some(tp) = parse_type_param_entry(entry) {
+                    out.push(tp);
+                }
+            }
+            rest = skip_balanced(slice, '[', ']').unwrap_or("");
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn parse_fn_type_params(sig: &str) -> Vec<TypeParam> {
+    let Some(after) = sig.strip_prefix("func") else {
+        return Vec::new();
+    };
+    let mut rest = after.trim_start();
+    let mut out = Vec::new();
+    if rest.starts_with('(') {
+        let inner = bracket_inner(rest, '(', ')').unwrap_or("");
+        out.extend(type_params_in_brackets(inner));
+        rest = skip_balanced(rest, '(', ')').unwrap_or("").trim_start();
+    } else {
+        let name_end = rest.find(['(', '[']).unwrap_or(rest.len());
+        rest = rest[name_end..].trim_start();
+    }
+    if rest.starts_with('[')
+        && let Some(inner) = bracket_inner(rest, '[', ']')
+    {
+        for entry in inner.split(',') {
+            if let Some(tp) = parse_type_param_entry(entry) {
+                out.push(tp);
+            }
+        }
+    }
+    out
+}
+
+fn is_predeclared_type_constraint(constraint: &str) -> bool {
+    matches!(constraint, "any" | "comparable")
+}
+
+fn resolve_type_param<'a>(
+    idx: &Index<'a>,
+    file: &str,
+    mod_id: Option<Id>,
+    tp: &TypeParam,
+) -> ResolvedType<'a> {
+    let Some(constraint) = tp.constraint.as_deref() else {
+        return ResolvedType::Unknown;
+    };
+    if is_predeclared_type_constraint(constraint) {
+        return ResolvedType::Unknown;
+    }
+    let cname = constraint.rsplit('.').next().unwrap_or(constraint);
+    resolve_type_name(idx, file, mod_id, cname, None)
+}
+
 fn resolve_type_name<'a>(
     idx: &Index<'a>,
     file: &str,
     mod_id: Option<Id>,
     ty_name: &str,
+    caller: Option<Id>,
 ) -> ResolvedType<'a> {
+    if let Some(caller) = caller
+        && let Some(params) = idx.type_params.get(&caller)
+        && let Some(tp) = params.iter().find(|p| p.name == ty_name)
+    {
+        return resolve_type_param(idx, file, mod_id, tp);
+    }
     if let Some((qual, name)) = ty_name.split_once('.') {
         return resolve_qualified_type(idx, file, qual, name);
     }
@@ -1360,6 +1493,13 @@ mod tests {
             resolve_hint_type_d(&cyc_idx, &iref, "field:type:IfaceA|IfaceB", 0),
             ResolvedType::Workspace(s) if s.id == 31
         ));
+    }
+
+    #[test]
+    fn predeclared_constraints_are_any_and_comparable() {
+        assert!(is_predeclared_type_constraint("any"));
+        assert!(is_predeclared_type_constraint("comparable"));
+        assert!(!is_predeclared_type_constraint("Shape"));
     }
 
     fn idx_probe() -> Index<'static> {

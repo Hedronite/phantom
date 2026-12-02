@@ -36,6 +36,7 @@ fn fingerprint_stamps_round_trip_and_read_malformed_as_none() {
         Some(fingerprint)
     );
     assert_eq!(store.rs_skipped().expect("set"), Some(7));
+    assert_eq!(store.source_skipped().expect("set"), Some(7));
     // A second write replaces both keys.
     store
         .set_workspace_fingerprint(&[0u8; 32], 0)
@@ -45,6 +46,7 @@ fn fingerprint_stamps_round_trip_and_read_malformed_as_none() {
         Some([0u8; 32])
     );
     assert_eq!(store.rs_skipped().expect("rewritten"), Some(0));
+    assert_eq!(store.source_skipped().expect("rewritten"), Some(0));
     // Malformed stored text reads as None, not an error, so a rebuild
     // follows and nothing is refused.
     {

@@ -41,6 +41,10 @@ pub use risk::{CompletenessReason, ReasonCount, Risk, reasons_of};
 pub trait ImpactSource {
     /// The edges into symbol `id`: each hit's `symbol` is a caller.
     fn callers(&self, id: i64) -> Result<Vec<CallHit>, StoreError>;
+    /// Inbound edges from macro-token refs stored below confidence 1.0.
+    fn inbound_macro_arg_edges(&self, _id: i64) -> Result<u64, StoreError> {
+        Ok(0)
+    }
     fn facts(&self, id: i64) -> Result<Option<SymbolFacts>, StoreError>;
     /// `call` and `method_call` refs ending in `name` with no edge.
     fn unresolved_named(&self, name: &str) -> Result<i64, StoreError>;
@@ -89,6 +93,10 @@ pub trait ImpactSource {
 }
 
 impl ImpactSource for Store {
+    fn inbound_macro_arg_edges(&self, id: i64) -> Result<u64, StoreError> {
+        Store::inbound_macro_arg_edges(self, id)
+    }
+
     fn name_counts(
         &self,
         names: &std::collections::BTreeSet<&str>,
@@ -282,7 +290,7 @@ pub fn impact(
         groups: walked.groups,
         tests: walked.tests,
         counts: walked.counts,
-        exact: reasons.is_empty(),
+        exact: reasons.is_empty() && source.inbound_macro_arg_edges(target)? == 0,
         reasons,
         risk,
     })

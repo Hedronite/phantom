@@ -210,7 +210,7 @@ A call-shaped name in a macro invocation's tokens, such as `f(x)` in `assert!(f(
 - `x.m(`, where `x` is one identifier, takes a [type hint](#type-hints) from the bindings of `x` before the invocation, `let x = f(…)` included; a binding inside the macro's own tokens is not seen. It is placed as the same call outside a macro would be: by `typed-method` alone for a hint from a parameter, a typed `let`, a struct literal, or `T::f(…)`; by `unique-method` and then its hint for `let x = f(…)`; and by `unique-method` alone with no hint. The field and path-call receivers of [Placed receivers](#placed-receivers) are never read inside a macro, since its tokens are not parsed.
 - A method name on any other receiver, such as `a.b().m(` or `self.f.m(`, is placed only by `unique-method`, `STD_METHOD_NAMES` included.
 
-Each edge keeps the reason and confidence of its row. A call-shaped name that no row places gets no edge and is in none of `index`'s counts; [`macro_boundary`](#completeness) counts it. The invocation itself is counted under `macros`, with no edge. A `macro_rules!` body is never scanned, so a call written there has no reference at all.
+Each edge keeps the reason and confidence of its row, except macro-token edges cap confidence at 0.99 so they never read as fully exact. A call-shaped name that no row places gets no edge and is in none of `index`'s counts; [`macro_boundary`](#completeness) counts it. The invocation itself is counted under `macros`, with no edge. A `macro_rules!` body is never scanned, so a call written there has no reference at all.
 
 #### Measured
 
@@ -892,7 +892,7 @@ Three trees: Phantom's own tree at `61236dc`, [lapis-lattice](https://github.com
 | `typed-method` | 1.0000 (1965) | 1.0000 (205) | 1.0000 (891) |
 | `unique-method` | 0.9969 (650) | 0.9051 (390) | 0.9561 (1117) |
 | `use-glob` | 1.0000 (63) | 0.9927 (826) | 1.0000 (838) |
-| From inside a macro | 1.0000 (1258) | 0.9969 (961) | 0.9990 (996) |
+| From inside a macro | ≤ 0.9900 | 0.9969 (961) | 0.9990 (996) |
 
 - **The other reasons.** The contract run gives `path-exact`, `local`, `use-alias`, `crate-path`, `assoc`, `self-method` and `self-assoc` at 0.98 or better on every tree. It counted edges by another convention, so its counts are not shown.
 - **Scope on lapis-lattice.** Its `vendor/` packages are not workspace members, so their edges are out of scope. 911 of its edges sit in code that rust-analyzer's default features leave out, and they are uncovered.

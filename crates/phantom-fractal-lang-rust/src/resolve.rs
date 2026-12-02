@@ -9,6 +9,7 @@
 //! | Reason | Confidence | When |
 //! |---|---|---|
 //! | `PathExact` | 1.0 | The path starts with `crate`, `self`, or `super`. |
+//! | *(macro-arg cap)* | ≤ 0.99 | [`RefKind::MacroArg`] edges use the same reasons but confidence is capped below 1.0. |
 //! | `Local` | 0.95 | The first segment is declared in the call's module. |
 //! | `UseAlias` | 0.95 | The first segment is bound by a non-glob `use`. |
 //! | `Assoc` | 0.9 | `Type::name` to the one inherent method of `Type`. |
@@ -45,6 +46,18 @@ use phantom_fractal_lang::{
 };
 
 use lookup::{Index, Placed};
+
+/// Confidence cap for edges placed from [`RefKind::MacroArg`] (W17 P2 honesty).
+pub const MACRO_ARG_CONFIDENCE_CAP: f64 = 0.99;
+
+fn edge_confidence(kind: RefKind, reason: Reason) -> f64 {
+    let base = confidence(reason);
+    if matches!(kind, RefKind::MacroArg) {
+        base.min(MACRO_ARG_CONFIDENCE_CAP)
+    } else {
+        base
+    }
+}
 
 /// The confidence of an edge placed for `reason`.
 pub fn confidence(reason: Reason) -> f64 {
@@ -126,7 +139,7 @@ pub fn resolve(input: &ResolveInput) -> (Vec<Edge>, ResolveCounts) {
                     ref_id: call.id,
                     source,
                     target,
-                    confidence: confidence(reason),
+                    confidence: edge_confidence(call.kind, reason),
                     reason,
                 });
             }
