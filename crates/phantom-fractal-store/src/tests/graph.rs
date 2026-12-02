@@ -1751,3 +1751,62 @@ fn graph_reads_agree_with_the_row_reads() {
         "the pick value ref is the only one not named ghost"
     );
 }
+
+#[test]
+fn inbound_and_region_placed_macro_arg_edges() {
+    let db = TempDb::new("macro-arg-edges");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let language = language();
+    let source = "pub fn y() {}\npub fn mac() { y(); }\n";
+    put(&mut store, &language, "src/flow.rs", source);
+    write_graph(&mut store, "src/flow.rs", 1);
+
+    let symbols = store.graph_symbols().expect("symbols");
+    let mac = symbols.iter().find(|s| s.name == "mac").expect("mac").id;
+    let y = symbols.iter().find(|s| s.name == "y").expect("y").id;
+    let file_id: i64 = {
+        let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+        conn.query_row(
+            "SELECT id FROM files WHERE path = 'src/flow.rs'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("file")
+    };
+    {
+        let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+        let ref_id: i64 = conn
+            .query_row(
+                "INSERT INTO refs(id, file_id, from_symbol, kind, text, last_segment, line)
+                 VALUES (905, ?1, ?2, 'macro_arg', 'y()', 'y', 2)
+                 RETURNING id",
+                params![file_id, mac],
+                |row| row.get(0),
+            )
+            .expect("macro ref");
+        conn.execute(
+            "INSERT INTO edges(kind, src_kind, src_id, dst_kind, dst_id, confidence, reason, ref_id)
+             VALUES ('call', 'symbol', ?1, 'symbol', ?2, 0.99, 'path-exact', ?3)",
+            params![mac, y, ref_id],
+        )
+        .expect("macro edge");
+    }
+    assert_eq!(
+        store.inbound_macro_arg_edges(y).expect("inbound"),
+        1,
+        "capped macro-token callers count as inbound macro_arg edges"
+    );
+    assert_eq!(
+        store
+            .placed_macro_arg_edges_in_region(&BTreeSet::from([mac, y]))
+            .expect("region"),
+        1
+    );
+    assert_eq!(
+        store
+            .placed_macro_arg_edges_in_region(&BTreeSet::new())
+            .expect("empty"),
+        0
+    );
+}
