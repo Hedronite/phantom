@@ -210,7 +210,7 @@ A call-shaped name in a macro invocation's tokens, such as `f(x)` in `assert!(f(
 - `x.m(`, where `x` is one identifier, takes a [type hint](#type-hints) from the bindings of `x` before the invocation, `let x = f(…)` included; a binding inside the macro's own tokens is not seen. It is placed as the same call outside a macro would be: by `typed-method` alone for a hint from a parameter, a typed `let`, a struct literal, or `T::f(…)`; by `unique-method` and then its hint for `let x = f(…)`; and by `unique-method` alone with no hint. The field and path-call receivers of [Placed receivers](#placed-receivers) are never read inside a macro, since its tokens are not parsed.
 - A method name on any other receiver, such as `a.b().m(` or `self.f.m(`, is placed only by `unique-method`, `STD_METHOD_NAMES` included.
 
-Each edge keeps the reason and confidence of its row. A call-shaped name that no row places gets no edge and is in none of `index`'s counts; [`macro_boundary`](#completeness) counts it. The invocation itself is counted under `macros`, with no edge. A `macro_rules!` body is never scanned, so a call written there has no reference at all.
+Each edge keeps the reason and confidence of its row, except macro-token edges cap confidence at 0.99 so they never read as fully exact. A call-shaped name that no row places gets no edge and is in none of `index`'s counts; [`macro_boundary`](#completeness) counts it. The invocation itself is counted under `macros`, with no edge. A `macro_rules!` body is never scanned, so a call written there has no reference at all.
 
 #### Measured
 

@@ -477,8 +477,8 @@ fn completeness(
     let diff = diff_state(root, store, stale);
     let facts = facts(store, nodes, kind)?;
     let mut reasons = reasons_of(store, &facts, &diff)?;
-    let (calls, macros) = origin_counts(store, kind, nodes, &facts)?;
-    reasons = with_counts(reasons, calls, macros);
+    let (calls, macros, placed_macros) = origin_counts(store, kind, nodes, &facts)?;
+    reasons = with_counts(reasons, calls, macros.saturating_add(placed_macros));
     if truncated {
         reasons.push(ReasonCount {
             reason: CompletenessReason::Truncated,
@@ -496,14 +496,17 @@ fn origin_counts(
     kind: GraphKind,
     nodes: &[&Node],
     facts: &[SymbolFacts],
-) -> Result<(i64, i64), Failure> {
+) -> Result<(i64, i64, i64), Failure> {
     let symbols: BTreeSet<i64> = facts.iter().map(|facts| facts.id).collect();
     let names: BTreeSet<&str> = facts.iter().map(|facts| facts.name.as_str()).collect();
     let files: BTreeSet<i64> = match kind {
         GraphKind::File => nodes.iter().filter_map(|node| node.file).collect(),
         GraphKind::Symbol => BTreeSet::new(),
     };
-    Ok(store.unplaced_refs_from(&symbols, &files, &names)?)
+    let (calls, macros) = store.unplaced_refs_from(&symbols, &files, &names)?;
+    let placed =
+        i64::try_from(store.placed_macro_arg_edges_in_region(&symbols)?).unwrap_or(i64::MAX);
+    Ok((calls, macros, placed))
 }
 /// `reasons` with `calls` added to `unresolved_refs` and `macros` to
 /// `macro_boundary`, kept in [`CompletenessReason::ALL`] order.

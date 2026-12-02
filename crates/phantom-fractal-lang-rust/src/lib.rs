@@ -30,7 +30,9 @@ use phantom_fractal_lang::{Extract, ExtractError, Item, ItemKind, Language, Visi
 /// Maximum nested inner `fn` depth indexed under an enclosing function or method.
 pub const MAX_NESTED_FN_DEPTH: usize = 16;
 pub use receivers::MAX_HINT_VISITS;
-pub use resolve::{confidence, links, method_owners, resolve, resolve_graph};
+pub use resolve::{
+    MACRO_ARG_CONFIDENCE_CAP, confidence, links, method_owners, resolve, resolve_graph,
+};
 pub use std_methods::STD_METHOD_NAMES;
 use tree_sitter::{Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterator};
 

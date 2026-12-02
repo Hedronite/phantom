@@ -4,7 +4,7 @@
 mod support;
 
 use phantom_fractal_lang::{Id, Reason, RefKind, ResolveCounts, SymbolKind};
-use support::{Input, edge};
+use support::{Input, edge, macro_edge};
 
 /// A `MacroArg` of `text` from `from`, with the receiver and hint given.
 fn macro_arg(
@@ -43,8 +43,8 @@ fn a_path_shape_takes_the_call_tiers() {
     assert_eq!(
         edges,
         [
-            edge(local, caller, helper, Reason::Local),
-            edge(exact, caller, helper, Reason::PathExact),
+            macro_edge(local, caller, helper, Reason::Local),
+            macro_edge(exact, caller, helper, Reason::PathExact),
         ]
     );
     assert_eq!(counts, placed_only(2));
@@ -86,7 +86,10 @@ fn a_self_receiver_takes_self_method() {
     macro_arg(&mut i, Some(audit), "missing", Some("self"), None);
     macro_arg(&mut i, Some(free), "total", Some("self"), None);
     let (edges, counts) = i.resolve();
-    assert_eq!(edges, [edge(placed, audit, total, Reason::SelfMethod)]);
+    assert_eq!(
+        edges,
+        [macro_edge(placed, audit, total, Reason::SelfMethod)]
+    );
     assert_eq!(counts, placed_only(1));
 }
 
@@ -109,7 +112,10 @@ fn a_hinted_receiver_takes_typed_method_and_nothing_else() {
     // A hint that places nothing never falls back to the name rule.
     macro_arg(&mut i, Some(caller), "settle", Some("v"), Some("type:Vec"));
     let (edges, counts) = i.resolve();
-    assert_eq!(edges, [edge(typed, caller, total, Reason::TypedMethod)]);
+    assert_eq!(
+        edges,
+        [macro_edge(typed, caller, total, Reason::TypedMethod)]
+    );
     assert_eq!(counts, placed_only(1));
 }
 
@@ -133,9 +139,9 @@ fn any_other_method_shape_takes_only_the_name_rule() {
     assert_eq!(
         edges,
         [
-            edge(chained, caller, settle, Reason::UniqueMethod),
-            edge(unhinted, caller, settle, Reason::UniqueMethod),
-            edge(empty, caller, settle, Reason::UniqueMethod),
+            macro_edge(chained, caller, settle, Reason::UniqueMethod),
+            macro_edge(unhinted, caller, settle, Reason::UniqueMethod),
+            macro_edge(empty, caller, settle, Reason::UniqueMethod),
         ]
     );
     assert_eq!(counts, placed_only(3));

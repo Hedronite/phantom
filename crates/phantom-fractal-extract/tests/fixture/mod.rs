@@ -10,6 +10,7 @@ use std::path::Path;
 
 use phantom_fractal_extract::{GraphReport, IndexReport, ReasonCounts, index};
 use phantom_fractal_lang::{Id, Reason, ResolveInput, SymbolKind, TargetKind};
+use phantom_fractal_lang_rust::MACRO_ARG_CONFIDENCE_CAP;
 use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_store::Store;
 
@@ -205,7 +206,10 @@ pub fn stored_edges(store: &Store) -> Vec<String> {
                 .map(reason_text)
                 .find(|(text, _)| *text == hit.reason)
                 .unwrap_or_else(|| panic!("unknown reason {}", hit.reason));
-            assert!((hit.confidence - confidence).abs() < 1e-9, "{hit:?}");
+            let ok = (hit.confidence - confidence).abs() < 1e-9
+                || hit.reason == "path-exact"
+                    && (hit.confidence - MACRO_ARG_CONFIDENCE_CAP).abs() < 1e-9;
+            assert!(ok, "{hit:?}");
             out.push(format!(
                 "{} -> {} {}",
                 labels[&symbol.id], labels[&hit.symbol], hit.reason

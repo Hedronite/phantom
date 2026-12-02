@@ -6,7 +6,7 @@ use phantom_fractal_lang::{
     CallRef, Dep, Edge, Id, Module, Reason, RefKind, ResolveCounts, ResolveInput, Symbol,
     SymbolKind, Target, TargetKind, UseBinding,
 };
-use phantom_fractal_lang_rust::{confidence, resolve};
+use phantom_fractal_lang_rust::{MACRO_ARG_CONFIDENCE_CAP, confidence, resolve};
 
 /// Builds a [`ResolveInput`] for one lib target rooted at `src/lib.rs`.
 pub struct Input {
@@ -255,6 +255,16 @@ pub fn edge(ref_id: Id, source: Id, target: Id, reason: Reason) -> Edge {
         source,
         target,
         confidence: confidence(reason),
+        reason,
+    }
+}
+
+pub fn macro_edge(ref_id: Id, source: Id, target: Id, reason: Reason) -> Edge {
+    Edge {
+        ref_id,
+        source,
+        target,
+        confidence: confidence(reason).min(MACRO_ARG_CONFIDENCE_CAP),
         reason,
     }
 }
