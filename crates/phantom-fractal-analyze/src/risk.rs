@@ -160,9 +160,10 @@ fn collect_reason_inputs(
 ) -> Result<ReasonInputs, StoreError> {
     let names: BTreeSet<&str> = targets.iter().map(|target| target.name.as_str()).collect();
     let (unresolved, macro_args, value_refs) = sum_name_counts(source, &names)?;
+    let placed_inbound = placed_macro_inbound(source, targets)?;
     Ok(ReasonInputs {
         unresolved,
-        macro_args,
+        macro_args: macro_args.saturating_add(placed_inbound),
         value_refs,
         skipped: source.rs_skipped()?,
         build_excluded: source.build_excluded_for_targets(targets)?,
@@ -170,6 +171,20 @@ fn collect_reason_inputs(
         interface_dispatch: has_go_method(source, targets)?,
         external_users: has_external_users(source, targets)?,
     })
+}
+
+
+fn placed_macro_inbound(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+) -> Result<i64, StoreError> {
+    let mut total = 0i64;
+    for target in targets {
+        total = total.saturating_add(
+            i64::try_from(source.inbound_macro_arg_edges(target.id)?).unwrap_or(i64::MAX),
+        );
+    }
+    Ok(total)
 }
 
 fn sum_name_counts(

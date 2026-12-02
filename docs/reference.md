@@ -892,7 +892,7 @@ Three trees: Phantom's own tree at `61236dc`, [lapis-lattice](https://github.com
 | `typed-method` | 1.0000 (1965) | 1.0000 (205) | 1.0000 (891) |
 | `unique-method` | 0.9969 (650) | 0.9051 (390) | 0.9561 (1117) |
 | `use-glob` | 1.0000 (63) | 0.9927 (826) | 1.0000 (838) |
-| From inside a macro | ≤ 0.9900 | 0.9969 (961) | 0.9990 (996) |
+| From inside a macro | 1.0000 (1258) | 0.9969 (961) | 0.9990 (996) |
 
 - **The other reasons.** The contract run gives `path-exact`, `local`, `use-alias`, `crate-path`, `assoc`, `self-method` and `self-assoc` at 0.98 or better on every tree. It counted edges by another convention, so its counts are not shown.
 - **Scope on lapis-lattice.** Its `vendor/` packages are not workspace members, so their edges are out of scope. 911 of its edges sit in code that rust-analyzer's default features leave out, and they are uncovered.

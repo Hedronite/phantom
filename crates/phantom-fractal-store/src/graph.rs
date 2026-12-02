@@ -932,7 +932,41 @@ impl crate::Store {
         Self::collect_hits(&mut statement, [id])
     }
 
-    /// Inbound call edges whose ref is `macro_arg` with confidence below 1.0.
+    /// Placed call edges from macro-token refs with confidence below 1.0
+    /// that touch at least one symbol in `symbols`.
+    pub fn placed_macro_arg_edges_in_region(
+        &self,
+        symbols: &std::collections::BTreeSet<i64>,
+    ) -> Result<u64, StoreError> {
+        if symbols.is_empty() {
+            return Ok(0);
+        }
+        let ids: Vec<i64> = symbols.iter().copied().collect();
+        let placeholders = std::iter::repeat("?")
+            .take(ids.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT COUNT(*) FROM edges e
+             JOIN refs r ON r.id = e.ref_id
+             WHERE e.kind = 'call' AND r.kind = 'macro_arg' AND e.confidence < 1.0
+               AND e.src_kind = 'symbol' AND e.dst_kind = 'symbol'
+               AND (e.src_id IN ({placeholders}) OR e.dst_id IN ({placeholders}))"
+        );
+        let mut params: Vec<rusqlite::types::Value> = Vec::with_capacity(ids.len() * 2);
+        for id in &ids {
+            params.push(rusqlite::types::Value::from(*id));
+        }
+        for id in &ids {
+            params.push(rusqlite::types::Value::from(*id));
+        }
+        let n: i64 = self
+            .conn
+            .query_row(&sql, rusqlite::params_from_iter(params.iter()), |row| row.get(0))?;
+        Ok(u64::try_from(n).unwrap_or(0))
+    }
+
+        /// Inbound call edges whose ref is `macro_arg` with confidence below 1.0.
     pub fn inbound_macro_arg_edges(&self, id: i64) -> Result<u64, StoreError> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM edges e

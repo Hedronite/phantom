@@ -157,6 +157,28 @@ fn rust_unplaced() -> Vec<(&'static str, &'static str)> {
 
 /// A Go package whose focused function calls an anonymous interface method
 /// that the index never placed.
+
+fn rust_macro_honesty() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "Cargo.toml",
+            "# Macro-token honesty (W17 P2). Never built or run.\n[package]\nname = \"macro-honesty\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "mod a;\nmod mac;\n\npub fn drive() {\n    mac::mac();\n}\n",
+        ),
+        (
+            "src/a.rs",
+            "pub(crate) fn x() -> i32 {\n    1\n}\n\npub(crate) fn y() -> i32 {\n    2\n}\n",
+        ),
+        (
+            "src/mac.rs",
+            "macro_rules! ignore {\n    ($($t:tt)*) => {};\n}\n\npub(crate) fn mac() {\n    ignore!(crate::a::y());\n    let _ = stringify!(crate::a::x());\n}\n",
+        ),
+    ]
+}
+
 fn go_unplaced() -> Vec<(&'static str, &'static str)> {
     vec![
         ("go.mod", "module amb\n\ngo 1.22\n"),
@@ -566,5 +588,30 @@ fn a_go_focus_region_counts_its_unplaced_interface_call() {
     assert!(
         reason_names(&file).contains(&"unresolved_refs".to_owned()),
         "{file}"
+    );
+}
+
+#[test]
+fn macro_focus_region_marks_placed_macro_token_edges() {
+    let world = World::new("macro-honesty", &rust_macro_honesty());
+    let mac = world.graph(&["--kind", "symbol", "--focus", "crate::mac::mac"]);
+    assert_eq!(mac["exact"], false, "{mac}");
+    assert!(
+        reason_names(&mac).contains(&"macro_boundary".to_owned()),
+        "{mac}"
+    );
+    let edge = edge(&mac, "mac", "y");
+    assert_eq!(edge["exact"], false, "{edge}");
+    let whole = world.graph(&[]);
+    assert_eq!(whole["exact"], false, "{whole}");
+    assert!(
+        reason_names(&whole).contains(&"macro_boundary".to_owned()),
+        "{whole}"
+    );
+    let on_y = world.run(&["impact", "y"]).data();
+    assert_eq!(on_y["exact"], false, "{on_y}");
+    assert!(
+        reason_names(&on_y).contains(&"macro_boundary".to_owned()),
+        "{on_y}"
     );
 }

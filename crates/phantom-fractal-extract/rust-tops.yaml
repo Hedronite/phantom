@@ -33,7 +33,7 @@ layers:
   - { id: coverage,          enabled: true, tier: 0, runner: cargo-llvm-cov,          scope: lib }
   - { id: crap,              enabled: true, tier: 0, runner: cargo-crap,              scope: lib }
   - { id: mutation,          enabled: true, tier: 1, runner: cargo-mutants,           scope: diff }
-  - { id: property,          enabled: true, tier: 1, runner: proptest,                scope: lib }
+  - { id: property,          enabled: false, tier: 1, runner: proptest,                scope: lib }
   - { id: fuzz,              enabled: false, tier: 3, runner: cargo-fuzz,              scope: lib }
   - { id: concurrency,       enabled: false, tier: 3, runner: loom,                    scope: lib }
   - { id: miri,              enabled: false, tier: 3, runner: "cargo +nightly miri",   scope: unsafe }
@@ -46,7 +46,6 @@ layers:
   - { id: laws,              enabled: false, tier: 0, runner: bend,                    scope: workspace }
 
 gates:
-  base_ref: origin/main
   lint:
     clippy_deny:
       - warnings

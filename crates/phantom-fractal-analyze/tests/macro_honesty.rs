@@ -82,4 +82,17 @@ fn impact_on_y_is_not_exact_when_only_macro_token_callers() {
         !imp.exact,
         "impact y must be inexact when macro_arg callers cap < 1.0"
     );
+    assert!(
+        imp.reasons.iter().any(|r| {
+            r.reason.as_str() == "macro_boundary"
+        }),
+        "impact y must carry macro_boundary: {:?}",
+        imp.reasons
+    );
+    let mb = imp
+        .reasons
+        .iter()
+        .find(|r| r.reason.as_str() == "macro_boundary")
+        .expect("macro_boundary");
+    assert!(mb.count.unwrap_or(0) > 0, "macro_boundary count must cover placed macro callers");
 }

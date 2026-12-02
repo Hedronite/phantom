@@ -290,7 +290,7 @@ pub fn impact(
         groups: walked.groups,
         tests: walked.tests,
         counts: walked.counts,
-        exact: reasons.is_empty() && source.inbound_macro_arg_edges(target)? == 0,
+        exact: reasons.is_empty(),
         reasons,
         risk,
     })
