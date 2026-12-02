@@ -1798,6 +1798,11 @@ fn inbound_and_region_placed_macro_arg_edges() {
         "capped macro-token callers count as inbound macro_arg edges"
     );
     assert_eq!(
+        store.inbound_macro_arg_edges(mac).expect("mac inbound"),
+        0,
+        "only the callee accumulates inbound macro_arg edges"
+    );
+    assert_eq!(
         store
             .placed_macro_arg_edges_in_region(&BTreeSet::from([mac, y]))
             .expect("region"),
