@@ -942,8 +942,7 @@ impl crate::Store {
             return Ok(0);
         }
         let ids: Vec<i64> = symbols.iter().copied().collect();
-        let placeholders = std::iter::repeat("?")
-            .take(ids.len())
+        let placeholders = std::iter::repeat_n("?", ids.len())
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(
