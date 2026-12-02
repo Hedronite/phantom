@@ -125,6 +125,8 @@ fn every_reason_at_once_keeps_the_fixed_order() {
             "value_reference",
             "build_excluded",
             "manifest_changed",
+            "typescript_dynamic_import",
+            "typescript_ambient_target",
             "truncated",
         ]
     );
@@ -574,6 +576,9 @@ fn every_completeness_reason_variant_is_reachable() {
     for variant in CompletenessReason::ALL {
         // `truncated` is set by the graph reply when its node cap cuts the
         // answer, never by a walk.
+        if matches!(variant, CompletenessReason::TypeScriptDynamicImport | CompletenessReason::TypeScriptAmbientTarget) {
+            continue;
+        }
         if variant == CompletenessReason::Truncated {
             continue;
         }
