@@ -618,7 +618,7 @@ fn status_flags_an_index_from_another_extractor_version() {
                 .filter(|check| check["name"] == "extractor" || check["name"] == "databases")
                 .collect::<Vec<_>>()
         };
-        status(false, 15);
+        status(false, 16);
         let fresh = doctor();
         let extractor = fresh.iter().find(|check| check["name"] == "extractor");
         assert_eq!(extractor.expect("extractor")["detail"], "16", "git {git}");
@@ -636,7 +636,7 @@ fn status_flags_an_index_from_another_extractor_version() {
             assert_eq!(doctor(), fresh, "git {git} stamp {stamp}");
             assert_eq!(world.db(), db, "git {git} stamp {stamp}: a read wrote");
             world.index();
-            status(false, 15);
+            status(false, 16);
         }
     }
 }
