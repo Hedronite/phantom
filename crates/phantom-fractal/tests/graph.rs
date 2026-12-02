@@ -155,9 +155,7 @@ fn rust_unplaced() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// A Go package whose focused function calls an anonymous interface method
-/// that the index never placed.
-
+/// Macro-token callers at 0.99 for graph/impact honesty (W17 P2).
 fn rust_macro_honesty() -> Vec<(&'static str, &'static str)> {
     vec![
         (
@@ -179,6 +177,8 @@ fn rust_macro_honesty() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+/// A Go package whose focused function calls an anonymous interface method
+/// that the index never placed.
 fn go_unplaced() -> Vec<(&'static str, &'static str)> {
     vec![
         ("go.mod", "module amb\n\ngo 1.22\n"),
