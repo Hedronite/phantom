@@ -2,7 +2,7 @@ use phantom_fractal_lang::{
     CallRef, Edge, Id, Reason, RefKind, ResolveCounts, ResolveInput, SymbolKind,
 };
 
-use super::bans::{TS_BUILTINS, call_confidence, should_skip_call};
+use super::bans::{call_confidence, should_skip_call};
 use super::context::TsIndex;
 use super::imports::{ImportLookup, resolve_imported_callable, resolve_namespace_method};
 use super::module_ctx::TsModuleCtx;
@@ -32,9 +32,6 @@ fn resolve_one(
     let Some((source, module)) = call_sources(call_ref, counts) else {
         return;
     };
-    if low_confidence(call_ref, counts) {
-        return;
-    }
     let name = callee_name(call_ref);
     match source {
         Some(source) => resolve_enclosed_call(
@@ -79,17 +76,37 @@ fn resolve_module_scope_call(
     if dispatch_class_ctor(call_ref, idx, module, 0, name, edges, counts) {
         return;
     }
-    if try_import_edge(
-        input,
-        idx,
-        mctx,
-        call_ref,
-        0,
-        call_ref.file.as_str(),
-        name,
-        edges,
-        counts,
-    ) {
+    if call_ref.kind == RefKind::Call && call_ref.receiver.is_none() {
+        if try_import_edge(
+            input,
+            idx,
+            mctx,
+            call_ref,
+            0,
+            call_ref.file.as_str(),
+            name,
+            edges,
+            counts,
+        ) {
+            return;
+        }
+    }
+    if call_ref.kind == RefKind::MethodCall {
+        if call_ref.receiver.as_deref() == Some("this") {
+            if dispatch_self_method(input, idx, call_ref, 0, name, edges, counts) {
+                return;
+            }
+        }
+        if let Some(qual) = call_ref.receiver.as_deref() {
+            if try_namespace_edge(input, idx, mctx, call_ref, 0, qual, name, edges, counts) {
+                return;
+            }
+        }
+        if dispatch_typed_method(input, idx, call_ref, 0, name, edges, counts) {
+            return;
+        }
+    }
+    if low_confidence(call_ref, counts) {
         return;
     }
     let Some(target) = unique_callable(idx, module, name) else {
@@ -205,10 +222,6 @@ fn dispatch_callable(
     edges: &mut Vec<Edge>,
     counts: &mut ResolveCounts,
 ) {
-    if call_ref.kind == RefKind::MethodCall && TS_BUILTINS.contains(&name) {
-        counts.unresolved += 1;
-        return;
-    }
     if call_ref.kind == RefKind::Call && call_ref.receiver.is_none() {
         if try_import_edge(
             input,
@@ -240,6 +253,9 @@ fn dispatch_callable(
         if dispatch_typed_method(input, idx, call_ref, source, name, edges, counts) {
             return;
         }
+    }
+    if low_confidence(call_ref, counts) {
+        return;
     }
     if ambiguous_method(input, module, name, call_ref) {
         counts.unresolved = counts.unresolved.saturating_add(1);

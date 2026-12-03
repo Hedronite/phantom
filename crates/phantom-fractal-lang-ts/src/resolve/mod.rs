@@ -7,6 +7,9 @@ mod imports;
 mod links;
 mod module_ctx;
 
+#[cfg(test)]
+mod wiring_tests;
+
 use phantom_fractal_lang::{
     Edge, Graph, Id, Reason, ResolveCounts, ResolveInput, Resolver, Symbol,
 };
