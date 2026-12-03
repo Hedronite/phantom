@@ -959,6 +959,33 @@ func Loose() {}
             ),
             2
         );
+        assert_eq!(
+            target_for_ts_file(
+                "apps/a/x.ts",
+                &[("apps".to_owned(), 1), ("apps/a".to_owned(), 2)],
+                0,
+            ),
+            2
+        );
+        assert_eq!(
+            target_for_ts_file(
+                "apps/foo.ts",
+                &[("apps".to_owned(), 1), ("apps".to_owned(), 2)],
+                0,
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn ts_prune_rule_prunes_node_modules_with_package_json() {
+        let base = std::env::temp_dir().join(format!("phantom-ts-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("node_modules")).unwrap();
+        std::fs::write(base.join("package.json"), r#"{"name":"pkg"}"#).unwrap();
+        let driver = TsDriver::new();
+        assert!(driver.prune_rule()(&base, "node_modules", 1));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

@@ -422,4 +422,21 @@ mod typescript_reason_tests {
             Some(Some(None))
         );
     }
+
+    #[test]
+    fn ts_ambient_path_suffixes() {
+        for path in ["a.d.ts", "a.d.mts", "a.d.cts", "a.js", "a.cjs", "a.mjs"] {
+            assert!(super::is_ts_ambient_path(path), "{path}");
+        }
+        assert!(!super::is_ts_ambient_path("a.ts"));
+        assert!(!super::is_ts_ambient_path("a.tsx"));
+    }
+
+    #[test]
+    fn typescript_file_suffixes() {
+        for path in ["a.ts", "a.tsx", "a.mts", "a.cts"] {
+            assert!(super::is_typescript_file(path), "{path}");
+        }
+        assert!(!super::is_typescript_file("a.js"));
+    }
 }

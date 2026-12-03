@@ -148,7 +148,7 @@ fn dispatch_callable(
         return;
     }
     if ambiguous_method(input, module, name, call_ref) {
-        counts.unresolved += 1;
+        counts.unresolved = counts.unresolved.saturating_add(1);
         return;
     }
     let Some(target) = unique_callable(idx, module, name) else {
@@ -472,7 +472,8 @@ mod call_tests {
                 signature: None,
             },
         ];
-        let twin = call_ref(2, Some(5), RefKind::MethodCall, "this.m");
+        let mut twin = call_ref(2, Some(5), RefKind::MethodCall, "this.m");
+        twin.receiver_type = Some("Sub".into());
         let refs = vec![
             call_ref(1, Some(5), RefKind::MethodCall, "items.map"),
             twin.clone(),
@@ -480,7 +481,7 @@ mod call_tests {
         let input = ResolveInput {
             targets: vec![lib_target()],
             modules: vec![module_a()],
-            symbols,
+            symbols: symbols.clone(),
             refs,
             ..ResolveInput::default()
         };
@@ -488,8 +489,106 @@ mod call_tests {
         let (edges, counts) = resolve_calls(&input, &idx);
         assert!(edges.is_empty());
         assert_eq!(counts.unresolved, 2);
+        assert_eq!(counts.edges, 0);
         assert!(unique_class(&idx, 1, "Svc").is_none());
         assert!(ambiguous_method(&input, 1, "m", &twin));
+        let twin_only = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols,
+            refs: vec![twin],
+            ..ResolveInput::default()
+        };
+        let (_, twin_counts) = resolve_calls(&twin_only, &idx);
+        assert_eq!(twin_counts.unresolved, 1);
+        assert_eq!(twin_counts.edges, 0);
+    }
+
+    #[test]
+    fn dispatch_callable_builtin_increments_unresolved() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![Symbol {
+                id: 5,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut edges = Vec::new();
+        let mut counts = ResolveCounts::default();
+        let mut call = call_ref(1, Some(5), RefKind::MethodCall, "items.map");
+        call.receiver_type = Some("Item[]".into());
+        dispatch_callable(&call, &idx, &input, 1, 5, "map", &mut edges, &mut counts);
+        assert_eq!(counts.unresolved, 1);
+        assert_eq!(counts.edges, 0);
+    }
+
+    #[test]
+    fn dispatch_callable_ambiguous_increments_unresolved() {
+        let symbols = vec![
+            Symbol {
+                id: 2,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 3,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 6,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ];
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols,
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut edges = Vec::new();
+        let mut counts = ResolveCounts::default();
+        let mut call = call_ref(1, Some(6), RefKind::MethodCall, "this.m");
+        call.receiver_type = Some("T".into());
+        dispatch_callable(&call, &idx, &input, 1, 6, "m", &mut edges, &mut counts);
+        assert_eq!(counts.unresolved, 1);
+        assert_eq!(counts.edges, 0);
+        assert_eq!(counts.no_source, 0);
+        assert_eq!(counts.method_calls, 0);
     }
 
     #[test]

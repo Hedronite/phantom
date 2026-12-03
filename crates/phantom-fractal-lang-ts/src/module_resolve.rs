@@ -122,6 +122,10 @@ pub fn resolve_path_alias(
     None
 }
 
+fn is_relative_or_absolute_spec(spec: &str) -> bool {
+    spec.starts_with('.') || spec.starts_with('/')
+}
+
 fn allow_ts_specifier(spec: &str, mode: ModuleResolution, options: &CompilerOptions) -> bool {
     mode == ModuleResolution::Bundler
         && options.allow_importing_ts_extensions
@@ -135,7 +139,7 @@ pub fn resolve_relative_spec(
     repo_root: &Path,
 ) -> ModulePath {
     let mode = ModuleResolution::parse(options.module_resolution.as_deref());
-    if !spec.starts_with('.') && !spec.starts_with('/') {
+    if !is_relative_or_absolute_spec(spec) {
         return ModulePath::Unresolved;
     }
     let rewritten = if allow_ts_specifier(spec, mode, options) {
@@ -554,6 +558,15 @@ mod tests {
     }
 
     #[test]
+    fn relative_spec_prefix_guard() {
+        assert!(is_relative_or_absolute_spec("./a"));
+        assert!(is_relative_or_absolute_spec("../a"));
+        assert!(is_relative_or_absolute_spec("/a"));
+        assert!(!is_relative_or_absolute_spec("lodash"));
+        assert!(!is_relative_or_absolute_spec("src/a.ts"));
+    }
+
+    #[test]
     fn path_alias_and_relative_unresolved() {
         use crate::tsconfig::CompilerOptions;
         let dir = tempdir().unwrap();
@@ -579,6 +592,10 @@ mod tests {
         assert!(matches!(dotted, ModulePath::Source(p) if p == "src/x.ts"));
         let bare = resolve_relative_spec("src/x.ts", "src/a.ts", &opts, root);
         assert_eq!(bare, ModulePath::Unresolved);
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::write(root.join("src/sibling.ts"), "export {}").unwrap();
+        let up = resolve_relative_spec("../sibling.ts", "src/nested/caller.ts", &opts, root);
+        assert!(matches!(up, ModulePath::Source(p) if p == "src/sibling.ts"));
     }
 
     #[test]
@@ -751,5 +768,18 @@ mod tests {
         let mut stack = Vec::new();
         let hit = resolve_barrel_export("m0.ts", "z", &stars, &locals, 0, &mut stack, &mut memo);
         assert!(matches!(hit, BarrelResolve::Exact(f) if f == "leaf.ts"));
+    }
+
+    #[test]
+    fn barrel_star_depth_hits_limit() {
+        let mut stars = HashMap::new();
+        for i in 0..MAX_BARREL_DEPTH {
+            stars.insert(format!("m{i}.ts"), vec![format!("m{}.ts", i + 1)]);
+        }
+        let locals = HashMap::new();
+        let mut memo = HashMap::new();
+        let mut stack = Vec::new();
+        let hit = resolve_barrel_export("m0.ts", "z", &stars, &locals, 0, &mut stack, &mut memo);
+        assert_eq!(hit, BarrelResolve::Ambiguous);
     }
 }

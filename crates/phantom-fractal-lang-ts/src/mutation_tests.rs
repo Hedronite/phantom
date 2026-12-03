@@ -587,3 +587,13 @@ fn import_resolves_module_by_file_path() {
     assert_eq!(graph.links.len(), 1);
     assert!((graph.links[0].confidence - 1.0).abs() < f64::EPSILON);
 }
+
+#[test]
+fn twin_method_resolve_counts_exact() {
+    let input = twin_method_input();
+    let (_, counts) = TsResolver::new().resolve(&input);
+    assert_eq!(counts.unresolved, 1);
+    assert_eq!(counts.edges, 0);
+    assert_eq!(counts.no_source, 0);
+    assert_eq!(counts.method_calls, 1);
+}
