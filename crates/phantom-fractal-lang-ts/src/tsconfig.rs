@@ -284,4 +284,14 @@ mod tests {
         assert_eq!(dst.include, vec!["src".to_owned()]);
         assert_eq!(dst.exclude, vec!["out".to_owned()]);
     }
+
+    #[test]
+    fn pop_parent_on_empty_path_is_path_escape() {
+        // Popping `..` past an empty buffer must escape, not silently succeed.
+        let mut empty = PathBuf::new();
+        assert_eq!(pop_parent(&mut empty), Err(TsConfigError::PathEscape));
+        let mut nested = PathBuf::from("a/b");
+        assert_eq!(pop_parent(&mut nested), Ok(()));
+        assert_eq!(nested, PathBuf::from("a"));
+    }
 }

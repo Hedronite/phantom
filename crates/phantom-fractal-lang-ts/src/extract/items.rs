@@ -3,27 +3,38 @@ use tree_sitter::Node;
 
 use super::detail::{end_line, node_text, start_line};
 
+type DeclStack<'t> = Vec<(Node<'t>, String)>;
+
 pub(crate) fn collect_declarations<'t>(root: Node<'t>, src: &[u8], _path: &str, out: &mut Extract) {
-    let mut stack: Vec<(Node<'t>, String)> = vec![(root, String::new())];
+    let mut stack: DeclStack<'t> = vec![(root, String::new())];
     while let Some((node, scope)) = stack.pop() {
-        record_namespace(node, src, &scope, out);
-        if let Some(next_scope) = namespace_child_scope(node, src, &scope) {
-            push_namespace_children(node, src, &next_scope, &mut stack);
-            continue;
-        }
-        if let Some(item) = item_from_node(node, src) {
-            push_item(item, node, src, &scope, out);
-        } else if is_export_shell(node) {
-            push_export_children(node, &scope, &mut stack);
-        } else if should_descend(node) {
-            push_named_children(node, &scope, &mut stack);
-        }
+        visit_decl_node(node, src, &scope, out, &mut stack);
+    }
+}
+
+fn visit_decl_node<'t>(
+    node: Node<'t>,
+    src: &[u8],
+    scope: &str,
+    out: &mut Extract,
+    stack: &mut DeclStack<'t>,
+) {
+    record_namespace(node, src, scope, out);
+    if let Some(next_scope) = namespace_child_scope(node, src, scope) {
+        push_namespace_children(node, &next_scope, stack);
+        return;
+    }
+    if let Some(item) = item_from_node(node, src) {
+        push_item(item, node, src, scope, out);
+    } else if is_export_shell(node) {
+        push_export_children(node, scope, stack);
+    } else if should_descend(node) {
+        push_named_children(node, scope, stack);
     }
 }
 
 fn record_namespace(node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) {
-    let kind = node.kind();
-    if kind != "internal_module" && kind != "module" {
+    if !is_namespace_node(node) {
         return;
     }
     let Some(name_node) = node.child_by_field_name("name") else {
@@ -35,7 +46,7 @@ fn record_namespace(node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) 
     }
     let inline = node.child_by_field_name("body").is_some();
     out.mod_decls.push(ModDecl {
-        name: name.clone(),
+        name,
         scope: scope.to_owned(),
         inline,
         path: None,
@@ -44,9 +55,12 @@ fn record_namespace(node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) 
     });
 }
 
+fn is_namespace_node(node: Node<'_>) -> bool {
+    matches!(node.kind(), "internal_module" | "module")
+}
+
 fn namespace_child_scope(node: Node<'_>, src: &[u8], scope: &str) -> Option<String> {
-    let kind = node.kind();
-    if kind != "internal_module" && kind != "module" {
+    if !is_namespace_node(node) {
         return None;
     }
     let name_node = node.child_by_field_name("name")?;
@@ -57,12 +71,7 @@ fn namespace_child_scope(node: Node<'_>, src: &[u8], scope: &str) -> Option<Stri
     Some(join_scope(scope, name))
 }
 
-fn push_namespace_children<'t>(
-    node: Node<'t>,
-    _src: &[u8],
-    scope: &str,
-    stack: &mut Vec<(Node<'t>, String)>,
-) {
+fn push_namespace_children<'t>(node: Node<'t>, scope: &str, stack: &mut DeclStack<'t>) {
     let Some(body) = node.child_by_field_name("body") else {
         return;
     };
@@ -72,14 +81,14 @@ fn push_namespace_children<'t>(
     }
 }
 
-fn push_export_children<'t>(node: Node<'t>, scope: &str, stack: &mut Vec<(Node<'t>, String)>) {
+fn push_export_children<'t>(node: Node<'t>, scope: &str, stack: &mut DeclStack<'t>) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         stack.push((child, scope.to_owned()));
     }
 }
 
-fn push_named_children<'t>(node: Node<'t>, scope: &str, stack: &mut Vec<(Node<'t>, String)>) {
+fn push_named_children<'t>(node: Node<'t>, scope: &str, stack: &mut DeclStack<'t>) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         stack.push((child, scope.to_owned()));
@@ -103,18 +112,39 @@ struct ItemSeed {
 }
 
 fn item_from_node(node: Node<'_>, src: &[u8]) -> Option<ItemSeed> {
-    let kind = match node.kind() {
-        "function_declaration" | "generator_function_declaration" => ItemKind::Function,
-        "class_declaration" | "abstract_class_declaration" => ItemKind::Class,
-        "interface_declaration" => ItemKind::Interface,
-        "type_alias_declaration" => ItemKind::TypeAlias,
-        "enum_declaration" => ItemKind::Enum,
-        "lexical_declaration" | "variable_declaration" => ItemKind::Var,
-        "function_signature" | "method_signature" => ItemKind::Function,
-        _ => return None,
-    };
+    let kind = item_kind_for(node.kind())?;
     let name = decl_name(node, src).unwrap_or_else(|| "default".to_owned());
     Some(ItemSeed { kind, name })
+}
+
+fn item_kind_for(kind: &str) -> Option<ItemKind> {
+    const FUNCTION: &[&str] = &[
+        "function_declaration",
+        "generator_function_declaration",
+        "function_signature",
+        "method_signature",
+    ];
+    const CLASS: &[&str] = &["class_declaration", "abstract_class_declaration"];
+    const VAR: &[&str] = &["lexical_declaration", "variable_declaration"];
+    if FUNCTION.contains(&kind) {
+        return Some(ItemKind::Function);
+    }
+    if CLASS.contains(&kind) {
+        return Some(ItemKind::Class);
+    }
+    if VAR.contains(&kind) {
+        return Some(ItemKind::Var);
+    }
+    single_item_kind(kind)
+}
+
+fn single_item_kind(kind: &str) -> Option<ItemKind> {
+    match kind {
+        "interface_declaration" => Some(ItemKind::Interface),
+        "type_alias_declaration" => Some(ItemKind::TypeAlias),
+        "enum_declaration" => Some(ItemKind::Enum),
+        _ => None,
+    }
 }
 
 fn push_item(seed: ItemSeed, node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) {
@@ -142,30 +172,37 @@ fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: 
     };
     let mut cursor = body.walk();
     for member in body.named_children(&mut cursor) {
-        if !matches!(
-            member.kind(),
-            "method_definition" | "public_field_definition" | "method_signature"
-        ) {
+        if !is_class_member(member) {
             continue;
         }
         let name = member
             .child_by_field_name("name")
             .map(|n| node_text(n, src).to_owned())
             .unwrap_or_else(|| "ctor".to_owned());
-        let line = start_line(member);
-        out.items.push(Item {
-            kind: ItemKind::Function,
-            name,
-            visibility: Visibility::Public,
-            start_line: line,
-            end_line: end_line(member),
-            signature: String::new(),
-            doc_summary: None,
-            is_test: false,
-        });
-        out.item_scopes.push(scope.to_owned());
-        out.item_owners.push(Some(owner.to_owned()));
+        push_class_member(member, name, owner, scope, out);
     }
+}
+
+fn is_class_member(member: Node<'_>) -> bool {
+    matches!(
+        member.kind(),
+        "method_definition" | "public_field_definition" | "method_signature"
+    )
+}
+
+fn push_class_member(member: Node<'_>, name: String, owner: &str, scope: &str, out: &mut Extract) {
+    out.items.push(Item {
+        kind: ItemKind::Function,
+        name,
+        visibility: Visibility::Public,
+        start_line: start_line(member),
+        end_line: end_line(member),
+        signature: String::new(),
+        doc_summary: None,
+        is_test: false,
+    });
+    out.item_scopes.push(scope.to_owned());
+    out.item_owners.push(Some(owner.to_owned()));
 }
 
 fn decl_name(node: Node<'_>, src: &[u8]) -> Option<String> {

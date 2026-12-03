@@ -3,12 +3,27 @@
 use std::path::Path;
 
 use phantom_fractal_extract::{LanguageDriver, ManifestFile, PackageGraph, SourceFileExtract};
-use phantom_fractal_lang::{Language, Module, ResolveInput, Resolver, Target, TargetKind};
+use phantom_fractal_lang::{
+    Edge, Language, Module, ResolveCounts, ResolveInput, Resolver, Target, TargetKind,
+};
 use phantom_fractal_store::Package;
 
 use crate::extract::TsLanguage;
 use crate::package_json::parse_package_json;
-use crate::resolve::TsResolver;
+
+/// G2b edges land later; returns an empty graph and zero counts.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TsResolver;
+
+impl Resolver for TsResolver {
+    fn name(&self) -> &'static str {
+        "ts"
+    }
+
+    fn resolve(&self, _input: &ResolveInput) -> (Vec<Edge>, ResolveCounts) {
+        (Vec::new(), ResolveCounts::default())
+    }
+}
 
 const PRUNE_DIRS: &[&str] = &[
     "node_modules",
@@ -155,6 +170,10 @@ mod tests {
         assert!(d.method_owners(&ResolveInput::default()).is_none());
         assert_eq!(d.language().name(), "ts");
         assert_eq!(d.resolver().name(), "ts");
+        let (edges, counts) = d.resolver().resolve(&ResolveInput::default());
+        assert!(edges.is_empty());
+        assert_eq!(counts.unresolved, 0);
+        assert_eq!(counts.edges, 0);
     }
 
     #[test]

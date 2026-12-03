@@ -10,6 +10,7 @@ fn resolver_returns_empty_edges() {
     let (edges, counts) = TsResolver.resolve(&ResolveInput::default());
     assert!(edges.is_empty());
     assert_eq!(counts.edges, 0);
+    assert_eq!(counts.unresolved, 0);
     assert_eq!(TsResolver.name(), "ts");
 }
 
@@ -287,13 +288,6 @@ fn package_json_exports_map_skips_non_strings() {
 }
 
 #[test]
-fn resolver_counts_all_zero() {
-    let (_edges, counts) = TsResolver.resolve(&ResolveInput::default());
-    assert_eq!(counts.external, 0);
-    assert_eq!(counts.no_source, 0);
-}
-
-#[test]
 fn jsonc_escape_and_block_edges() {
     let ok = crate::jsonc::strip_jsonc(r#"{"m":"ok\\x"}"#).unwrap();
     assert!(ok.contains("ok"));
@@ -328,14 +322,6 @@ fn items_nested_module_scope_joins() {
 }
 
 #[test]
-fn resolver_default_tuple() {
-    assert_eq!(
-        TsResolver.resolve(&ResolveInput::default()),
-        (Vec::new(), phantom_fractal_lang::ResolveCounts::default())
-    );
-}
-
-#[test]
 fn class_field_and_method_members() {
     let lang = TsLanguage::new();
     let out = lang
@@ -364,4 +350,57 @@ fn jsonc_newline_escape_in_string() {
     let stripped = crate::jsonc::strip_jsonc(r#"{"k":"a\nb"}"#).unwrap();
     let v: serde_json::Value = serde_json::from_str(&stripped).unwrap();
     assert_eq!(v["k"], "a\nb");
+}
+
+#[test]
+fn class_static_block_not_extracted_as_member() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path("a.ts", "export class C { m() {} static { helper(); } }")
+        .unwrap();
+    assert_eq!(
+        out.items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Function)
+            .count(),
+        1
+    );
+    assert!(!out.items.iter().any(|i| i.name == "helper"));
+}
+
+#[test]
+fn bracket_indexed_call_callee_is_banned() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path("a.ts", "data[idx](); tags[0](); obj[prop]();\n")
+        .unwrap();
+    assert!(out.refs.is_empty());
+}
+
+#[test]
+fn member_value_ref_when_parent_is_not_call() {
+    let lang = TsLanguage::new();
+    let out = lang.extract_path("a.ts", "const x = obj.prop;\n").unwrap();
+    assert_eq!(out.refs.len(), 1);
+    assert_eq!(out.refs[0].kind, RefKind::ValueRef);
+    assert_eq!(out.refs[0].last_segment, "prop");
+}
+
+#[test]
+fn member_value_ref_and_call_callee_distinct() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path("a.ts", "const v = obj.prop; obj.m();\n")
+        .unwrap();
+    assert_eq!(out.refs.len(), 2);
+    assert!(
+        out.refs
+            .iter()
+            .any(|r| r.kind == phantom_fractal_lang::RefKind::ValueRef && r.last_segment == "prop")
+    );
+    assert!(
+        out.refs.iter().any(|r| {
+            r.kind == phantom_fractal_lang::RefKind::MethodCall && r.last_segment == "m"
+        })
+    );
 }

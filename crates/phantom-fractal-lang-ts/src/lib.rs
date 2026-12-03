@@ -4,13 +4,11 @@ mod driver;
 mod extract;
 pub mod jsonc;
 mod package_json;
-mod resolve;
 mod tsconfig;
 
-pub use driver::TsDriver;
+pub use driver::{TsDriver, TsResolver};
 pub use extract::TsLanguage;
 pub use package_json::{PackageJson, parse_package_json};
-pub use resolve::TsResolver;
 pub use tsconfig::{TsProgram, load_tsconfig_program};
 
 #[cfg(test)]
