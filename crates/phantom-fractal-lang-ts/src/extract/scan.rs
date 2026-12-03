@@ -158,9 +158,7 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     let text = node_text(func, src);
-    let short_circuit = if is_computed_access(func.kind()) {
-        true
-    } else if is_banned_call_text(text) {
+    let short_circuit = if is_computed_access(func.kind()) || is_banned_call_text(text) {
         true
     } else {
         optional_chain_in_call(text)
@@ -252,11 +250,7 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     let text = node_text(ctor, src);
-    if is_computed_access(ctor.kind()) {
-        push_call_ref(node, text, RefKind::Call, out);
-        return;
-    }
-    if is_banned_call_text(text) {
+    if is_computed_access(ctor.kind()) || is_banned_call_text(text) {
         push_call_ref(node, text, RefKind::Call, out);
         return;
     }
