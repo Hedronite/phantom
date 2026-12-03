@@ -216,6 +216,29 @@ fn split_package_spec(spec: &str) -> (String, String) {
     (spec.to_owned(), String::new())
 }
 
+
+fn package_entry_path(pkg: &PackageJson, subpath: &str) -> Option<String> {
+    match &pkg.exports {
+        ExportsField::String(s) if subpath.is_empty() => Some(s.clone()),
+        ExportsField::Map(entries) => {
+            let key = if subpath.is_empty() { ".".to_owned() } else { format!("./{subpath}") };
+            entries.iter().find(|(k, _)| k == &key).map(|(_, v)| v.clone())
+        }
+        ExportsField::Absent if subpath.is_empty() => pkg.module.clone().or_else(|| pkg.main.clone()),
+        _ => None,
+    }
+}
+
+fn module_path_from_rel(dir: &str, rel: &str, repo_root: &Path) -> Option<ModulePath> {
+    let joined = Path::new(dir).join(rel.trim_start_matches("./"));
+    let abs = repo_root.join(&joined);
+    if !abs.is_file() {
+        return None;
+    }
+    let path = abs.strip_prefix(repo_root).unwrap_or(&abs).to_string_lossy().replace("\\", "/");
+    Some(ModulePath::Source(path))
+}
+
 fn resolve_package_subpath(
     pkg: &PackageJson,
     dir: &str,
@@ -316,8 +339,20 @@ pub fn resolve_barrel_export(
     result
 }
 
-fn barrel_walk(
-    file: &str,
+
+
+fn collapse_barrel_hits(mut hits: Vec<String>) -> BarrelResolve {
+    hits.sort();
+    hits.dedup();
+    match hits.len() {
+        0 => BarrelResolve::Missing,
+        1 => BarrelResolve::Exact(hits[0].clone()),
+        _ => BarrelResolve::Ambiguous,
+    }
+}
+
+fn star_export_hits(
+    targets: &[String],
     name: &str,
     star_edges: &HashMap<String, Vec<String>>,
     local_exports: &HashMap<String, HashSet<String>>,
@@ -325,15 +360,6 @@ fn barrel_walk(
     stack: &mut Vec<String>,
     memo: &mut HashMap<(String, String), BarrelResolve>,
 ) -> BarrelResolve {
-    if local_exports
-        .get(file)
-        .is_some_and(|names| names.contains(name))
-    {
-        return BarrelResolve::Exact(file.to_owned());
-    }
-    let Some(targets) = star_edges.get(file) else {
-        return BarrelResolve::Missing;
-    };
     let mut hits = Vec::new();
     for target in targets {
         let sub = resolve_barrel_export(
@@ -353,13 +379,28 @@ fn barrel_walk(
             BarrelResolve::Missing => {}
         }
     }
-    hits.sort();
-    hits.dedup();
-    match hits.len() {
-        0 => BarrelResolve::Missing,
-        1 => BarrelResolve::Exact(hits[0].clone()),
-        _ => BarrelResolve::Ambiguous,
+    collapse_barrel_hits(hits)
+}
+
+fn barrel_walk(
+    file: &str,
+    name: &str,
+    star_edges: &HashMap<String, Vec<String>>,
+    local_exports: &HashMap<String, HashSet<String>>,
+    depth: usize,
+    stack: &mut Vec<String>,
+    memo: &mut HashMap<(String, String), BarrelResolve>,
+) -> BarrelResolve {
+    if local_exports
+        .get(file)
+        .is_some_and(|names| names.contains(name))
+    {
+        return BarrelResolve::Exact(file.to_owned());
     }
+    let Some(targets) = star_edges.get(file) else {
+        return BarrelResolve::Missing;
+    };
+    star_export_hits(targets, name, star_edges, local_exports, depth, stack, memo)
 }
 
 #[cfg(test)]
@@ -420,4 +461,96 @@ mod tests {
         let hit = resolve_barrel_export("a.ts", "x", &stars, &locals, 0, &mut stack, &mut memo);
         assert_eq!(hit, BarrelResolve::Ambiguous);
     }
+
+
+    #[test]
+    fn package_exports_map_resolves_entry() {
+        use crate::package_json::{ExportsField, PackageJson};
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("pkg/src")).unwrap();
+        fs::write(root.join("pkg/src/index.ts"), "export {}").unwrap();
+        let pkg = PackageJson {
+            name: Some("@scope/pkg".into()),
+            private: true,
+            workspaces: Vec::new(),
+            main: None,
+            module: None,
+            exports: ExportsField::Map(vec![(".".into(), "./src/index.ts".into())]),
+        };
+        let hit = resolve_package_subpath(&pkg, "pkg", "", root);
+        assert!(matches!(hit, Some(ModulePath::Source(p)) if p == "pkg/src/index.ts"));
+    }
+
+    #[test]
+
+    #[test]
+    fn normalize_refuses_escape() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        assert!(normalize_under_repo(root, &root.join("../../etc/passwd")).is_none());
+    }
+
+    #[test]
+    fn package_string_export_and_subpath_map() {
+        use crate::package_json::{ExportsField, PackageJson};
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("pkg/sub")).unwrap();
+        fs::write(root.join("pkg/sub/file.ts"), "").unwrap();
+        fs::write(root.join("pkg/root.ts"), "").unwrap();
+        let map_pkg = PackageJson {
+            name: Some("m".into()),
+            private: false,
+            workspaces: Vec::new(),
+            main: None,
+            module: None,
+            exports: ExportsField::Map(vec![("./sub".into(), "./sub/file.ts".into())]),
+        };
+        let hit = resolve_package_subpath(&map_pkg, "pkg", "sub", root).unwrap();
+        assert!(matches!(hit, ModulePath::Source(s) if s.ends_with("sub/file.ts")));
+        let str_pkg = PackageJson {
+            exports: ExportsField::String("./root.ts".into()),
+            ..PackageJson::default()
+        };
+        let hit2 = resolve_package_subpath(&str_pkg, "pkg", "", root).unwrap();
+        assert!(matches!(hit2, ModulePath::Source(s) if s.ends_with("root.ts")));
+    }
+
+    #[test]
+
+    #[test]
+    fn package_entry_helpers() {
+        use crate::package_json::{ExportsField, PackageJson};
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/x.ts"), "").unwrap();
+        let pkg = PackageJson {
+            exports: ExportsField::Absent,
+            main: Some("./x.ts".into()),
+            ..PackageJson::default()
+        };
+        assert_eq!(package_entry_path(&pkg, "").as_deref(), Some("./x.ts"));
+        assert!(module_path_from_rel("pkg", "./x.ts", root).is_some());
+    }
+
+    fn ambient_and_js_flags() {
+        assert!(is_ambient_file("x.d.ts"));
+        assert!(is_js_implementation("x.js"));
+    }
+
+    fn package_layout_builds_roots() {
+        let pj = PackageJson {
+            name: Some("n".into()),
+            private: false,
+            workspaces: Vec::new(),
+            main: Some("./index.js".into()),
+            module: None,
+            exports: ExportsField::Absent,
+        };
+        let layout = package_layout_from_manifests(&[("apps/x/package.json".into(), pj)]);
+        assert_eq!(layout.by_name.get("n").map(String::as_str), Some("apps/x"));
+    }
+
 }
