@@ -158,6 +158,7 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     if skip_call(func, src) {
+        push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
         return;
     }
     if try_require_literal(node, func, src, out) {
@@ -243,6 +244,7 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     if is_banned_call(ctor, src) {
+        push_call_ref(node, node_text(ctor, src), RefKind::Call, out);
         return;
     }
     push_call_ref(node, node_text(ctor, src), RefKind::Call, out);
@@ -265,7 +267,15 @@ fn is_bracket_indexed(text: &str) -> bool {
 }
 
 fn is_banned_identifier(text: &str) -> bool {
-    text == "eval" || text.ends_with(".eval") || text.contains("Function")
+    is_eval_identifier(text) || is_function_constructor(text)
+}
+
+fn is_eval_identifier(text: &str) -> bool {
+    text == "eval" || text.ends_with(".eval")
+}
+
+fn is_function_constructor(text: &str) -> bool {
+    text == "Function" || text.contains("new Function")
 }
 
 fn push_call_ref(node: Node<'_>, text: &str, kind: RefKind, out: &mut Extract) {
@@ -433,7 +443,30 @@ mod tests {
         let out = lang
             .extract_path("a.ts", "eval(\"x\"); foo[bar](); new Function();\n")
             .unwrap();
-        assert!(out.refs.is_empty());
+        assert_eq!(out.refs.len(), 3);
+        assert!(
+            out.refs
+                .iter()
+                .all(|r| r.kind == phantom_fractal_lang::RefKind::Call)
+        );
+    }
+
+    #[test]
+    fn optional_chain_call_is_still_recorded() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "obj?.m();\n").unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert!(out.refs[0].text.contains("?."));
+    }
+
+    #[test]
+    fn banned_identifier_branches() {
+        assert!(super::is_eval_identifier("eval"));
+        assert!(super::is_eval_identifier("obj.eval"));
+        assert!(!super::is_eval_identifier("evaluate"));
+        assert!(super::is_function_constructor("Function"));
+        assert!(super::is_function_constructor("new Function"));
+        assert!(!super::is_function_constructor("MyFunction"));
     }
 
     #[test]
@@ -442,8 +475,8 @@ mod tests {
         let out = lang
             .extract_path("a.ts", "obj[tag](); stuff.eval(); ok();\n")
             .unwrap();
-        assert_eq!(out.refs.len(), 1);
-        assert_eq!(out.refs[0].last_segment, "ok");
+        assert_eq!(out.refs.len(), 3);
+        assert!(out.refs.iter().any(|r| r.text.contains('[')));
     }
 
     #[test]
@@ -575,10 +608,11 @@ mod tests {
     }
 
     #[test]
-    fn new_banned_constructor_skips_ref() {
+    fn new_banned_constructor_records_ref() {
         let lang = TsLanguage::new();
         let out = lang.extract_path("a.ts", "new Function(\"x\");\n").unwrap();
-        assert!(out.refs.is_empty());
+        assert_eq!(out.refs.len(), 1);
+        assert!(out.refs[0].text.contains("Function"));
     }
 
     #[test]

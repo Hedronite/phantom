@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+use phantom_fractal_analyze::{CompletenessReason, Impact, ImpactOptions, impact};
+use phantom_fractal_extract::index;
 use phantom_fractal_lang::{
     CallRef, Graph, Id, Language, LinkKind, Module, RefKind, ResolveInput, Resolver, Symbol,
     SymbolKind, Target, TargetKind, UseBinding, Visibility,
@@ -18,6 +20,7 @@ use phantom_fractal_lang_ts::{
     TsLanguage, TsResolver, jsonc, load_tsconfig_program, module_resolve, parse_package_json,
     tsconfig::CompilerOptions,
 };
+use phantom_fractal_store::Store;
 use tempfile::tempdir;
 
 struct TsFile {
@@ -156,6 +159,57 @@ fn graph_edges(input: &ResolveInput) -> Graph {
     TsResolver::new().resolve_graph(input)
 }
 
+fn index_battery_repo(
+    private: bool,
+    module_resolution: &str,
+    files: &[(&str, &str)],
+) -> (tempfile::TempDir, Store) {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        format!(r#"{{"name":"battery","private":{private}}}"#),
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        format!(
+            r#"{{"compilerOptions":{{"moduleResolution":"{module_resolution}","allowImportingTsExtensions":true}}}}"#
+        ),
+    )
+    .unwrap();
+    for (rel, content) in files {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, content).unwrap();
+    }
+    let mut store = Store::open(&root.join("graph.db")).expect("open store");
+    index(root, &mut store).expect("index");
+    (dir, store)
+}
+
+fn symbol_impact(store: &Store, query: &str) -> Impact {
+    let hits = store.symbols_matching(query).expect("symbols_matching");
+    assert_eq!(hits.len(), 1, "query `{query}` -> {hits:?}");
+    impact(store, hits[0].id, &ImpactOptions::default()).expect("impact")
+}
+
+fn has_reason(imp: &Impact, reason: CompletenessReason) -> bool {
+    imp.reasons.iter().any(|r| r.reason == reason)
+}
+
+fn no_exact_call_edges(store: &Store) {
+    let edges = store.edges_of_kind("call").expect("call edges");
+    assert!(
+        edges
+            .iter()
+            .all(|e| (e.confidence - 1.0).abs() >= f64::EPSILON),
+        "{edges:?}"
+    );
+}
+
 #[test]
 fn row_01_dynamic_import_non_literal() {
     let lang = TsLanguage::new();
@@ -167,6 +221,15 @@ fn row_01_dynamic_import_non_literal() {
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.iter().all(|e| e.confidence < 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "src/a.ts",
+            "const m = id; import(m); export function target() {}",
+        )],
+    );
+    no_exact_call_edges(&store);
 }
 
 #[test]
@@ -182,6 +245,16 @@ fn row_02_nodenext_js_maps_to_ts() {
     };
     let hit = resolve_relative_spec("./a.js", "src/caller.ts", &opts, root);
     assert!(matches!(hit, ModulePath::Source(p) if p == "src/a.ts"));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "nodenext",
+        &[(
+            "src/a.ts",
+            r#"export function x() {} import { x as y } from "./a.js"; y();"#,
+        )],
+    );
+    let imp = symbol_impact(&store, "x");
+    assert!(imp.exact, "{imp:?}");
 }
 
 #[test]
@@ -196,6 +269,16 @@ fn row_03_bundler_allow_ts_ext() {
     };
     let hit = resolve_relative_spec("./a.ts", "caller.ts", &opts, root);
     assert!(matches!(hit, ModulePath::Source(p) if p == "a.ts"));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "a.ts",
+            r#"export function v() {} import { v as w } from "./a.ts"; w();"#,
+        )],
+    );
+    let imp = symbol_impact(&store, "v");
+    assert!(imp.exact, "{imp:?}");
 }
 
 #[test]
@@ -206,6 +289,15 @@ fn row_04_require_non_literal() {
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.is_empty() || g.calls.iter().all(|e| e.confidence < 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "src/a.ts",
+            "const x = id; require(x); export function target() {}",
+        )],
+    );
+    no_exact_call_edges(&store);
 }
 
 #[test]
@@ -219,6 +311,24 @@ fn row_05_require_literal_static() {
     }]);
     assert_eq!(input.uses.len(), 1);
     assert_eq!(input.uses[0].path, "./a");
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[
+            ("a.ts", "export function f() {}"),
+            (
+                "caller.ts",
+                r#"const m = require("./a"); export const use = m;"#,
+            ),
+        ],
+    );
+    let lang = TsLanguage::new();
+    let ext = lang
+        .extract_path("caller.ts", r#"const m = require("./a");"#)
+        .unwrap();
+    assert_eq!(ext.imports.len(), 1);
+    assert_eq!(ext.imports[0].path, "./a");
+    let _ = store;
 }
 
 #[test]
@@ -235,6 +345,22 @@ fn row_06_eval_row_6() {
                 .iter()
                 .any(|s| s.name == "f" && s.id == e.target)
     }));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "src/a.ts",
+            r#"export function f() {} eval("f()"); new Function("return f()")();"#,
+        )],
+    );
+    let f_id = store.symbols_matching("f").unwrap()[0].id;
+    assert!(
+        store
+            .callers(f_id)
+            .unwrap()
+            .iter()
+            .all(|c| (c.confidence - 1.0).abs() >= f64::EPSILON)
+    );
 }
 
 #[test]
@@ -251,16 +377,46 @@ fn row_07_eval_row_7() {
                 .iter()
                 .any(|s| s.name == "f" && s.id == e.target)
     }));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "src/a.ts",
+            r#"function f() {} eval("x"); new Function("return f()")();"#,
+        )],
+    );
+    let f_id = store.symbols_matching("f").unwrap()[0].id;
+    assert!(
+        store
+            .callers(f_id)
+            .unwrap()
+            .iter()
+            .all(|c| (c.confidence - 1.0).abs() >= f64::EPSILON)
+    );
 }
 
 #[test]
 fn row_08_bracket_string_no_exact() {
+    let lang = TsLanguage::new();
+    let snippet = r#"class C { m(){} } const k = 0; obj[k](); obj["m"]();"#;
+    let ext = lang.extract_path("a.ts", snippet).unwrap();
+    assert_eq!(ext.refs.len(), 2);
     let input = build_input(&[TsFile {
         path: "a.ts".into(),
-        content: r#"obj["m"]();"#.into(),
+        content: snippet.into(),
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.is_empty() || g.calls.iter().all(|e| e.confidence < 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "src/a.ts",
+            r#"export class C { m(){} } const k = 0; const obj: Record<string, unknown> = {}; obj[k](); obj["m"]();"#,
+        )],
+    );
+    let imp = symbol_impact(&store, "C.m");
+    assert!(!imp.exact);
 }
 
 #[test]
@@ -271,36 +427,67 @@ fn row_09_untyped_receiver_9() {
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.iter().all(|e| e.confidence < 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[("src/a.ts", "export class C { m(){} } let x: any; x.m();")],
+    );
+    let imp = symbol_impact(&store, "C.m");
+    assert!(!imp.exact);
 }
 
 #[test]
 fn row_10_untyped_receiver_10() {
     let input = build_input(&[TsFile {
         path: "a.ts".into(),
-        content: "class C { m(){} } let x: any; x.m();".into(),
+        content: "class C { m(){} } let x: unknown; x.m();".into(),
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.iter().all(|e| e.confidence < 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "src/a.ts",
+            "export class C { m(){} } let x: unknown; x.m();",
+        )],
+    );
+    let imp = symbol_impact(&store, "C.m");
+    assert!(!imp.exact);
 }
 
 #[test]
 fn row_11_untyped_receiver_11() {
     let input = build_input(&[TsFile {
         path: "a.ts".into(),
-        content: "class C { m(){} } let x: any; x.m();".into(),
+        content: "class C { m(){} } let x; x.m();".into(),
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.iter().all(|e| e.confidence < 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[("src/a.ts", "export class C { m(){} } let x; x.m();")],
+    );
+    let imp = symbol_impact(&store, "C.m");
+    assert!(!imp.exact);
 }
 
 #[test]
 fn row_12_untyped_receiver_12() {
     let input = build_input(&[TsFile {
         path: "a.ts".into(),
-        content: "class C { m(){} } let x: any; x.m();".into(),
+        content: "class C { m(){} } let x: any; x?.m();".into(),
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.iter().all(|e| e.confidence < 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[("src/a.ts", "export class C { m(){} } let x: any; x?.m();")],
+    );
+    let imp = symbol_impact(&store, "C.m");
+    assert!(!imp.exact);
 }
 
 #[test]
@@ -449,6 +636,17 @@ fn row_26_private_package_ok() {
     let text = r#"{"name":"p","private":true}"#;
     let pkg = parse_package_json(text).unwrap();
     assert!(pkg.private);
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[(
+            "src/a.ts",
+            "export function f() {} export function g() { f(); }",
+        )],
+    );
+    let imp = symbol_impact(&store, "f");
+    assert!(imp.exact, "{imp:?}");
+    assert!(!has_reason(&imp, CompletenessReason::ExternalUsersPossible));
 }
 
 #[test]
@@ -456,6 +654,17 @@ fn row_27_public_package_flag() {
     let text = r#"{"name":"p","private":false}"#;
     let pkg = parse_package_json(text).unwrap();
     assert!(!pkg.private);
+    let (_dir, store) = index_battery_repo(
+        false,
+        "bundler",
+        &[(
+            "src/a.ts",
+            "export function f() {} export function g() { f(); }",
+        )],
+    );
+    let imp = symbol_impact(&store, "f");
+    assert!(!imp.exact);
+    assert!(has_reason(&imp, CompletenessReason::ExternalUsersPossible));
 }
 
 #[test]
@@ -482,9 +691,18 @@ fn row_30_tsx_error_exact_false() {
 
 #[test]
 fn row_31_signature_ellipsis() {
-    let sig = "a".repeat(300);
-    let truncated: String = sig.chars().take(240).collect();
-    assert!(truncated.len() <= 240);
+    let params = (0..120)
+        .map(|i| format!("p{i}: number"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let src = format!("export function big({params}) {{ return 0; }}");
+    let lang = TsLanguage::new();
+    let ext = lang.extract_path("src/a.ts", &src).unwrap();
+    let item = ext.items.iter().find(|i| i.name == "big").expect("big");
+    assert!(item.signature.chars().count() <= 240);
+    let (_dir, store) = index_battery_repo(true, "bundler", &[("src/a.ts", &src)]);
+    let imp = symbol_impact(&store, "big");
+    assert!(imp.exact, "{imp:?}");
 }
 
 #[test]
@@ -603,6 +821,41 @@ fn row_38_barrel_dos_wide() {
         hit,
         BarrelResolve::DepthLimit | BarrelResolve::Missing | BarrelResolve::Exact(_)
     ));
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"barrel-dos","private":true}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"moduleResolution":"bundler","allowImportingTsExtensions":true}}"#,
+    )
+    .unwrap();
+    for i in 0..32 {
+        fs::write(
+            root.join(format!("f{i}.ts")),
+            format!("export const v{i} = {i};"),
+        )
+        .unwrap();
+    }
+    fs::write(
+        root.join("index.ts"),
+        (0..32)
+            .map(|i| format!("export * from \"./f{i}.ts\";"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("use.ts"),
+        r#"import { v31 } from "./index"; export function out() { return v31; }"#,
+    )
+    .unwrap();
+    let mut store = Store::open(&root.join("graph.db")).expect("open");
+    index(root, &mut store).expect("index wide barrel");
+    assert!(store.symbols_matching("out").unwrap().len() == 1);
 }
 
 #[test]
@@ -676,10 +929,31 @@ fn row_43_node_modules_pruned() {
 fn row_44_local_exact_true() {
     let input = build_input(&[TsFile {
         path: "a.ts".into(),
-        content: "function f(){} f();".into(),
+        content: "export function f() {} f();".into(),
     }]);
     let g = graph_edges(&input);
-    assert!(g.calls.iter().any(|e| e.confidence >= 1.0));
+    assert!(
+        g.calls
+            .iter()
+            .any(|e| (e.confidence - 1.0).abs() < f64::EPSILON),
+        "{:?}",
+        g.calls
+    );
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[("src/a.ts", "export function f() {} f();")],
+    );
+    let imp = symbol_impact(&store, "f");
+    assert!(imp.exact, "{imp:?}");
+    let f_id = store.symbols_matching("f").unwrap()[0].id;
+    assert!(
+        store
+            .callers(f_id)
+            .unwrap()
+            .iter()
+            .any(|c| (c.confidence - 1.0).abs() < f64::EPSILON)
+    );
 }
 
 #[test]
@@ -693,6 +967,16 @@ fn row_45_nodenext_exact() {
     }]);
     let g = graph_edges(&input);
     assert!(!input.uses.is_empty());
+    let (_dir, store) = index_battery_repo(
+        true,
+        "nodenext",
+        &[(
+            "file.ts",
+            r#"export function f() {} import { f as g } from "./file.js"; g();"#,
+        )],
+    );
+    let imp = symbol_impact(&store, "f");
+    assert!(imp.exact, "{imp:?}");
 }
 
 #[test]
@@ -703,6 +987,19 @@ fn row_46_new_c_constructor() {
     }]);
     let g = graph_edges(&input);
     assert!(g.calls.iter().any(|e| e.confidence >= 1.0));
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[("src/a.ts", "export class C { constructor(){} } new C();")],
+    );
+    let class_id = store.symbols_matching("C").unwrap()[0].id;
+    assert!(
+        store
+            .callers(class_id)
+            .unwrap()
+            .iter()
+            .any(|c| (c.confidence - 1.0).abs() < f64::EPSILON)
+    );
 }
 
 #[test]
@@ -717,4 +1014,13 @@ fn row_47_class_not_struct() {
             .iter()
             .any(|s| s.kind == SymbolKind::Class && s.name == "ComplexityError")
     );
+    let (_dir, store) = index_battery_repo(
+        true,
+        "bundler",
+        &[("src/a.ts", "export class ComplexityError { m(){} }")],
+    );
+    let hits = store.symbols_matching("ComplexityError").unwrap();
+    assert_eq!(hits[0].kind, "class");
+    let method = store.symbols_matching("ComplexityError.m").unwrap();
+    assert!(!method.is_empty());
 }

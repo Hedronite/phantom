@@ -68,24 +68,46 @@ pub fn rewrite_js_specifier(spec: &str, mode: ModuleResolution) -> String {
     spec.to_owned()
 }
 
+enum FoldStep {
+    Continue,
+    Escape,
+}
+
+fn push_fold_component(out: &mut PathBuf, component: Component<'_>) -> FoldStep {
+    match component {
+        Component::ParentDir if out.pop() => FoldStep::Continue,
+        Component::ParentDir => FoldStep::Escape,
+        Component::Normal(c) => {
+            out.push(c);
+            FoldStep::Continue
+        }
+        Component::CurDir => FoldStep::Continue,
+        Component::RootDir | Component::Prefix(_) => {
+            out.push(component.as_os_str());
+            FoldStep::Continue
+        }
+    }
+}
+
 fn fold_path_under_repo(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for component in path.components() {
-        match component {
-            Component::ParentDir if out.pop() => {}
-            Component::ParentDir => return None,
-            Component::Normal(c) => out.push(c),
-            Component::CurDir => {}
-            Component::RootDir | Component::Prefix(_) => out.push(component.as_os_str()),
+        if matches!(push_fold_component(&mut out, component), FoldStep::Escape) {
+            return None;
         }
     }
     Some(out)
 }
 
+fn path_within_repo(repo_root: &Path, absolute: &Path) -> Option<PathBuf> {
+    absolute
+        .starts_with(repo_root)
+        .then(|| absolute.to_path_buf())
+}
+
 pub fn normalize_under_repo(repo_root: &Path, path: &Path) -> Option<PathBuf> {
-    let out = fold_path_under_repo(path)?;
-    let abs = repo_root.join(&out);
-    abs.starts_with(repo_root).then_some(abs)
+    let folded = fold_path_under_repo(path)?;
+    path_within_repo(repo_root, &repo_root.join(folded))
 }
 
 pub fn resolve_path_alias(
@@ -467,6 +489,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let root = dir.path();
         assert!(normalize_under_repo(root, &root.join("../../etc/passwd")).is_none());
+        assert!(normalize_under_repo(root, Path::new("../outside")).is_none());
     }
 
     #[test]
@@ -736,6 +759,31 @@ mod tests {
         fs::create_dir_all(root.join("a/b")).unwrap();
         let hit = normalize_under_repo(root, &root.join("a/b/../b/c.ts"));
         assert!(hit.is_some());
+    }
+
+    #[test]
+    fn normalize_rejects_escape_outside_repo() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        assert!(normalize_under_repo(root, Path::new("../outside/x.ts")).is_none());
+    }
+
+    #[test]
+    fn normalize_accepts_cur_dir_segments() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a")).unwrap();
+        let hit = normalize_under_repo(root, Path::new("a/./b.ts"));
+        assert_eq!(hit, Some(root.join("a/b.ts")));
+    }
+
+    #[test]
+    fn fold_pops_multiple_parents() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a/b/c")).unwrap();
+        let hit = normalize_under_repo(root, Path::new("a/b/c/../../b/d.ts"));
+        assert_eq!(hit, Some(root.join("a/b/d.ts")));
     }
 
     #[test]

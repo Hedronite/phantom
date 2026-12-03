@@ -25,21 +25,66 @@ fn resolve_one(
     if prefetch_skip(call_ref, counts) {
         return;
     }
-    let (source, module) = match call_sources(call_ref, counts) {
-        Some(pair) => pair,
-        None => return,
+    let Some((source, module)) = call_sources(call_ref, counts) else {
+        return;
     };
     if low_confidence(call_ref, counts) {
         return;
     }
     let name = callee_name(call_ref);
-    if dispatch_super(call_ref, idx, module, source, &name, edges, counts) {
+    match source {
+        Some(source) => {
+            resolve_enclosed_call(input, idx, call_ref, source, module, &name, edges, counts)
+        }
+        None => resolve_module_scope_call(input, idx, call_ref, module, &name, edges, counts),
+    }
+}
+
+fn resolve_enclosed_call(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    call_ref: &CallRef,
+    source: Id,
+    module: Id,
+    name: &str,
+    edges: &mut Vec<Edge>,
+    counts: &mut ResolveCounts,
+) {
+    if dispatch_super(call_ref, idx, module, source, name, edges, counts) {
         return;
     }
-    if dispatch_class_ctor(call_ref, idx, module, source, &name, edges, counts) {
+    if dispatch_class_ctor(call_ref, idx, module, source, name, edges, counts) {
         return;
     }
-    dispatch_callable(call_ref, idx, input, module, source, &name, edges, counts);
+    dispatch_callable(call_ref, idx, input, module, source, name, edges, counts);
+}
+
+fn resolve_module_scope_call(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    call_ref: &CallRef,
+    module: Id,
+    name: &str,
+    edges: &mut Vec<Edge>,
+    counts: &mut ResolveCounts,
+) {
+    if dispatch_class_ctor(call_ref, idx, module, 0, name, edges, counts) {
+        return;
+    }
+    let Some(target) = unique_callable(idx, module, name) else {
+        counts.unresolved += 1;
+        return;
+    };
+    push_edge(
+        edges,
+        counts,
+        call_ref.id,
+        target.id,
+        target.id,
+        1.0,
+        Reason::Local,
+    );
+    let _ = (input, call_ref);
 }
 
 fn prefetch_skip(call_ref: &CallRef, counts: &mut ResolveCounts) -> bool {
@@ -56,16 +101,12 @@ fn prefetch_skip(call_ref: &CallRef, counts: &mut ResolveCounts) -> bool {
     false
 }
 
-fn call_sources(call_ref: &CallRef, counts: &mut ResolveCounts) -> Option<(Id, Id)> {
-    let Some(source) = call_ref.from else {
-        counts.no_source += 1;
-        return None;
-    };
+fn call_sources(call_ref: &CallRef, counts: &mut ResolveCounts) -> Option<(Option<Id>, Id)> {
     let Some(module) = call_ref.module else {
         counts.unresolved += 1;
         return None;
     };
-    Some((source, module))
+    Some((call_ref.from, module))
 }
 
 fn low_confidence(call_ref: &CallRef, counts: &mut ResolveCounts) -> bool {
@@ -316,8 +357,34 @@ mod call_tests {
         };
         let idx = TsIndex::build(&input);
         let (_, counts) = resolve_calls(&input, &idx);
-        assert_eq!(counts.no_source, 1);
-        assert_eq!(counts.unresolved, 1);
+        assert_eq!(counts.no_source, 0);
+        assert_eq!(counts.unresolved, 2);
+    }
+
+    #[test]
+    fn module_scope_call_links_to_same_file_function() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![Symbol {
+                id: 10,
+                kind: SymbolKind::Function,
+                name: "f".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            }],
+            refs: vec![call_ref(1, None, RefKind::Call, "f")],
+            ..ResolveInput::default()
+        };
+        let (edges, counts) = resolve_calls(&input, &TsIndex::build(&input));
+        assert_eq!(counts.edges, 1);
+        assert_eq!(edges[0].target, 10);
+        assert!((edges[0].confidence - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -602,8 +669,11 @@ mod call_tests {
         assert!(prefetch_skip(&vr, &mut counts));
         assert_eq!(counts.unresolved, 0);
         counts = ResolveCounts::default();
-        assert!(call_sources(&call_ref(3, None, RefKind::Call, "f"), &mut counts).is_none());
-        assert_eq!(counts.no_source, 1);
+        let mut no_mod = call_ref(3, None, RefKind::Call, "f");
+        no_mod.module = None;
+        assert!(call_sources(&no_mod, &mut counts).is_none());
+        assert_eq!(counts.unresolved, 1);
+        assert_eq!(counts.no_source, 0);
         counts = ResolveCounts::default();
         assert!(low_confidence(
             &call_ref(4, Some(5), RefKind::MethodCall, "a.map"),

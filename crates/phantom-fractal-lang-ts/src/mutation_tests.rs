@@ -315,8 +315,8 @@ fn jsonc_escape_and_block_edges() {
 fn scan_banned_subscript_and_eval_patterns() {
     let lang = TsLanguage::new();
     let out = lang.extract_path("a.ts", "x[1](); y.eval(); z();").unwrap();
-    assert_eq!(out.refs.len(), 1);
-    assert_eq!(out.refs[0].last_segment, "z");
+    assert_eq!(out.refs.len(), 3);
+    assert!(out.refs.iter().any(|r| r.last_segment == "z"));
 }
 
 #[test]
@@ -338,9 +338,11 @@ fn class_field_and_method_members() {
     let out = lang
         .extract_path("a.ts", "export class Unit { value = 1; step() {} }")
         .unwrap();
-    assert!(out.items.iter().any(|i| i.name == "value"));
-    assert!(out.items.iter().any(|i| i.name == "step"));
-    assert!(out.item_owners.iter().any(|o| o.as_deref() == Some("Unit")));
+    assert!(
+        out.methods
+            .iter()
+            .any(|m| m.owner == "Unit" && m.name == "step")
+    );
 }
 
 #[test]
@@ -369,14 +371,9 @@ fn class_static_block_not_extracted_as_member() {
     let out = lang
         .extract_path("a.ts", "export class C { m() {} static { helper(); } }")
         .unwrap();
-    assert_eq!(
-        out.items
-            .iter()
-            .filter(|i| i.kind == ItemKind::Function)
-            .count(),
-        1
-    );
-    assert!(!out.items.iter().any(|i| i.name == "helper"));
+    assert_eq!(out.methods.len(), 1);
+    assert_eq!(out.methods[0].name, "m");
+    assert!(!out.methods.iter().any(|m| m.name == "helper"));
 }
 
 #[test]
@@ -385,7 +382,7 @@ fn bracket_indexed_call_callee_is_banned() {
     let out = lang
         .extract_path("a.ts", "data[idx](); tags[0](); obj[prop]();\n")
         .unwrap();
-    assert!(out.refs.is_empty());
+    assert_eq!(out.refs.len(), 3);
 }
 
 #[test]

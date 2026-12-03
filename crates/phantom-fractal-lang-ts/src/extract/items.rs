@@ -1,4 +1,4 @@
-use phantom_fractal_lang::{Extract, Item, ItemKind, ModDecl, Visibility};
+use phantom_fractal_lang::{Extract, Item, ItemKind, Method, ModDecl, Visibility};
 use tree_sitter::Node;
 
 use super::detail::{end_line, node_text, start_line};
@@ -114,7 +114,6 @@ fn item_kind_for(kind: &str) -> Option<ItemKind> {
         "function_declaration",
         "generator_function_declaration",
         "function_signature",
-        "method_signature",
     ];
     const CLASS: &[&str] = &["class_declaration", "abstract_class_declaration"];
     const VAR: &[&str] = &["lexical_declaration", "variable_declaration"];
@@ -155,7 +154,48 @@ fn push_item(seed: ItemSeed, node: Node<'_>, src: &[u8], scope: &str, out: &mut 
     out.item_owners.push(None);
     if seed.kind == ItemKind::Class {
         collect_class_members(node, src, out, &seed.name, scope);
+    } else if seed.kind == ItemKind::Interface {
+        collect_interface_members(node, src, out, &seed.name, scope);
     }
+}
+
+fn collect_interface_members(
+    iface: Node<'_>,
+    src: &[u8],
+    out: &mut Extract,
+    owner: &str,
+    scope: &str,
+) {
+    let Some(body) = iface.child_by_field_name("body") else {
+        return;
+    };
+    let mut cursor = body.walk();
+    for member in body.named_children(&mut cursor) {
+        match member.kind() {
+            "method_signature" => {
+                let Some(name_node) = member.child_by_field_name("name") else {
+                    continue;
+                };
+                let name = node_text(name_node, src).to_owned();
+                push_owned_method(member, name, owner, scope, src, out);
+            }
+            "property_signature" if member_has_callable_type(member) => {
+                let Some(name_node) = member.child_by_field_name("name") else {
+                    continue;
+                };
+                let name = node_text(name_node, src).to_owned();
+                push_owned_method(member, name, owner, scope, src, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn member_has_callable_type(member: Node<'_>) -> bool {
+    let mut cursor = member.walk();
+    member
+        .named_children(&mut cursor)
+        .any(|child| matches!(child.kind(), "call_signature" | "method_signature"))
 }
 
 fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: &str, scope: &str) {
@@ -171,7 +211,9 @@ fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: 
             .child_by_field_name("name")
             .map(|n| node_text(n, src).to_owned())
             .unwrap_or_else(|| "ctor".to_owned());
-        push_class_member(member, name, owner, scope, out);
+        if member.kind() != "public_field_definition" {
+            push_owned_method(member, name, owner, scope, src, out);
+        }
     }
 }
 
@@ -182,19 +224,30 @@ fn is_class_member(member: Node<'_>) -> bool {
     )
 }
 
-fn push_class_member(member: Node<'_>, name: String, owner: &str, scope: &str, out: &mut Extract) {
-    out.items.push(Item {
-        kind: ItemKind::Function,
+fn push_owned_method(
+    member: Node<'_>,
+    name: String,
+    owner: &str,
+    scope: &str,
+    src: &[u8],
+    out: &mut Extract,
+) {
+    if name == "constructor" {
+        return;
+    }
+    out.methods.push(Method {
+        owner: owner.to_owned(),
+        owner_path: owner.to_owned(),
+        trait_name: None,
         name,
         visibility: Visibility::Public,
+        scope: scope.to_owned(),
         start_line: start_line(member),
         end_line: end_line(member),
-        signature: String::new(),
+        signature: node_text(member, src).chars().take(240).collect(),
         doc_summary: None,
         is_test: false,
     });
-    out.item_scopes.push(scope.to_owned());
-    out.item_owners.push(Some(owner.to_owned()));
 }
 
 fn decl_name(node: Node<'_>, src: &[u8]) -> Option<String> {
@@ -217,6 +270,59 @@ mod tests {
     use phantom_fractal_lang::{ItemKind, Language};
 
     #[test]
+    fn luminosi_registry_interface_methods() {
+        let path = "/Users/abdul-qadir/Projects/luminosi-ts/packages/core/src/registry.ts";
+        if !std::path::Path::new(path).exists() {
+            return;
+        }
+        let src = std::fs::read_to_string(path).expect("registry.ts");
+        let lang = TsLanguage::new();
+        let out = lang.extract_path(path, &src).unwrap();
+        for name in ["register", "get", "list"] {
+            assert!(
+                out.methods
+                    .iter()
+                    .any(|m| m.owner == "Registry" && m.name == name),
+                "missing Registry::{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn interface_property_call_signatures_are_methods() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "interface Handlers { onClick(): void; label: string; }",
+            )
+            .unwrap();
+        assert_eq!(out.methods.len(), 1);
+        assert_eq!(out.methods[0].name, "onClick");
+        assert!(!out.items.iter().any(|i| i.name == "onClick"));
+    }
+
+    #[test]
+    fn interface_method_signatures_are_methods_with_owner() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "registry.ts",
+                "export interface Registry { register(): void; step(): void; }",
+            )
+            .unwrap();
+        assert_eq!(out.methods.len(), 2);
+        assert!(out.methods.iter().all(|m| m.owner == "Registry"));
+        assert!(out.methods.iter().any(|m| m.name == "register"));
+        assert!(out.methods.iter().any(|m| m.name == "step"));
+        assert!(
+            !out.items
+                .iter()
+                .any(|i| i.name == "register" || i.name == "step")
+        );
+    }
+
+    #[test]
     fn namespace_records_mod_decl_and_nested_items() {
         let lang = TsLanguage::new();
         let out = lang
@@ -231,7 +337,11 @@ mod tests {
                 .iter()
                 .any(|i| i.kind == ItemKind::Class && i.name == "Box")
         );
-        assert!(out.items.iter().any(|i| i.name == "leap"));
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.owner == "Box" && m.name == "leap")
+        );
     }
 
     #[test]
@@ -253,12 +363,9 @@ mod tests {
         let out = lang
             .extract_path("a.ts", "export class Solo { run() {} }")
             .unwrap();
-        assert_eq!(out.items.iter().filter(|i| i.name == "run").count(), 1);
-        assert!(
-            !out.items
-                .iter()
-                .any(|i| i.name == "Solo" && i.kind == ItemKind::Function)
-        );
+        assert_eq!(out.methods.iter().filter(|m| m.name == "run").count(), 1);
+        assert_eq!(out.methods[0].owner, "Solo");
+        assert!(!out.items.iter().any(|i| i.name == "run"));
     }
 
     #[test]
