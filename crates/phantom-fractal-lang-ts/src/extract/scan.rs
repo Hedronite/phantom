@@ -153,11 +153,16 @@ fn is_stringish(kind: &str) -> bool {
     matches!(kind, "string" | "string_fragment" | "template_string")
 }
 
+fn call_should_short_circuit(func: Node<'_>, src: &[u8]) -> bool {
+    let text = node_text(func, src);
+    is_computed_access(func.kind()) || is_banned_call_text(&text) || optional_chain_in_call(&text)
+}
+
 fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(func) = node.child_by_field_name("function") else {
         return;
     };
-    if skip_call(func, src) {
+    if call_should_short_circuit(func, src) {
         push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
         return;
     }
@@ -170,8 +175,8 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
     push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
 }
 
-fn skip_call(func: Node<'_>, src: &[u8]) -> bool {
-    is_banned_call(func, src) || node_text(func, src).contains("?.")
+fn optional_chain_in_call(text: &str) -> bool {
+    text.contains("?.")
 }
 
 fn call_ref_kind(func: Node<'_>) -> RefKind {
@@ -243,18 +248,15 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(ctor) = node.child_by_field_name("constructor") else {
         return;
     };
-    if is_banned_call(ctor, src) {
-        push_call_ref(node, node_text(ctor, src), RefKind::Call, out);
+    let text = node_text(ctor, src);
+    if is_computed_access(ctor.kind()) || is_banned_call_text(&text) {
+        push_call_ref(node, text, RefKind::Call, out);
         return;
     }
-    push_call_ref(node, node_text(ctor, src), RefKind::Call, out);
+    push_call_ref(node, text, RefKind::Call, out);
 }
 
-fn is_banned_call(func: Node<'_>, src: &[u8]) -> bool {
-    if is_computed_access(func.kind()) {
-        return true;
-    }
-    let text = node_text(func, src);
+fn is_banned_call_text(text: &str) -> bool {
     is_bracket_indexed(text) || is_banned_identifier(text)
 }
 
@@ -467,6 +469,24 @@ mod tests {
         assert!(super::is_function_constructor("Function"));
         assert!(super::is_function_constructor("new Function"));
         assert!(!super::is_function_constructor("MyFunction"));
+        assert!(super::is_banned_call_text("obj[k]"));
+        assert!(super::is_banned_call_text("eval"));
+        assert!(!super::is_banned_call_text("plain"));
+        assert!(super::is_banned_identifier("eval"));
+        assert!(super::is_banned_identifier("new Function()"));
+        assert!(!super::is_banned_identifier("evaluate"));
+        assert!(super::optional_chain_in_call("obj?.m"));
+        assert!(!super::optional_chain_in_call("obj.m"));
+    }
+
+    #[test]
+    fn require_literal_skips_call_ref_when_short_circuit_off() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", r#"const m = require("./a");"#)
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert!(out.refs.is_empty());
     }
 
     #[test]

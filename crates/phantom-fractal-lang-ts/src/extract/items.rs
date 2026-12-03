@@ -179,7 +179,14 @@ fn collect_interface_members(
                 let name = node_text(name_node, src).to_owned();
                 push_owned_method(member, name, owner, scope, src, out);
             }
-            "property_signature" if member_has_callable_type(member) => {
+            "property_signature" => {
+                let mut cursor = member.walk();
+                let callable = member.named_children(&mut cursor).any(|child| {
+                    matches!(child.kind(), "call_signature" | "method_signature")
+                });
+                if !callable {
+                    continue;
+                }
                 let Some(name_node) = member.child_by_field_name("name") else {
                     continue;
                 };
@@ -189,13 +196,6 @@ fn collect_interface_members(
             _ => {}
         }
     }
-}
-
-fn member_has_callable_type(member: Node<'_>) -> bool {
-    let mut cursor = member.walk();
-    member
-        .named_children(&mut cursor)
-        .any(|child| matches!(child.kind(), "call_signature" | "method_signature"))
 }
 
 fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: &str, scope: &str) {
@@ -289,6 +289,7 @@ mod tests {
     }
 
     #[test]
+    #[test]
     fn interface_property_call_signatures_are_methods() {
         let lang = TsLanguage::new();
         let out = lang
@@ -315,11 +316,10 @@ mod tests {
         assert!(out.methods.iter().all(|m| m.owner == "Registry"));
         assert!(out.methods.iter().any(|m| m.name == "register"));
         assert!(out.methods.iter().any(|m| m.name == "step"));
-        assert!(
-            !out.items
-                .iter()
-                .any(|i| i.name == "register" || i.name == "step")
-        );
+        assert!(!out
+            .items
+            .iter()
+            .any(|i| i.name == "register" || i.name == "step"));
     }
 
     #[test]
