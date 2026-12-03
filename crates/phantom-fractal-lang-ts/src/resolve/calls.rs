@@ -1325,6 +1325,63 @@ mod call_tests {
     }
 
     #[test]
+    fn dispatch_self_method_ignores_non_method_symbols() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![
+                Symbol {
+                    id: 10,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 11,
+                    kind: SymbolKind::Function,
+                    name: "m".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 12,
+                    kind: SymbolKind::Function,
+                    name: "caller".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mctx = TsModuleCtx::build(&input, &idx);
+        let mut edges = Vec::new();
+        let mut counts = ResolveCounts::default();
+        let mut call = call_ref(1, Some(12), RefKind::MethodCall, "this.m");
+        call.receiver = Some("this".into());
+        dispatch_self_method(&input, &idx, &call, 12, "m", &mut edges, &mut counts);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].target, 10);
+        assert_eq!(edges[0].reason, Reason::SelfMethod);
+    }
+
+    #[test]
     fn module_scope_skips_import_for_method_calls() {
         let input = ResolveInput {
             targets: vec![lib_target()],

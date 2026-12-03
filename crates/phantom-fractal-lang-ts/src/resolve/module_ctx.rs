@@ -424,6 +424,36 @@ mod module_ctx_tests {
     }
 
     #[test]
+    fn load_layout_reads_json_manifest() {
+        let dir = std::env::temp_dir().join(format!("phantom-pf1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"name":"phantom-pf1-tmp","version":"0.0.0"}"#,
+        )
+        .unwrap();
+        let input = ResolveInput::default();
+        let layout = load_layout(&dir, &input);
+        assert!(layout.by_name.contains_key("phantom-pf1-tmp"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn package_dir_matches_exact_root() {
+        let mut t = lib();
+        t.root = "pkg".into();
+        let input = ResolveInput {
+            targets: vec![t],
+            ..ResolveInput::default()
+        };
+        assert_eq!(
+            super::package_dir_for_file(&input, "pkg").as_deref(),
+            Some("pkg")
+        );
+    }
+
+    #[test]
     fn package_dir_prefers_longest_target_root() {
         let mut outer = lib();
         outer.root = "pkg".into();
@@ -464,6 +494,7 @@ mod module_ctx_tests {
             modules: vec![
                 file_mod(1, "barrel.ts"),
                 file_mod(2, "impl.ts"),
+                file_mod(3, "skip.ts"),
             ],
             uses: vec![
                 UseBinding {
@@ -526,7 +557,10 @@ mod module_ctx_tests {
         };
         let idx = super::super::context::TsIndex::build(&input);
         let ctx = TsModuleCtx::build(&input, &idx);
-        assert_eq!(ctx.resolve_export_file("barrel.ts", "fn"), Some("impl.ts".into()));
+        assert_eq!(
+            ctx.resolve_export_file("barrel.ts", "fn"),
+            Some("impl.ts".into())
+        );
     }
 }
 

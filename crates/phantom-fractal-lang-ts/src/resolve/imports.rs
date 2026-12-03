@@ -168,6 +168,21 @@ mod import_lookup_tests {
     }
 
     #[test]
+    fn missing_import_binding_returns_missing() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts")],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert!(matches!(
+            resolve_imported_callable(&ctx, &idx, &input, "a.ts", "nope"),
+            ImportLookup::Missing
+        ));
+    }
+
+    #[test]
     fn duplicate_exported_symbols_are_ambiguous() {
         let input = ResolveInput {
             targets: vec![lib()],

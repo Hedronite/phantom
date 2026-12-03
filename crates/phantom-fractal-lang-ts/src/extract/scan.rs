@@ -957,6 +957,17 @@ mod tests {
     }
 
     #[test]
+    fn default_and_named_combined_import() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import Def, { x } from \"./m\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 2);
+        assert!(out.import_scopes.contains(&IMPORT_DEFAULT.to_string()));
+        assert!(out.import_scopes.contains(&"x".to_string()));
+    }
+
+    #[test]
     fn named_import_binding() {
         let lang = TsLanguage::new();
         let out = lang
