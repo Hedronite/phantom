@@ -169,7 +169,7 @@ fn a_user_version_that_disagrees_with_the_stamp_is_refused() {
 
 #[test]
 fn a_version_one_database_migrates_through_two_and_three_to_four() {
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     let db = TempDb::new("v1");
     assert_outside_workspace(db.path());
     drop(Store::open(db.path()).expect("create"));
