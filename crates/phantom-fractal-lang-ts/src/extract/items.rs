@@ -26,8 +26,6 @@ fn visit_decl_node<'t>(
     }
     if let Some(item) = item_from_node(node, src) {
         push_item(item, node, src, scope, out);
-    } else if is_export_shell(node) {
-        push_export_children(node, scope, stack);
     } else if should_descend(node) {
         push_named_children(node, scope, stack);
     }
@@ -81,13 +79,6 @@ fn push_namespace_children<'t>(node: Node<'t>, scope: &str, stack: &mut DeclStac
     }
 }
 
-fn push_export_children<'t>(node: Node<'t>, scope: &str, stack: &mut DeclStack<'t>) {
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        stack.push((child, scope.to_owned()));
-    }
-}
-
 fn push_named_children<'t>(node: Node<'t>, scope: &str, stack: &mut DeclStack<'t>) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
@@ -98,12 +89,13 @@ fn push_named_children<'t>(node: Node<'t>, scope: &str, stack: &mut DeclStack<'t
 fn should_descend(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
-        "program" | "statement_block" | "export_statement" | "ambient_declaration" | "class_body"
+        "program"
+            | "statement_block"
+            | "export_statement"
+            | "export_declaration"
+            | "ambient_declaration"
+            | "class_body"
     )
-}
-
-fn is_export_shell(node: Node<'_>) -> bool {
-    matches!(node.kind(), "export_statement" | "export_declaration")
 }
 
 struct ItemSeed {

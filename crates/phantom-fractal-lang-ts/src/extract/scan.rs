@@ -231,13 +231,14 @@ fn first_call_argument(node: Node<'_>) -> Option<Node<'_>> {
     args.named_children(&mut cursor).next()
 }
 
-fn record_new(node: Node<'_>, src: &[u8], _out: &mut Extract) {
+fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(ctor) = node.child_by_field_name("constructor") else {
         return;
     };
     if is_banned_call(ctor, src) {
         return;
     }
+    push_call_ref(node, node_text(ctor, src), RefKind::Call, out);
 }
 
 fn is_banned_call(func: Node<'_>, src: &[u8]) -> bool {
@@ -312,10 +313,13 @@ fn member_is_call_callee(node: Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
-    matches!(
+    if !matches!(
         parent.kind(),
         "call_expression" | "optional_call_expression"
-    ) && parent.child_by_field_name("function") == Some(node)
+    ) {
+        return false;
+    }
+    parent.child_by_field_name("function") == Some(node)
 }
 
 fn record_jsx(node: Node<'_>, src: &[u8], out: &mut Extract) {
@@ -540,10 +544,112 @@ mod tests {
     }
 
     #[test]
-    fn new_widget_no_call_ref() {
+    fn new_expression_records_constructor_call() {
         let lang = TsLanguage::new();
         let out = lang.extract_path("a.ts", "new Thing();\n").unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert_eq!(out.refs[0].kind, RefKind::Call);
+        assert_eq!(out.refs[0].last_segment, "Thing");
+    }
+
+    #[test]
+    fn new_banned_constructor_skips_ref() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "new Function(\"x\");\n").unwrap();
         assert!(out.refs.is_empty());
+    }
+
+    #[test]
+    fn over_budget_boundary_semantics() {
+        let visit_limits = ScanLimits {
+            max_visits: 3,
+            max_stack_depth: 64,
+        };
+        let mut runner = Runner {
+            visits: 0,
+            limits: visit_limits,
+        };
+        assert!(!runner.over_budget(0));
+        assert!(!runner.over_budget(0));
+        assert!(!runner.over_budget(0));
+        assert!(runner.over_budget(0));
+
+        let depth_limits = ScanLimits {
+            max_visits: 1_000,
+            max_stack_depth: 2,
+        };
+        let mut depth_runner = Runner {
+            visits: 0,
+            limits: depth_limits,
+        };
+        assert!(!depth_runner.over_budget(2));
+        assert!(depth_runner.over_budget(3));
+    }
+
+    #[test]
+    fn predicate_helpers_for_bans_and_imports() {
+        assert!(is_computed_access("subscript_expression"));
+        assert!(!is_computed_access("identifier"));
+        assert!(is_bracket_indexed("obj[tag]"));
+        assert!(!is_bracket_indexed("obj.tag"));
+        assert!(!is_bracket_indexed("tag]"));
+        assert!(is_stringish("string"));
+        assert!(!is_stringish("number"));
+    }
+
+    #[test]
+    fn call_argument_member_emits_value_ref() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "Math.max(obj.m, 0);\n").unwrap();
+        assert!(
+            out.refs
+                .iter()
+                .any(|r| r.kind == RefKind::ValueRef && r.last_segment == "m")
+        );
+    }
+
+    #[test]
+    fn argument_member_is_not_call_callee() {
+        use tree_sitter::Parser;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let src = b"Math.max(obj.m, 0);";
+        let tree = parser.parse(src, None).unwrap();
+        let node = find_member_text(tree.root_node(), "obj.m", src).unwrap();
+        assert!(!member_is_call_callee(node));
+        let src2 = b"obj.m();";
+        let tree2 = parser.parse(src2, None).unwrap();
+        let callee = find_member_text(tree2.root_node(), "obj.m", src2).unwrap();
+        assert!(member_is_call_callee(callee));
+    }
+
+    fn find_member_text<'a>(
+        node: tree_sitter::Node<'a>,
+        target: &str,
+        src: &[u8],
+    ) -> Option<tree_sitter::Node<'a>> {
+        if node.kind() == "member_expression" && node_text(node, src) == target {
+            return Some(node);
+        }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if let Some(found) = find_member_text(child, target, src) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn optional_call_expression_skips_value_ref() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const x = obj.m; obj.m?.();")
+            .unwrap();
+        assert!(out.refs.iter().any(|r| r.kind == RefKind::ValueRef));
+        assert!(out.refs.iter().any(|r| r.kind == RefKind::MethodCall));
     }
 
     #[test]
