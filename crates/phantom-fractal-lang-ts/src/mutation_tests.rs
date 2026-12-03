@@ -377,13 +377,20 @@ fn class_static_block_not_extracted_as_member() {
 }
 
 #[test]
-#[test]
 fn bracket_indexed_call_callee_is_banned() {
     let lang = TsLanguage::new();
     let out = lang
         .extract_path("a.ts", "data[idx](); tags[0](); obj[prop]();\n")
         .unwrap();
     assert_eq!(out.refs.len(), 3);
+}
+
+#[test]
+fn literal_dynamic_import_does_not_emit_call_ref() {
+    let lang = TsLanguage::new();
+    let out = lang.extract_path("a.ts", r#"import("pkg");"#).unwrap();
+    assert_eq!(out.imports.len(), 1);
+    assert!(out.refs.is_empty());
 }
 
 #[test]
