@@ -144,4 +144,50 @@ mod tests {
         assert!(is_ts_dir_pruned(&pkg, "node_modules", 1));
         assert!(!is_ts_dir_pruned(dir.path(), "node_modules", 1));
     }
+
+    #[test]
+    fn driver_manifest_names_and_method_owners() {
+        let d = TsDriver::new();
+        assert_eq!(
+            d.manifest_names(),
+            &["package.json", "tsconfig.json", "tsconfig.build.json"]
+        );
+        assert!(d.method_owners(&ResolveInput::default()).is_none());
+        assert_eq!(d.language().name(), "ts");
+        assert_eq!(d.resolver().name(), "ts");
+    }
+
+    #[test]
+    fn build_graph_from_package_json_manifest() {
+        let d = TsDriver::new();
+        let graph = d.build_graph(
+            &[ManifestFile {
+                path: "apps/demo/package.json".into(),
+                text: r#"{"name":"@demo/app","private":true}"#.into(),
+            }],
+            &[],
+        );
+        assert_eq!(graph.packages.len(), 1);
+        assert_eq!(graph.targets.len(), 1);
+        assert_eq!(graph.packages[0].name, "@demo/app");
+        assert_eq!(graph.packages[0].workspace_private, Some(true));
+        assert_eq!(graph.targets[0].root, "apps/demo");
+        assert_eq!(graph.modules.len(), 1);
+        assert_eq!(graph.modules[0].target, 1);
+    }
+
+    #[test]
+    fn build_graph_skips_non_package_manifests() {
+        let d = TsDriver::new();
+        let graph = d.build_graph(
+            &[ManifestFile {
+                path: "apps/demo/tsconfig.json".into(),
+                text: "{}".into(),
+            }],
+            &[],
+        );
+        assert!(graph.packages.is_empty());
+        assert!(graph.targets.is_empty());
+    }
 }
+

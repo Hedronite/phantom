@@ -132,3 +132,41 @@ fn detail_helpers_cover_end_line() {
     let item = out.items.iter().find(|i| i.name == "a").unwrap();
     assert!(item.end_line >= item.start_line);
 }
+
+#[test]
+fn language_metadata_and_parse_health() {
+    let lang = TsLanguage::new();
+    assert_eq!(lang.name(), "ts");
+    assert_eq!(lang.extensions(), &["ts", "tsx", "mts", "cts"]);
+    assert_eq!(lang.qualifier_separator(), "::");
+    assert!(!lang.has_parse_errors_path("ok.ts", "export const x = 1;
+"));
+}
+
+#[test]
+fn jsonc_preserves_single_quoted_literal() {
+    let out = crate::jsonc::strip_jsonc(r#"{ tag: ok, }"#).unwrap();
+    assert!(out.contains("ok"));
+    assert!(out.contains("tag"));
+}
+
+#[test]
+fn build_graph_two_packages_increments_targets() {
+    let d = TsDriver::new();
+    let manifests = vec![
+        ManifestFile {
+            path: "a/package.json".into(),
+            text: r#"{"name":"a"}"#.into(),
+        },
+        ManifestFile {
+            path: "b/package.json".into(),
+            text: r#"{"name":"b"}"#.into(),
+        },
+    ];
+    let g = d.build_graph(&manifests, &[]);
+    assert_eq!(g.packages.len(), 2);
+    assert_eq!(g.targets.len(), 2);
+    assert_eq!(g.targets[1].id, 2);
+    assert_eq!(g.modules.len(), 1);
+    assert_eq!(g.modules[0].id, 1);
+}
