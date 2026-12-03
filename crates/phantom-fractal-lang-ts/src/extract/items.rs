@@ -180,11 +180,7 @@ fn collect_interface_members(
                 push_owned_method(member, name, owner, scope, src, out);
             }
             "property_signature" => {
-                let mut cursor = member.walk();
-                let callable = member
-                    .named_children(&mut cursor)
-                    .any(|child| matches!(child.kind(), "call_signature" | "method_signature"));
-                if !callable {
+                if !member_has_callable_type(member) {
                     continue;
                 }
                 let Some(name_node) = member.child_by_field_name("name") else {
@@ -196,6 +192,19 @@ fn collect_interface_members(
             _ => {}
         }
     }
+}
+
+fn member_has_callable_type(member: Node<'_>) -> bool {
+    if matches!(member.kind(), "call_signature" | "method_signature") {
+        return true;
+    }
+    let mut cursor = member.walk();
+    for child in member.named_children(&mut cursor) {
+        if member_has_callable_type(child) {
+            return true;
+        }
+    }
+    false
 }
 
 fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: &str, scope: &str) {
@@ -303,6 +312,36 @@ mod tests {
     }
 
     #[test]
+    fn interface_callable_property_signature_emits_method() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "api.ts",
+                "export interface Api { run(): void; invoke: { (): void }; tag: string; }",
+            )
+            .unwrap();
+        assert_eq!(
+            out.methods.len(),
+            2,
+            "property_signature arm must emit invoke: {:?}",
+            out.methods
+        );
+        assert!(out.methods.iter().any(|m| m.name == "run" && m.owner == "Api"));
+        assert!(out.methods.iter().any(|m| m.name == "invoke" && m.owner == "Api"));
+        assert!(!out.items.iter().any(|i| i.name == "invoke"));
+    }
+
+    #[test]
+    fn interface_plain_property_is_not_method() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "interface I { tag: string; run(): void; }")
+            .unwrap();
+        assert_eq!(out.methods.len(), 1);
+        assert_eq!(out.methods[0].name, "run");
+    }
+
+    #[test]
     fn interface_method_signatures_are_methods_with_owner() {
         let lang = TsLanguage::new();
         let out = lang
@@ -315,11 +354,10 @@ mod tests {
         assert!(out.methods.iter().all(|m| m.owner == "Registry"));
         assert!(out.methods.iter().any(|m| m.name == "register"));
         assert!(out.methods.iter().any(|m| m.name == "step"));
-        assert!(
-            !out.items
-                .iter()
-                .any(|i| i.name == "register" || i.name == "step")
-        );
+        assert!(!out
+            .items
+            .iter()
+            .any(|i| i.name == "register" || i.name == "step"));
     }
 
     #[test]

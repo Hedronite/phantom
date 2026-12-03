@@ -158,11 +158,13 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     let text = node_text(func, src);
-    let short_circuit = if is_computed_access(func.kind()) || is_banned_call_text(text) {
-        true
-    } else {
-        optional_chain_in_call(text)
-    };
+    let mut short_circuit = is_computed_access(func.kind());
+    if !short_circuit {
+        short_circuit = is_banned_call_text(text);
+    }
+    if !short_circuit {
+        short_circuit = optional_chain_in_call(text);
+    }
     if short_circuit {
         push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
         return;
@@ -453,11 +455,10 @@ mod tests {
             .extract_path("a.ts", "eval(\"x\"); foo[bar](); new Function();\n")
             .unwrap();
         assert_eq!(out.refs.len(), 3);
-        assert!(
-            out.refs
-                .iter()
-                .all(|r| r.kind == phantom_fractal_lang::RefKind::Call)
-        );
+        assert!(out
+            .refs
+            .iter()
+            .all(|r| r.kind == phantom_fractal_lang::RefKind::Call));
     }
 
     #[test]

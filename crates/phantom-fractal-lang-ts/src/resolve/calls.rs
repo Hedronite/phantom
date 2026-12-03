@@ -1,8 +1,6 @@
-use phantom_fractal_lang::{
-    CallRef, Edge, Id, Reason, RefKind, ResolveCounts, ResolveInput, SymbolKind,
-};
+use phantom_fractal_lang::{CallRef, Edge, Id, Reason, RefKind, ResolveCounts, ResolveInput, SymbolKind};
 
-use super::bans::{TS_BUILTINS, call_confidence, should_skip_call};
+use super::bans::{call_confidence, should_skip_call, TS_BUILTINS};
 use super::context::TsIndex;
 use super::{push_edge, unique_callable};
 
@@ -33,9 +31,7 @@ fn resolve_one(
     }
     let name = callee_name(call_ref);
     match source {
-        Some(source) => {
-            resolve_enclosed_call(input, idx, call_ref, source, module, &name, edges, counts)
-        }
+        Some(source) => resolve_enclosed_call(input, idx, call_ref, source, module, &name, edges, counts),
         None => resolve_module_scope_call(input, idx, call_ref, module, &name, edges, counts),
     }
 }
@@ -716,26 +712,10 @@ mod call_tests {
         counts = ResolveCounts::default();
         let mut super_call = call_ref(5, Some(3), RefKind::MethodCall, "super.m");
         super_call.receiver_type = Some("Base".into());
-        assert!(dispatch_super(
-            &super_call,
-            &idx,
-            1,
-            3,
-            "m",
-            &mut edges,
-            &mut counts
-        ));
+        assert!(dispatch_super(&super_call, &idx, 1, 3, "m", &mut edges, &mut counts));
         assert_eq!(counts.edges, 1);
         let non_super = call_ref(6, Some(3), RefKind::Call, "f");
-        assert!(!dispatch_super(
-            &non_super,
-            &idx,
-            1,
-            3,
-            "f",
-            &mut edges,
-            &mut counts
-        ));
+        assert!(!dispatch_super(&non_super, &idx, 1, 3, "f", &mut edges, &mut counts));
         counts = ResolveCounts::default();
         edges.clear();
         assert!(dispatch_class_ctor(
@@ -759,12 +739,7 @@ mod call_tests {
         let mut shadowed_call = call_ref(8, Some(3), RefKind::Call, "g");
         shadowed_call.shadowed = true;
         assert!(ambiguous_method(&input, 1, "m", &shadowed_call));
-        assert!(!ambiguous_method(
-            &input,
-            1,
-            "m",
-            &call_ref(9, Some(3), RefKind::Call, "g")
-        ));
+        assert!(!ambiguous_method(&input, 1, "m", &call_ref(9, Some(3), RefKind::Call, "g")));
         counts = ResolveCounts::default();
         edges.clear();
         assert!(dispatch_super(

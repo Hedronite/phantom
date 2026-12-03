@@ -394,6 +394,31 @@ fn literal_dynamic_import_does_not_emit_call_ref() {
 }
 
 #[test]
+fn eval_call_short_circuits_before_fallback_push() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path(
+            "a.ts",
+            r#"eval("x"); require("./a"); import("pkg");"#,
+        )
+        .unwrap();
+    assert_eq!(out.refs.len(), 1);
+    assert_eq!(out.refs[0].text, "eval");
+    assert_eq!(out.imports.len(), 2);
+}
+
+#[test]
+fn optional_chain_short_circuits_separate_from_banned_predicate() {
+    let lang = TsLanguage::new();
+    let plain = lang.extract_path("a.ts", "plain();\n").unwrap();
+    let chained = lang.extract_path("a.ts", "obj?.m();\n").unwrap();
+    assert_eq!(plain.refs.len(), 1);
+    assert_eq!(chained.refs.len(), 1);
+    assert!(!plain.refs[0].text.contains("?."));
+    assert!(chained.refs[0].text.contains("?."));
+}
+
+#[test]
 fn member_value_ref_when_parent_is_not_call() {
     let lang = TsLanguage::new();
     let out = lang.extract_path("a.ts", "const x = obj.prop;\n").unwrap();
