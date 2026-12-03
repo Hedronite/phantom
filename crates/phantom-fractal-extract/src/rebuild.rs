@@ -640,4 +640,24 @@ mod tests {
         ));
         assert_eq!(out.parse_errors, 0);
     }
+    #[test]
+    fn dyn_lang_forwards_path_through_parse_kept_text() {
+        use std::fs;
+
+        use crate::DynLang;
+        use crate::path_lang::PathProbe;
+        use phantom_fractal_store::Store;
+
+        let dir = std::env::temp_dir().join(format!("phantom-dynlang-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("tmpdir");
+        let store = Store::open(&dir.join("graph.db")).expect("open store");
+        let probe = PathProbe::default();
+        let lang = DynLang(&probe);
+        let mut out = empty_sources();
+        parse_kept_text("src/a.tsx", "export {}", &lang, &store, &mut out).expect("parse");
+        assert_eq!(probe.extract_path.borrow().as_str(), "src/a.tsx");
+        assert_eq!(probe.parse_path.borrow().as_str(), "src/a.tsx");
+        assert_eq!(out.parse_errors, 0);
+    }
 }

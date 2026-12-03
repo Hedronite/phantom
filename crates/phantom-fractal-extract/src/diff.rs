@@ -401,3 +401,19 @@ fn is_pruned(root: &Path, path: &str, registry: &Registry<'_>) -> bool {
         registry.should_prune_dir(&parent, part, depth + 1)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::DynLang;
+    use crate::path_lang::PathProbe;
+
+    use super::spans_and_outside;
+
+    #[test]
+    fn dyn_lang_forwards_path_through_spans_and_outside() {
+        let probe = PathProbe::default();
+        let lang = DynLang(&probe);
+        spans_and_outside("src/x.ts", Some(b"export {}"), &lang).expect("spans");
+        assert_eq!(probe.extract_path.borrow().as_str(), "src/x.ts");
+    }
+}

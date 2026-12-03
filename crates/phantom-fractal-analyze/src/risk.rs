@@ -180,8 +180,8 @@ fn collect_reason_inputs(
         trait_dispatch: has_trait_dispatch(targets),
         interface_dispatch: has_go_method(source, targets)?,
         external_users: has_external_users(source, targets)?,
-        ts_dynamic_import: has_typescript_dynamic(source, targets)?,
-        ts_ambient: has_typescript_ambient(source, targets)?,
+        ts_dynamic_import: has_typescript_dynamic(source, targets),
+        ts_ambient: has_typescript_ambient(source, targets),
     })
 }
 
@@ -296,18 +296,12 @@ fn has_external_users(
     Ok(false)
 }
 
-fn has_typescript_dynamic(
-    _source: &impl ImpactSource,
-    _targets: &[SymbolFacts],
-) -> Result<bool, StoreError> {
-    Ok(false)
+fn has_typescript_dynamic(_source: &impl ImpactSource, _targets: &[SymbolFacts]) -> bool {
+    false
 }
 
-fn has_typescript_ambient(
-    _source: &impl ImpactSource,
-    _targets: &[SymbolFacts],
-) -> Result<bool, StoreError> {
-    Ok(false)
+fn has_typescript_ambient(_source: &impl ImpactSource, _targets: &[SymbolFacts]) -> bool {
+    false
 }
 
 fn is_go_file(source: &impl ImpactSource, path: &str) -> Result<bool, StoreError> {
