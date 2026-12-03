@@ -975,7 +975,7 @@ fn multilang_kinds_refs_edges_links_and_unresolved_value_ref() {
 #[test]
 fn workspace_private_round_trips_in_symbol_facts() {
     use crate::Package;
-    use phantom_fractal_lang::{Module, Target, TargetKind};
+    use phantom_fractal_lang::{Module, TargetKind};
 
     let db = TempDb::new("ws-priv-facts");
     assert_outside_workspace(db.path());

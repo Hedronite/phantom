@@ -552,8 +552,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[test]
-    #[test]
     fn typescript_scope_aliases_rewrite_scoped_queries() {
         let targets = vec![StoredTarget {
             target_id: 1,
@@ -571,6 +569,7 @@ mod tests {
         assert!(resolve_alias_targets(&targets, "@scope/other::Helper").is_empty());
     }
 
+    #[test]
     fn go_short_alias_rejects_empty_member_after_dot() {
         let targets = vec![StoredTarget {
             target_id: 1,
