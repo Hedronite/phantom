@@ -203,9 +203,13 @@ fn every_verb_takes_ts_names_and_impact_is_honest() {
 
     let callers = tree.ok(&["callers", "--", "src/index.ts::greet"]);
     assert_eq!(callers["symbol"]["name"], GREET_QUAL);
-    assert!(callers["hits"].as_array().expect("hits").iter().any(|hit| {
-        hit["line"].as_u64() == Some(5) && text(&hit["path"]) == "src/index.ts"
-    }));
+    assert!(
+        callers["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .any(|hit| { hit["line"].as_u64() == Some(5) && text(&hit["path"]) == "src/index.ts" })
+    );
 
     let callees = tree.ok(&["callees", "--", "src/index.ts::caller"]);
     assert_eq!(callees["symbol"]["name"], CALLER_QUAL);
@@ -307,6 +311,9 @@ fn doctor_names_all_grammars_and_version_the_store_schema() {
     let detail = text(&grammar["detail"]);
     assert!(detail.starts_with("tree-sitter-rust 0."), "{detail}");
     assert!(detail.contains("tree-sitter-go 0.25.0"), "{detail}");
-    assert!(detail.ends_with("tree-sitter-typescript 0.23.2"), "{detail}");
+    assert!(
+        detail.ends_with("tree-sitter-typescript 0.23.2"),
+        "{detail}"
+    );
     assert_eq!(tree.ok(&["version"])["store_schema"], 6);
 }
