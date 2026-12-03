@@ -269,7 +269,7 @@ fn spans_and_outside(
     let Some(text) = bytes.and_then(|bytes| std::str::from_utf8(bytes).ok()) else {
         return Ok((Spans::new(), None));
     };
-    let extract = language.extract(text)?;
+    let extract = language.extract_path(path, text)?;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let keys = symbol_keys(path, &extract);
     let outside = outside_signature(&lines, &keys);
@@ -400,4 +400,20 @@ fn is_pruned(root: &Path, path: &str, registry: &Registry<'_>) -> bool {
         };
         registry.should_prune_dir(&parent, part, depth + 1)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::DynLang;
+    use crate::path_lang::PathProbe;
+
+    use super::spans_and_outside;
+
+    #[test]
+    fn dyn_lang_forwards_path_through_spans_and_outside() {
+        let probe = PathProbe::default();
+        let lang = DynLang(&probe);
+        spans_and_outside("src/x.ts", Some(b"export {}"), &lang).expect("spans");
+        assert_eq!(probe.extract_path.borrow().as_str(), "src/x.ts");
+    }
 }

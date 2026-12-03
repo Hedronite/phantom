@@ -23,7 +23,6 @@ use std::path::Path;
 
 use phantom_fractal_git::GitError;
 use phantom_fractal_lang::{Edge, Reason, ResolveCounts};
-use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_store::{IndexState, Store, StoreError, SymbolMatch, parse_path_line};
 
 use fingerprint::{Unread, read_manifests_with, stamp_with_extra};
@@ -55,7 +54,7 @@ pub use walk::{Candidate, MAX_FILE_BYTES, SkipReason, Skipped, Walk, is_secret, 
 /// same-file field hints; version 12 adds the `use-glob` edges and the
 /// parse budget; version 13 stores the visibility of each `use` row, so a
 /// `pub use` re-export reads differently from a private import.
-pub const EXTRACTOR_VERSION: u32 = 15;
+pub const EXTRACTOR_VERSION: u32 = 16;
 
 /// What one [`index`] pass did, by repo-relative path, in walk order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -233,11 +232,7 @@ pub fn resolve_query(
     Ok(store.symbols_matching(query)?)
 }
 
-pub fn index(
-    root: &Path,
-    store: &mut Store,
-    _language: &RustLanguage,
-) -> Result<IndexReport, IndexError> {
+pub fn index(root: &Path, store: &mut Store) -> Result<IndexReport, IndexError> {
     let registry = default_registry().map_err(StoreError::Extract)?;
     index_with(root, store, &registry)
 }
@@ -534,7 +529,7 @@ fn is_unchanged(store: &Store, path: &str, source: &str) -> Result<bool, IndexEr
         .is_some_and(|stored| stored.as_slice() == hash.as_bytes()))
 }
 
-struct DynLang<'a>(&'a dyn phantom_fractal_lang::Language);
+pub(crate) struct DynLang<'a>(&'a dyn phantom_fractal_lang::Language);
 
 impl phantom_fractal_lang::Language for DynLang<'_> {
     fn name(&self) -> &'static str {
@@ -556,17 +551,70 @@ impl phantom_fractal_lang::Language for DynLang<'_> {
         self.0.has_parse_errors(source)
     }
 
+    fn extract_path(
+        &self,
+        path: &str,
+        source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        self.0.extract_path(path, source)
+    }
+
+    fn has_parse_errors_path(&self, path: &str, source: &str) -> bool {
+        self.0.has_parse_errors_path(path, source)
+    }
+
     fn qualifier_separator(&self) -> &'static str {
         self.0.qualifier_separator()
     }
 }
 
 #[cfg(test)]
+pub(crate) mod path_lang {
+    use std::cell::RefCell;
+
+    use phantom_fractal_lang::{Extract, ExtractError, Language};
+
+    #[derive(Default)]
+    pub struct PathProbe {
+        pub extract_path: RefCell<String>,
+        pub parse_path: RefCell<String>,
+    }
+
+    impl Language for PathProbe {
+        fn name(&self) -> &'static str {
+            "path-probe"
+        }
+
+        fn extensions(&self) -> &'static [&'static str] {
+            &["ts", "tsx"]
+        }
+
+        fn extract(&self, _source: &str) -> Result<Extract, ExtractError> {
+            Ok(Extract::default())
+        }
+
+        fn has_parse_errors(&self, _source: &str) -> bool {
+            false
+        }
+
+        fn extract_path(&self, path: &str, _source: &str) -> Result<Extract, ExtractError> {
+            *self.extract_path.borrow_mut() = path.to_owned();
+            Ok(Extract::default())
+        }
+
+        fn has_parse_errors_path(&self, path: &str, _source: &str) -> bool {
+            *self.parse_path.borrow_mut() = path.to_owned();
+            path.contains("bad")
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use phantom_fractal_lang_rust::RustLanguage;
     use std::collections::HashMap;
 
     use phantom_fractal_lang::{Language, ResolveInput, Resolver};
-    use phantom_fractal_lang_rust::RustLanguage;
 
     use super::{DynLang, PrefilterState, RustResolver, driver_unread_owned};
     use crate::fingerprint::Unread;
@@ -696,6 +744,14 @@ pub fn b() {}
         assert_eq!(dyn_custom.qualifier_separator(), ".");
         assert!(dyn_custom.has_parse_errors("ERR"));
         assert!(!dyn_custom.has_parse_errors("ok"));
+
+        let probe = crate::path_lang::PathProbe::default();
+        let dyn_probe = DynLang(&probe);
+        assert!(!dyn_probe.has_parse_errors_path("src/a.ts", "ok"));
+        assert!(dyn_probe.has_parse_errors_path("src/bad.ts", "x"));
+        assert_eq!(probe.parse_path.borrow().as_str(), "src/bad.ts");
+        dyn_probe.extract_path("pkg/foo.tsx", "export {}").unwrap();
+        assert_eq!(probe.extract_path.borrow().as_str(), "pkg/foo.tsx");
 
         let resolver = RustResolver;
         assert_eq!(resolver.name(), "rust");

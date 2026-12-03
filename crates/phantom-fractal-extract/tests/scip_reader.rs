@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The SCIP wire reader's own tests (W10 G1), all CI: a hand-built
 //! byte fixture — two documents with definitions, references, an
 //! unknown field — plus the truncated and unknown-field bounds, and

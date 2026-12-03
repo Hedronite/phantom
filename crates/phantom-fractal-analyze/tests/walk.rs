@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The walk on constructed graphs (SPEC-w5 G2b, G2d).
 
 mod support;

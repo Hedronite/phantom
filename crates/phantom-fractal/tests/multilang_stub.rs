@@ -122,6 +122,7 @@ fn store_impact_source_reads_go_lang_value_refs_and_source_skipped() {
                 name: "example.com/app".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,

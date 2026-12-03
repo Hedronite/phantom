@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_variables)]
 //! Re-indexing after an edit (W9 G0 fix). A second pass over an edited
 //! tree must succeed and leave a `canonical_dump` equal to a fresh index
 //! of the edited tree, which is what `fract watch` relies on (D6).
@@ -30,7 +31,6 @@ struct Indexed {
     repo: TempDir,
     _db_dir: TempDir,
     store: Store,
-    rust: RustLanguage,
 }
 
 impl Indexed {
@@ -39,19 +39,17 @@ impl Indexed {
         copy_tree(fixture, repo.path());
         let db_dir = TempDir::new("reindex-db");
         let store = Store::open(&db_dir.path().join("graph.db")).expect("open store");
-        let rust = RustLanguage::new().expect("query compiles");
         let mut out = Self {
             repo,
             _db_dir: db_dir,
             store,
-            rust,
         };
         out.index().expect("first pass");
         out
     }
 
     fn index(&mut self) -> Result<(), String> {
-        index(self.repo.path(), &mut self.store, &self.rust)
+        index(self.repo.path(), &mut self.store)
             .map(drop)
             .map_err(|err| format!("{err:?}"))
     }
@@ -79,7 +77,7 @@ fn fresh_dump(root: &Path) -> String {
     let db_dir = TempDir::new("reindex-fresh-db");
     let mut store = Store::open(&db_dir.path().join("graph.db")).expect("open store");
     let rust = RustLanguage::new().expect("query compiles");
-    index(root, &mut store, &rust).expect("fresh index");
+    index(root, &mut store).expect("fresh index");
     store.canonical_dump().expect("dump")
 }
 

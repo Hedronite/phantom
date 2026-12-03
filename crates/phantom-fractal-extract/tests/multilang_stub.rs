@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! End-to-end G2b multi-language verification using a stub `.toy` + `toy.mod`
 //! second language driver BEFORE Go exists (QA §7.2, RUBRIC G2b).
 
@@ -235,6 +236,7 @@ impl LanguageDriver for ToyDriver {
                     name: mod_name,
                     version: None,
                     manifest_path,
+                    workspace_private: None,
                 }],
                 ..PackageGraph::default()
             };
@@ -285,6 +287,7 @@ impl LanguageDriver for ToyDriver {
                 name: mod_name,
                 version: None,
                 manifest_path,
+                workspace_private: None,
             }],
             targets,
             modules,
@@ -329,7 +332,7 @@ fn pure_rust_tree_is_identical_with_toy_driver_registered() {
     let mut s2 = Store::open(&db2).unwrap();
 
     let rust = RustLanguage::new().unwrap();
-    let r1 = index(tree1.path(), &mut s1, &rust).unwrap();
+    let r1 = index(tree1.path(), &mut s1).unwrap();
 
     let rust_driver = RustDriver::new(&rust);
     let toy_driver = ToyDriver::new();

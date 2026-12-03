@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Go scan-budget index must count toward `source_skipped` (rebuild parse_errors path).
 
 mod common;
@@ -25,7 +26,7 @@ fn go_scan_budget_index_increments_source_skipped() {
     let mut store = Store::open(&db.path().join("g.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
     with_test_scan_limits(32, 131_072, || {
-        index(root.path(), &mut store, &rust).expect("index");
+        index(root.path(), &mut store).expect("index");
     });
     assert_eq!(
         store.source_skipped().expect("read"),

@@ -51,6 +51,7 @@ impl Graph {
                 is_test: false,
                 package: Some("p".to_owned()),
                 target_kind: Some("lib".to_owned()),
+                package_workspace_private: None,
             },
         );
         id

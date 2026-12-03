@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The walk over the index fixture (SPEC-index G1a, SPEC-w2 G0).
 
 mod common;

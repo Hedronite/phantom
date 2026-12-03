@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! 10,000 seeded generated maps (SPEC-w7 G2).
 //!
 //! Each case builds a random graph with long and non-ASCII signatures, a

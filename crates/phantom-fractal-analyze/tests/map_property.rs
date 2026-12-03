@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The map property run (SPEC-w13 G0b, D5, canon §18.1).
 //!
 //! Case `n` draws a random graph from [`Rng::case`]`(n)`:

@@ -186,10 +186,10 @@ fn parse_kept_text(
     store: &Store,
     out: &mut ExtractedSources,
 ) -> Result<Extract, IndexError> {
-    if lang.has_parse_errors(text) {
+    if lang.has_parse_errors_path(path, text) {
         out.parse_errors += 1;
     }
-    let extract = scan_or_default(lang.extract(text), out)?;
+    let extract = scan_or_default(lang.extract_path(path, text), out)?;
     if is_stored_text(store, path, text)? {
         out.own_tests
             .push((path.to_owned(), own_test_flags(&extract)));
@@ -638,6 +638,26 @@ mod tests {
                 phantom_fractal_lang::ExtractError::Parse
             ))
         ));
+        assert_eq!(out.parse_errors, 0);
+    }
+    #[test]
+    fn dyn_lang_forwards_path_through_parse_kept_text() {
+        use std::fs;
+
+        use crate::DynLang;
+        use crate::path_lang::PathProbe;
+        use phantom_fractal_store::Store;
+
+        let dir = std::env::temp_dir().join(format!("phantom-dynlang-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("tmpdir");
+        let store = Store::open(&dir.join("graph.db")).expect("open store");
+        let probe = PathProbe::default();
+        let lang = DynLang(&probe);
+        let mut out = empty_sources();
+        parse_kept_text("src/a.tsx", "export {}", &lang, &store, &mut out).expect("parse");
+        assert_eq!(probe.extract_path.borrow().as_str(), "src/a.tsx");
+        assert_eq!(probe.parse_path.borrow().as_str(), "src/a.tsx");
         assert_eq!(out.parse_errors, 0);
     }
 }

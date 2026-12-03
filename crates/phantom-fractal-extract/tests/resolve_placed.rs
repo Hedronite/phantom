@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The index pass over `fixtures/resolve-placed`, checked against its
 //! `EXPECTED.md` (SPEC-w12 G2a).
 

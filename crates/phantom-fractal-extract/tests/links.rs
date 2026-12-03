@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The `import` and `impl` links of `fixtures/graph`, checked against its
 //! `EXPECTED.md` (SPEC-w7 G0a).
 

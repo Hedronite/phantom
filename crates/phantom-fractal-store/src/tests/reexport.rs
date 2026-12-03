@@ -43,6 +43,7 @@ fn put_all(store: &mut Store) {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,
@@ -338,31 +339,78 @@ const DROP_V3_AND_V4: &str = "ALTER TABLE symbols DROP COLUMN scope;
      ALTER TABLE refs DROP COLUMN glob;
      ALTER TABLE refs DROP COLUMN visibility;";
 
+const DROP_V6: &str = "ALTER TABLE packages DROP COLUMN workspace_private;";
+
 #[test]
 fn an_open_runs_only_the_migrations_the_stamp_needs() {
     // A current database migrates nothing.
-    assert!(open_steps("steps-5", 5, "").is_empty());
-    // A version-4 database adds only the v5 index.
+    assert!(open_steps("steps-6", SCHEMA_VERSION, "").is_empty());
+    // A version-5 database adds only the v6 column.
+    assert_eq!(open_steps("steps-5", 5, DROP_V6), vec!["migrate_v5_to_v6"]);
+    // A version-4 database adds the v5 index then v6 column.
     assert_eq!(
-        open_steps("steps-4", 4, "DROP INDEX IF EXISTS modules_file_scope;"),
-        vec!["migrate_v4_to_v5"]
+        open_steps(
+            "steps-4",
+            4,
+            "DROP INDEX IF EXISTS modules_file_scope; ALTER TABLE packages DROP COLUMN workspace_private;"
+        ),
+        vec!["migrate_v4_to_v5", "migrate_v5_to_v6"]
     );
-    // A version-3 database takes v4 then v5 and no older step.
+    // A version-3 database takes v4 then v5 then v6 and no older step.
     assert_eq!(
         open_steps(
             "steps-3",
             3,
-            &format!("{DROP_V4} DROP INDEX IF EXISTS modules_file_scope;")
+            &format!("{DROP_V4} DROP INDEX IF EXISTS modules_file_scope; {DROP_V6}")
         ),
-        vec!["migrate_v3_to_v4", "migrate_v4_to_v5"]
+        vec!["migrate_v3_to_v4", "migrate_v4_to_v5", "migrate_v5_to_v6"]
     );
-    // A version-2 database skips the first step and takes v3..v5.
+    // A version-2 database skips the first step and takes v3..v6.
     assert_eq!(
         open_steps(
             "steps-2",
             2,
-            &format!("{DROP_V3_AND_V4} DROP INDEX IF EXISTS modules_file_scope;")
+            &format!("{DROP_V3_AND_V4} DROP INDEX IF EXISTS modules_file_scope; {DROP_V6}")
         ),
-        vec!["migrate_v2_to_v3", "migrate_v3_to_v4", "migrate_v4_to_v5"]
+        vec![
+            "migrate_v2_to_v3",
+            "migrate_v3_to_v4",
+            "migrate_v4_to_v5",
+            "migrate_v5_to_v6"
+        ]
     );
+}
+
+#[test]
+fn v5_database_without_workspace_private_column_gains_it_on_open() {
+    let db = TempDb::new("v5-mig-col");
+    assert_outside_workspace(db.path());
+    drop(Store::open(db.path()).expect("create"));
+    {
+        let conn = Connection::open(db.path()).expect("sqlite");
+        conn.execute_batch(
+            "ALTER TABLE packages DROP COLUMN workspace_private;
+             UPDATE meta SET value = 5 WHERE key = 'schema_version';
+             PRAGMA user_version = 5;",
+        )
+        .expect("downgrade");
+    }
+    {
+        let conn = Connection::open(db.path()).expect("sqlite");
+        let mut stmt = conn
+            .prepare(
+                "SELECT 1 FROM pragma_table_info('packages') WHERE name = 'workspace_private' LIMIT 1",
+            )
+            .expect("pragma");
+        assert!(!stmt.exists([]).expect("probe"));
+    }
+    let store = Store::open(db.path()).expect("open");
+    assert_eq!(store.schema_version().expect("schema"), SCHEMA_VERSION);
+    let conn = Connection::open(db.path()).expect("sqlite");
+    let mut stmt = conn
+        .prepare(
+            "SELECT 1 FROM pragma_table_info('packages') WHERE name = 'workspace_private' LIMIT 1",
+        )
+        .expect("pragma");
+    assert!(stmt.exists([]).expect("probe"));
 }

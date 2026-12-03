@@ -169,7 +169,7 @@ fn a_user_version_that_disagrees_with_the_stamp_is_refused() {
 
 #[test]
 fn a_version_one_database_migrates_through_two_and_three_to_four() {
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     let db = TempDb::new("v1");
     assert_outside_workspace(db.path());
     drop(Store::open(db.path()).expect("create"));
@@ -195,8 +195,8 @@ fn a_version_one_database_migrates_through_two_and_three_to_four() {
     }
     let before = file_bytes_before(db.path());
     let store = Store::open(db.path()).expect("open migrates");
-    assert_eq!(store.schema_version().expect("version"), 5);
-    assert_eq!(store.user_version().expect("user_version"), 5);
+    assert_eq!(store.schema_version().expect("version"), 6);
+    assert_eq!(store.user_version().expect("user_version"), 6);
     drop(store);
     // The migration wrote the database, unlike the refusal cases.
     assert_ne!(file_bytes_before(db.path()), before);
@@ -287,6 +287,7 @@ fn the_scorer_reads_answer_their_store_facts() {
         name: "fixture".to_owned(),
         version: Some("0.0.0".to_owned()),
         manifest_path: "/w/Cargo.toml".to_owned(),
+        workspace_private: None,
     };
     let lib_target = Target {
         id: 1,
@@ -491,6 +492,7 @@ fn stored_text_decoders_refuse_values_this_slice_never_writes() {
         name: "fixture".to_owned(),
         version: Some("0.0.0".to_owned()),
         manifest_path: "/w/Cargo.toml".to_owned(),
+        workspace_private: None,
     };
     let module = phantom_fractal_lang::Module {
         id: 5,
@@ -660,6 +662,7 @@ fn readers_answer_the_sqlite_error_when_their_tables_are_gone() {
         name: "gone".to_owned(),
         version: Some("0.0.0".to_owned()),
         manifest_path: "/w/Cargo.toml".to_owned(),
+        workspace_private: None,
     };
     let target = phantom_fractal_lang::Target {
         id: 1,

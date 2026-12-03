@@ -26,6 +26,8 @@ pub struct SymbolFacts {
     pub package: Option<String>,
     /// `lib` or `bin` for the symbol's target; `None` for an orphan.
     pub target_kind: Option<String>,
+    /// `Some(true)` when the symbol's package is a private workspace package.
+    pub package_workspace_private: Option<bool>,
 }
 
 /// The name counts of `refs`, for the names in `names`, given the refs an
@@ -123,7 +125,7 @@ impl crate::Store {
     pub fn symbol_facts(&self, id: i64) -> Result<Option<SymbolFacts>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT s.id, s.name, s.kind, f.path, s.start_line, s.visibility,
-                    s.trait_name, s.is_test, p.name, t.kind
+                    s.trait_name, s.is_test, p.name, t.kind, p.workspace_private
              FROM symbols s
              JOIN files f ON f.id = s.file_id
              LEFT JOIN modules m ON m.id = s.module_id
@@ -148,6 +150,7 @@ impl crate::Store {
                 is_test: row.get::<_, i64>(7)? != 0,
                 package: row.get(8)?,
                 target_kind: row.get(9)?,
+                package_workspace_private: row.get::<_, Option<i64>>(10)?.map(|v| v != 0),
             })),
         }
     }
@@ -158,7 +161,7 @@ impl crate::Store {
     pub fn symbol_facts_all(&self) -> Result<Vec<SymbolFacts>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT s.id, s.name, s.kind, f.path, s.start_line, s.visibility,
-                    s.trait_name, s.is_test, p.name, t.kind
+                    s.trait_name, s.is_test, p.name, t.kind, p.workspace_private
              FROM symbols s
              JOIN files f ON f.id = s.file_id
              LEFT JOIN modules m ON m.id = s.module_id
@@ -178,6 +181,7 @@ impl crate::Store {
                 is_test: row.get::<_, i64>(7)? != 0,
                 package: row.get(8)?,
                 target_kind: row.get(9)?,
+                package_workspace_private: row.get::<_, Option<i64>>(10)?.map(|v| v != 0),
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>()

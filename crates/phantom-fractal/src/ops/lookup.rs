@@ -110,10 +110,22 @@ fn shell_word(word: &str) -> Cow<'_, str> {
     }
 }
 
+const TS_EXTS: &[&str] = &["ts", "tsx", "mts", "cts"];
+
 /// The language whose spelling the names of `file`'s symbols print in:
 /// Go's for a `.go` file, and the stored `::` for every other.
 fn lang_of(file: &str) -> &'static str {
-    if file.ends_with(".go") { "go" } else { "rust" }
+    if file.ends_with(".go") {
+        return "go";
+    }
+    if Path::new(file)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| TS_EXTS.contains(&ext))
+    {
+        return "ts";
+    }
+    "rust"
 }
 
 /// Qualified names for every stored symbol, built from the resolver input.
@@ -483,6 +495,16 @@ mod tests {
         ] {
             assert_eq!(shell_word(word), quoted);
         }
+    }
+
+    #[test]
+    fn lang_of_recognizes_typescript_extensions() {
+        assert_eq!(super::lang_of("src/a.ts"), "ts");
+        assert_eq!(super::lang_of("pkg/b.tsx"), "ts");
+        assert_eq!(super::lang_of("c.mts"), "ts");
+        assert_eq!(super::lang_of("d.cts"), "ts");
+        assert_eq!(super::lang_of("main.go"), "go");
+        assert_eq!(super::lang_of("lib.rs"), "rust");
     }
 
     #[test]

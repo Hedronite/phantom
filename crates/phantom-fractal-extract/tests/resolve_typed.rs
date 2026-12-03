@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! `fixtures/resolve-typed`, checked against its `EXPECTED.md` (SPEC-w10
 //! G2a).
 //!

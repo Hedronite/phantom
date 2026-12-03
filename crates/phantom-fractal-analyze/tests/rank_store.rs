@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Rank read through [`Store`] after indexing `fixtures/graph`
 //! (SPEC-w7 G1b).
 
@@ -53,7 +54,7 @@ fn indexed_at(fixture: &str) -> (TempDir, Store) {
     let db = TempDir::new("rank");
     let mut store = Store::open(&db.0.join("graph.db")).expect("open store");
     let rust = RustLanguage::new().expect("query compiles");
-    index(Path::new(fixture), &mut store, &rust).expect("index");
+    index(Path::new(fixture), &mut store).expect("index");
     (db, store)
 }
 

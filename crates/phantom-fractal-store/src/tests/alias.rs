@@ -45,11 +45,13 @@ fn two_crate_store(label: &str) -> (TempDb, Store) {
                     name: "lapis-lattice".to_owned(),
                     version: None,
                     manifest_path: "crates/lapis-lattice/Cargo.toml".to_owned(),
+                    workspace_private: None,
                 },
                 Package {
                     name: "app".to_owned(),
                     version: None,
                     manifest_path: "crates/app/Cargo.toml".to_owned(),
+                    workspace_private: None,
                 },
             ],
             &[
@@ -231,6 +233,7 @@ fn base_module_named_like_a_crate_keeps_d3_rows() {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,
@@ -487,11 +490,13 @@ fn crate_alias_returns_sorted_unique_hits_across_multiple_scopes() {
                     name: "host-pkg".to_owned(),
                     version: None,
                     manifest_path: "crates/pkg1/Cargo.toml".to_owned(),
+                    workspace_private: None,
                 },
                 Package {
                     name: "my_cli".to_owned(),
                     version: None,
                     manifest_path: "crates/pkg2/Cargo.toml".to_owned(),
+                    workspace_private: None,
                 },
             ],
             &[
@@ -812,11 +817,13 @@ fn go_import_path_longest_prefix_short_pkg_and_display() {
                     name: "gopkg.in/yaml.v3".to_owned(),
                     version: None,
                     manifest_path: "yaml/go.mod".to_owned(),
+                    workspace_private: None,
                 },
                 Package {
                     name: "example.com/a".to_owned(),
                     version: None,
                     manifest_path: "go.mod".to_owned(),
+                    workspace_private: None,
                 },
             ],
             &targets,

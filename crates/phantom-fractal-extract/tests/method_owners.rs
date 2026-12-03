@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The `(method, type)` owner pairs an index pass hands the store
 //! (SPEC-w6 G0b): the `self-method` owner match, never a name match.
 
@@ -52,7 +53,7 @@ fn owners() -> Vec<String> {
     let db = TempDir::new("owners-db");
     let mut store = Store::open(&db.path().join("graph.db")).expect("open store");
     let rust = RustLanguage::new().expect("query compiles");
-    let report = index(root.path(), &mut store, &rust).expect("index");
+    let report = index(root.path(), &mut store).expect("index");
     assert!(report.graph.is_some(), "the first pass rebuilds");
     let input = store.resolve_input().expect("input");
     let label = |id| {

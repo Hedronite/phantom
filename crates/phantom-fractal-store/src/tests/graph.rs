@@ -88,6 +88,7 @@ fn lib_graph(
             name: "sample".to_owned(),
             version: Some("0.0.0".to_owned()),
             manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
         },
         vec![phantom_fractal_lang::Target {
             id: 1,
@@ -139,6 +140,7 @@ fn write_crate_graph_replaces_tables_and_links_ids() {
         name: "other".to_owned(),
         version: None,
         manifest_path: "other/Cargo.toml".to_owned(),
+        workspace_private: None,
     });
     let modules = vec![phantom_fractal_lang::Module {
         id: 5,
@@ -350,6 +352,7 @@ fn symbols_matching_takes_bare_and_qualified_names() {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
+                workspace_private: None,
             }],
             &[phantom_fractal_lang::Target {
                 id: 1,
@@ -815,6 +818,7 @@ fn reset_symbol_test_flags_restores_own_flags() {
             name: "sample".to_owned(),
             version: None,
             manifest_path: "Cargo.toml".to_owned(),
+            workspace_private: None,
         }],
         &[phantom_fractal_lang::Target {
             id: 1,
@@ -896,6 +900,14 @@ impl phantom_fractal_lang::Language for GoFixtureLang {
         source: &str,
     ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
         Ok(self.entries.get(source).cloned().unwrap_or_default())
+    }
+
+    fn extract_path(
+        &self,
+        _path: &str,
+        source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        self.extract(source)
     }
 }
 
@@ -1090,6 +1102,7 @@ fn multi_file_go_package_populates_file_and_symbol_module_ids_and_display() {
                 name: "example.com/app".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
+                workspace_private: None,
             }],
             &targets,
             &modules,
@@ -1198,6 +1211,7 @@ mod tests { pub fn check() {} }
         name: "sample".to_owned(),
         version: None,
         manifest_path: "Cargo.toml".to_owned(),
+        workspace_private: None,
     }];
     let targets = vec![phantom_fractal_lang::Target {
         id: 1,
@@ -1323,6 +1337,7 @@ fn did_you_mean_handles_go_dots_and_excludes_init_and_blank() {
                 name: "example.com/mod".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,
@@ -1383,6 +1398,7 @@ fn rust_shared_file_multi_mount_answers_exact_and_scoped_lookups() {
                 name: "probe_pkg".to_owned(),
                 version: Some("0.1.0".to_owned()),
                 manifest_path: "Cargo.toml".to_owned(),
+                workspace_private: None,
             }],
             &[
                 Target {
@@ -1466,6 +1482,7 @@ fn stores_build_excluded_target_name_and_disambiguates_same_named_multi_driver_p
         is_test: false,
         package: Some("example.com/mod/pkg".to_owned()),
         target_kind: Some("lib".to_owned()),
+        package_workspace_private: None,
     };
     let f2 = crate::SymbolFacts {
         id: 2,
@@ -1478,6 +1495,7 @@ fn stores_build_excluded_target_name_and_disambiguates_same_named_multi_driver_p
         is_test: false,
         package: Some("example.com/mod/pkg".to_owned()),
         target_kind: Some("lib".to_owned()),
+        package_workspace_private: None,
     };
     assert_eq!(
         store
@@ -1523,11 +1541,13 @@ other.com/mod	Other
                     name: "app".to_owned(),
                     version: None,
                     manifest_path: "Cargo.toml".to_owned(),
+                    workspace_private: None,
                 },
                 crate::Package {
                     name: "app".to_owned(),
                     version: None,
                     manifest_path: "go/go.mod".to_owned(),
+                    workspace_private: None,
                 },
             ],
             &[
@@ -1565,6 +1585,157 @@ other.com/mod	Other
     assert_eq!(store.target_name(999999).expect("missing"), None);
 }
 
+pub(super) struct TsFixtureLang {
+    entries: std::collections::BTreeMap<&'static str, phantom_fractal_lang::Extract>,
+}
+
+impl TsFixtureLang {
+    pub(super) fn new(entries: Vec<(&'static str, phantom_fractal_lang::Extract)>) -> Self {
+        Self {
+            entries: entries.into_iter().collect(),
+        }
+    }
+}
+
+impl phantom_fractal_lang::Language for TsFixtureLang {
+    fn name(&self) -> &'static str {
+        "ts"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &["ts", "tsx", "mts", "cts"]
+    }
+
+    fn extract(
+        &self,
+        source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        Ok(self.entries.get(source).cloned().unwrap_or_default())
+    }
+}
+
+#[test]
+fn duplicate_app_package_links_ts_targets_to_package_json_manifest() {
+    let db = TempDb::new("dup-ts-app");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let ts = TsFixtureLang::new(vec![(
+        "export function run() {}",
+        phantom_fractal_lang::Extract {
+            items: vec![go_item(phantom_fractal_lang::ItemKind::Function, "run", 1)],
+            item_scopes: vec![String::new()],
+            ..phantom_fractal_lang::Extract::default()
+        },
+    )]);
+    store
+        .put_source("app/src/run.ts", "export function run() {}", 1, &ts)
+        .expect("put");
+    store
+        .write_crate_graph(
+            &[
+                Package {
+                    name: "app".to_owned(),
+                    version: None,
+                    manifest_path: "Cargo.toml".to_owned(),
+                    workspace_private: None,
+                },
+                Package {
+                    name: "app".to_owned(),
+                    version: None,
+                    manifest_path: "app/package.json".to_owned(),
+                    workspace_private: None,
+                },
+            ],
+            &[
+                phantom_fractal_lang::Target {
+                    id: 1,
+                    package: "app".to_owned(),
+                    name: "app".to_owned(),
+                    kind: phantom_fractal_lang::TargetKind::Lib,
+                    root: "src/lib.rs".to_owned(),
+                },
+                phantom_fractal_lang::Target {
+                    id: 2,
+                    package: "app".to_owned(),
+                    name: "web".to_owned(),
+                    kind: phantom_fractal_lang::TargetKind::Lib,
+                    root: "app/src/run.ts".to_owned(),
+                },
+            ],
+            &[phantom_fractal_lang::Module {
+                id: 1,
+                target: 2,
+                parent: None,
+                path: "@scope/pkg".to_owned(),
+                file: "app/src/run.ts".to_owned(),
+                scope: String::new(),
+            }],
+            &[],
+        )
+        .expect("graph");
+    let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+    let manifest: String = conn
+        .query_row(
+            "SELECT p.manifest_path FROM packages p
+             JOIN targets t ON t.package_id = p.id
+             WHERE t.root_file = ?1",
+            ["app/src/run.ts"],
+            |row| row.get(0),
+        )
+        .expect("row");
+    assert_eq!(manifest, "app/package.json");
+}
+
+#[test]
+fn typescript_scope_aliases_resolve_scoped_queries() {
+    let db = TempDb::new("ts-alias");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let ts = TsFixtureLang::new(vec![(
+        "export function Helper() {}",
+        phantom_fractal_lang::Extract {
+            items: vec![go_item(
+                phantom_fractal_lang::ItemKind::Function,
+                "Helper",
+                1,
+            )],
+            item_scopes: vec![String::new()],
+            ..phantom_fractal_lang::Extract::default()
+        },
+    )]);
+    store
+        .put_source("web/lib.ts", "export function Helper() {}", 1, &ts)
+        .expect("put");
+    store
+        .write_crate_graph(
+            &[Package {
+                name: "@scope/pkg".to_owned(),
+                version: None,
+                manifest_path: "web/package.json".to_owned(),
+                workspace_private: None,
+            }],
+            &[phantom_fractal_lang::Target {
+                id: 1,
+                package: "@scope/pkg".to_owned(),
+                name: "web".to_owned(),
+                kind: phantom_fractal_lang::TargetKind::Lib,
+                root: "web/lib.ts".to_owned(),
+            }],
+            &[phantom_fractal_lang::Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "@scope/pkg".to_owned(),
+                file: "web/lib.ts".to_owned(),
+                scope: String::new(),
+            }],
+            &[],
+        )
+        .expect("graph");
+    let hits = store.symbols_matching("@scope/pkg::Helper").expect("alias");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].file, "web/lib.ts");
+}
 struct ParseErrorOnlyLang;
 impl phantom_fractal_lang::Language for ParseErrorOnlyLang {
     fn name(&self) -> &'static str {
@@ -1814,4 +1985,98 @@ fn inbound_and_region_placed_macro_arg_edges() {
             .expect("empty"),
         0
     );
+}
+
+#[derive(Default)]
+struct PathRecordingLang {
+    last_path: std::cell::RefCell<String>,
+}
+
+impl phantom_fractal_lang::Language for PathRecordingLang {
+    fn name(&self) -> &'static str {
+        "record"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["ts"]
+    }
+    fn extract(
+        &self,
+        _source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        Ok(phantom_fractal_lang::Extract::default())
+    }
+    fn extract_path(
+        &self,
+        path: &str,
+        _source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        *self.last_path.borrow_mut() = path.to_owned();
+        Ok(phantom_fractal_lang::Extract::default())
+    }
+}
+
+#[test]
+fn put_source_forwards_path_to_extract_path() {
+    let db = TempDb::new("put-path");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let lang = PathRecordingLang::default();
+    store
+        .put_source("src/foo.tsx", "export {}", 0, &lang)
+        .expect("put");
+    assert_eq!(lang.last_path.borrow().as_str(), "src/foo.tsx");
+}
+
+#[test]
+fn symbols_matching_display_rewrites_typescript_dots() {
+    use phantom_fractal_lang::{Extract, Item, ItemKind, Visibility};
+
+    let db = TempDb::new("ts-display");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    struct TsLang(Extract);
+    impl phantom_fractal_lang::Language for TsLang {
+        fn name(&self) -> &'static str {
+            "ts"
+        }
+        fn extensions(&self) -> &'static [&'static str] {
+            &["ts"]
+        }
+        fn extract(
+            &self,
+            source: &str,
+        ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+            self.extract_path("pkg/foo.ts", source)
+        }
+        fn extract_path(
+            &self,
+            _path: &str,
+            _source: &str,
+        ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+            Ok(self.0.clone())
+        }
+    }
+    let lang = TsLang(Extract {
+        items: vec![Item {
+            kind: ItemKind::Function,
+            name: "method".to_owned(),
+            visibility: Visibility::Public,
+            start_line: 2,
+            end_line: 2,
+            signature: String::new(),
+            doc_summary: None,
+            is_test: false,
+        }],
+        item_scopes: vec![String::new()],
+        item_owners: vec![Some("Class".to_owned())],
+        ..Extract::default()
+    });
+    store
+        .put_source("pkg/foo.ts", "class C {}", 0, &lang)
+        .expect("put");
+    let hits = store
+        .symbols_matching("pkg/foo.ts::Class.method")
+        .expect("display query");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].qual_name, "Class::method");
 }

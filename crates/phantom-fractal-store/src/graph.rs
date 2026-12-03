@@ -21,6 +21,8 @@ pub struct Package {
     pub name: String,
     pub version: Option<String>,
     pub manifest_path: String,
+    /// `Some(true)` for a private workspace package (`package.json`).
+    pub workspace_private: Option<bool>,
 }
 
 /// One symbol found by [`Store::symbols_matching`](crate::Store::symbols_matching).
@@ -766,6 +768,7 @@ impl crate::Store {
         // so one bound value covers both spellings.
         let qualified = query.strip_prefix("crate::").unwrap_or(query);
         let go_query = parse_qual_input("go", query);
+        let ts_query = parse_qual_input("ts", query);
         let mut statement = self.conn.prepare(
             "SELECT s.id, s.kind, COALESCE(m.path, ''), s.qual_name, f.path, s.start_line
              FROM symbols s
@@ -774,6 +777,7 @@ impl crate::Store {
              WHERE s.name = ?1
                 OR s.qual_name = ?1
                 OR (f.lang = 'go' AND s.qual_name = ?3)
+                OR (f.lang = 'ts' AND s.qual_name = ?4)
                 OR EXISTS (
                     SELECT 1 FROM modules fm
                     WHERE (
@@ -791,11 +795,15 @@ impl crate::Store {
                                   END
                               WHEN fm.scope = '' THEN fm.path || '::' || s.qual_name
                               ELSE substr(fm.path, 1, length(fm.path) - length(fm.scope) - 2) || '::' || s.qual_name
-                          END = CASE WHEN f.lang = 'rust' THEN ?2 ELSE ?3 END
+                          END = CASE
+                              WHEN f.lang = 'rust' THEN ?2
+                              WHEN f.lang = 'go' THEN ?3
+                              ELSE ?4
+                          END
                 )
              ORDER BY s.qual_name, f.path, s.id",
         )?;
-        let queried = statement.query([query, qualified, go_query.as_str()]);
+        let queried = statement.query((query, qualified, go_query.as_str(), ts_query.as_str()));
         #[cfg(test)]
         let queried = crate::fault::tick(queried);
         let mut rows = queried?;
@@ -858,15 +866,16 @@ impl crate::Store {
             return Ok(Vec::new());
         }
         let go_name = parse_qual_input("go", name);
+        let ts_name = parse_qual_input("ts", name);
         let mut statement = self.conn.prepare(
             "SELECT s.id, s.kind, COALESCE(m.path, ''), s.qual_name, f.path, s.start_line
              FROM symbols s
              JOIN files f ON f.id = s.file_id
              LEFT JOIN modules m ON m.id = s.module_id
-             WHERE f.path = ?1 AND (s.qual_name = ?2 OR (f.lang = 'go' AND s.qual_name = ?3))
+             WHERE f.path = ?1 AND (s.qual_name = ?2 OR (f.lang = 'go' AND s.qual_name = ?3) OR (f.lang = 'ts' AND s.qual_name = ?4))
              ORDER BY s.qual_name, f.path, s.id",
         )?;
-        let queried = statement.query([file, name, go_name.as_str()]);
+        let queried = statement.query([file, name, go_name.as_str(), ts_name.as_str()]);
         #[cfg(test)]
         let queried = crate::fault::tick(queried);
         let mut rows = queried?;
@@ -1055,8 +1064,13 @@ fn insert_packages(
     let mut package_ids: PackageIndex = HashMap::new();
     for package in packages {
         tx.execute(
-            "INSERT INTO packages(name, version, manifest_path) VALUES (?1, ?2, ?3)",
-            (&package.name, &package.version, &package.manifest_path),
+            "INSERT INTO packages(name, version, manifest_path, workspace_private) VALUES (?1, ?2, ?3, ?4)",
+            (
+                &package.name,
+                &package.version,
+                &package.manifest_path,
+                package.workspace_private.map(i64::from),
+            ),
         )?;
         package_ids
             .entry(package.name.clone())
@@ -1088,6 +1102,19 @@ fn insert_targets(
     Ok(target_ids)
 }
 
+const PKG_TS_EXTS: &[&str] = &["ts", "tsx", "mts", "cts"];
+
+fn go_target_root(target_root: &str) -> bool {
+    target_root.ends_with(".go")
+}
+
+fn typescript_target_root(target_root: &str) -> bool {
+    std::path::Path::new(target_root)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| PKG_TS_EXTS.contains(&ext))
+}
+
 fn resolve_package_id(
     package_ids: &PackageIndex,
     package_name: &str,
@@ -1100,17 +1127,25 @@ fn resolve_package_id(
     if entries.len() == 1 {
         return Ok(entries[0].1);
     }
-    let want_go = target_root.ends_with(".go");
+    let want_go = go_target_root(target_root);
+    let want_ts = typescript_target_root(target_root);
     entries
         .iter()
-        .max_by_key(|(manifest, _)| manifest_match_score(manifest, target_root, want_go))
+        .max_by_key(|(manifest, _)| manifest_match_score(manifest, target_root, want_go, want_ts))
         .map(|(_, id)| *id)
         .ok_or_else(|| StoreError::UnknownPackage(package_name.to_owned()))
 }
 
-fn manifest_match_score(manifest: &str, target_root: &str, want_go: bool) -> (usize, usize) {
+fn manifest_match_score(
+    manifest: &str,
+    target_root: &str,
+    want_go: bool,
+    want_ts: bool,
+) -> (usize, usize) {
     let is_go_manifest = manifest.ends_with("go.mod") || manifest.ends_with("go.work");
-    let lang_match = usize::from(want_go == is_go_manifest);
+    let is_ts_manifest = manifest.ends_with("package.json");
+    let lang_match =
+        usize::from(want_go == is_go_manifest) + usize::from(want_ts && is_ts_manifest);
     let dir = manifest.rsplit_once('/').map_or("", |(d, _)| d);
     let prefix = if target_root.starts_with(dir) {
         dir.len() + 1
@@ -1276,18 +1311,24 @@ mod resolve_pkg_tests {
     #[test]
     fn resolve_package_id_prefers_matching_language_and_longest_dir() {
         // Go targets match go.mod/go.work over longer Rust prefixes, and disambiguate nested dirs.
-        assert_eq!(manifest_match_score("go.work", "sub/main.go", true), (1, 1));
         assert_eq!(
-            manifest_match_score("sub/Cargo.toml", "sub/main.go", true),
+            manifest_match_score("go.work", "sub/main.go", true, false),
+            (1, 1)
+        );
+        assert_eq!(
+            manifest_match_score("sub/Cargo.toml", "sub/main.go", true, false),
             (0, 4)
         );
         assert_eq!(
-            manifest_match_score("sub/Cargo.toml", "sub/lib.rs", false),
+            manifest_match_score("sub/Cargo.toml", "sub/lib.rs", false, false),
             (1, 4)
         );
-        assert_eq!(manifest_match_score("a/go.mod", "a/main.go", true), (1, 2));
         assert_eq!(
-            manifest_match_score("other/go.mod", "a/main.go", true),
+            manifest_match_score("a/go.mod", "a/main.go", true, false),
+            (1, 2)
+        );
+        assert_eq!(
+            manifest_match_score("other/go.mod", "a/main.go", true, false),
             (1, 0)
         );
 
@@ -1303,6 +1344,45 @@ mod resolve_pkg_tests {
         );
         // Winner is NOT entries[0] ("go.mod" -> 30): catches `entries.len() == 1` mutation.
         assert_eq!(resolve_package_id(&pkg_ids, "app", "main.go").unwrap(), 30);
+        assert_eq!(
+            manifest_match_score("app/package.json", "app/src/run.ts", false, true),
+            (2, 4)
+        );
+        assert_eq!(
+            manifest_match_score("Cargo.toml", "app/src/run.ts", false, true),
+            (1, 1)
+        );
+
+        pkg_ids.insert(
+            "dual".to_owned(),
+            vec![
+                ("Cargo.toml".to_owned(), 1),
+                ("app/package.json".to_owned(), 2),
+            ],
+        );
+        assert_eq!(
+            resolve_package_id(&pkg_ids, "dual", "app/src/run.ts").unwrap(),
+            2
+        );
+        assert_eq!(
+            resolve_package_id(&pkg_ids, "dual", "src/lib.rs").unwrap(),
+            1
+        );
+
+        pkg_ids.insert(
+            "web".to_owned(),
+            vec![
+                ("Cargo.toml".to_owned(), 10),
+                ("pkg/package.json".to_owned(), 20),
+            ],
+        );
+        for root in ["src/App.tsx", "src/App.mts", "src/App.cts", "src/App.ts"] {
+            assert_eq!(
+                resolve_package_id(&pkg_ids, "web", root).unwrap(),
+                20,
+                "{root}"
+            );
+        }
         // Nested dir len=1 ("a/go.mod" -> score 2) beats root ("go.mod" -> score 1): catches `+ 1` -> `* 1`.
         assert_eq!(
             resolve_package_id(&pkg_ids, "app", "a/main.go").unwrap(),

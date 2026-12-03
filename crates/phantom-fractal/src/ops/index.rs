@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use phantom_fractal_extract::{GraphReport, IndexReport, ReasonCounts};
 use phantom_fractal_git::Window;
-use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_proto::ErrorKind;
 use phantom_fractal_store::{CochangeScan, Store, WriterLock, index_database_path};
 use serde::Serialize;
@@ -154,8 +153,6 @@ pub(crate) fn index(request: &IndexRequest) -> Result<Reply<IndexSummary>, Failu
         ));
     }
     let root = checked_root(&request.path)?;
-    let language = RustLanguage::new()
-        .map_err(|err| Failure::new(ErrorKind::Usage, format!("extract: {err}")))?;
     let database = index_database_path(&root);
     // The lock comes first: it makes and checks the directory chain, so
     // even a first index creates its database under the lock, and a
@@ -163,7 +160,7 @@ pub(crate) fn index(request: &IndexRequest) -> Result<Reply<IndexSummary>, Failu
     // so it is closed before the lock is released.
     let _lock = WriterLock::acquire(&database)?;
     let mut store = Store::open(&database)?;
-    let pass = pass(&root, &mut store, &language, request.window)?;
+    let pass = pass(&root, &mut store, request.window)?;
     let meta = fresh::meta(&root, &store)?;
     let summary = IndexSummary {
         cochange: pass.cochange,
@@ -206,13 +203,8 @@ pub(crate) struct Pass {
 /// lock the caller holds: the files, the graph, the rank, the co-change
 /// scan over `window`, and then `root` and `index_head`, each written only
 /// when it changed.
-pub(crate) fn pass(
-    root: &Path,
-    store: &mut Store,
-    language: &RustLanguage,
-    window: Window,
-) -> Result<Pass, Failure> {
-    let report = phantom_fractal_extract::index(root, store, language)?;
+pub(crate) fn pass(root: &Path, store: &mut Store, window: Window) -> Result<Pass, Failure> {
+    let report = phantom_fractal_extract::index(root, store)?;
     let graph = match report.graph {
         Some(graph) => graph,
         None => stored_graph(store, root)?,
@@ -346,4 +338,26 @@ fn resolve(path: &Path) -> PathBuf {
         }
     }
     path
+}
+
+#[cfg(test)]
+mod index_gate_tests {
+    use super::*;
+    use crate::ops::envelope;
+    use phantom_fractal_git::Window;
+
+    #[test]
+    fn index_rejects_out_of_range_cochange_window() {
+        let request = IndexRequest {
+            path: PathBuf::from("."),
+            window: Window {
+                days: 0,
+                max_commits: 1,
+            },
+        };
+        let (json, code) = envelope(index(&request));
+        assert_ne!(code, 0);
+        let text = json.expect("usage failure is json");
+        assert!(text.contains("cochange_days"), "{text}");
+    }
 }

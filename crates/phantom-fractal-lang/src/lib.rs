@@ -49,6 +49,18 @@ pub trait Language {
     /// Syntax errors do not fail extraction. Records outside the broken
     /// region still come back.
     fn extract(&self, source: &str) -> Result<Extract, ExtractError>;
+
+    /// Like [`extract`](Self::extract), but may choose a grammar from `path`.
+    fn extract_path(&self, path: &str, source: &str) -> Result<Extract, ExtractError> {
+        let _ = path;
+        self.extract(source)
+    }
+
+    /// Like [`has_parse_errors`](Self::has_parse_errors), but may choose a grammar from `path`.
+    fn has_parse_errors_path(&self, path: &str, source: &str) -> bool {
+        let _ = path;
+        self.has_parse_errors(source)
+    }
 }
 
 /// Resolves calls, imports, and type/interface links for one language's
@@ -75,8 +87,16 @@ pub trait Resolver {
 ///
 /// Stored `qual_name` always uses `::`. Rust keeps `::`; Go renders `.`
 /// (`Type::Method` -> `Type.Method`).
+/// Member separator used when rendering names for `lang`.
+pub fn qualifier_separator_for(lang: &str) -> &'static str {
+    match lang {
+        "go" | "ts" => ".",
+        _ => "::",
+    }
+}
+
 pub fn format_qual_name(lang: &str, qual: &str) -> String {
-    if lang == "go" {
+    if qualifier_separator_for(lang) == "." {
         qual.replace("::", ".")
     } else {
         qual.to_owned()
@@ -93,10 +113,13 @@ pub fn format_file_display(lang: &str, file: &str, qual: &str) -> String {
 
 /// Normalizes a user-supplied qualified segment for `lang` into internal `::` form.
 pub fn parse_qual_input(lang: &str, input: &str) -> String {
-    if lang == "go" {
-        input.replace('.', "::")
+    if qualifier_separator_for(lang) != "." {
+        return input.to_owned();
+    }
+    if let Some((file, qual)) = input.split_once("::") {
+        format!("{file}::{}", qual.replace('.', "::"))
     } else {
-        input.to_owned()
+        input.replace('.', "::")
     }
 }
 
@@ -322,6 +345,7 @@ pub enum ItemKind {
     Enum,
     Trait,
     Module,
+    Class,
     Interface,
     TypeAlias,
     Const,
@@ -335,6 +359,7 @@ impl ItemKind {
         (Self::Enum, "enum"),
         (Self::Trait, "trait"),
         (Self::Module, "module"),
+        (Self::Class, "class"),
         (Self::Interface, "interface"),
         (Self::TypeAlias, "type_alias"),
         (Self::Const, "const"),

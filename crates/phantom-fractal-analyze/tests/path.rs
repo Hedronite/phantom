@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! `path` (SPEC-w9 G3a, D9) on hand-built graphs, against a brute-force
 //! search on seeded random ones, and on an indexed fixture.
 
@@ -377,7 +378,7 @@ fn an_indexed_fixture_has_call_and_member_paths() {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let mut store = Store::open(&dir.join("graph.db")).expect("open store");
     let rust = phantom_fractal_lang_rust::RustLanguage::new().expect("query compiles");
-    phantom_fractal_extract::index(&fixture, &mut store, &rust).expect("index");
+    phantom_fractal_extract::index(&fixture, &mut store).expect("index");
     let id = |key: &str| {
         store
             .symbol_by_stable_key(key)

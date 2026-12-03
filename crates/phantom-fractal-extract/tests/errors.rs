@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! How `index`, `probe` and `diff` fail, and how their errors read.
 //!
 //! An unreadable source file fails an index as I/O. A repository whose
@@ -47,7 +48,7 @@ fn an_unreadable_source_file_fails_the_index_as_io() {
         return;
     }
     let db = TempDir::new("errors-unreadable-db");
-    let got = index(root.path(), &mut store(&db), &rust());
+    let got = index(root.path(), &mut store(&db));
     chmod(&locked, 0o644);
     let Err(err @ IndexError::Io(_)) = got else {
         panic!("{got:?}");

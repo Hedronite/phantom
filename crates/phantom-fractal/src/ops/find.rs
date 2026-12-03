@@ -269,6 +269,7 @@ mod tests {
                     name: "example.com/mod".to_owned(),
                     version: None,
                     manifest_path: "go.mod".to_owned(),
+                    workspace_private: None,
                 }],
                 &[Target {
                     id: 1,

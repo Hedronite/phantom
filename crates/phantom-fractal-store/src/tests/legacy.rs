@@ -320,7 +320,7 @@ fn version_1_database_indexes_open_ledger_on_open() {
 
 #[test]
 fn existing_open_ledger_matches_after_version_1_open() {
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     let db = TempDb::new("pre");
     assert_outside_workspace(db.path());
     drop(Store::open(db.path()).expect("create"));
@@ -350,7 +350,7 @@ fn existing_open_ledger_matches_after_version_1_open() {
 
 #[test]
 fn version_2_database_migrates_to_4() {
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     let db = TempDb::new("v2");
     assert_outside_workspace(db.path());
     drop(Store::open(db.path()).expect("create"));
@@ -396,18 +396,18 @@ fn version_2_database_migrates_to_4() {
 }
 
 #[test]
-fn schema_six_fails_to_open() {
-    let db = TempDb::new("v6");
+fn schema_seven_fails_to_open() {
+    let db = TempDb::new("v7");
     assert_outside_workspace(db.path());
     let conn = Connection::open(db.path()).expect("sqlite");
     conn.execute_batch(
         "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
          INSERT INTO meta(key, value) VALUES ('producer', 'phantom-fractal');
-         INSERT INTO meta(key, value) VALUES ('schema_version', '6');
-         PRAGMA user_version = 6;",
+         INSERT INTO meta(key, value) VALUES ('schema_version', '7');
+         PRAGMA user_version = 7;",
     )
     .expect("stamp");
     drop(conn);
     let opened = Store::open(db.path());
-    assert!(matches!(opened, Err(StoreError::SchemaNewer { found: 6 })));
+    assert!(matches!(opened, Err(StoreError::SchemaNewer { found: 7 })));
 }

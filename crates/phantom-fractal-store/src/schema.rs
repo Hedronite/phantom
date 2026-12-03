@@ -28,7 +28,8 @@ CREATE TABLE packages(
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     version TEXT,
-    manifest_path TEXT NOT NULL UNIQUE
+    manifest_path TEXT NOT NULL UNIQUE,
+    workspace_private INTEGER
 ) STRICT;
 
 CREATE TABLE targets(
@@ -436,15 +437,40 @@ pub(crate) fn migrate_v3_to_v4(conn: &mut Connection) -> Result<(), StoreError> 
     Ok(())
 }
 
-/// Moves a version-4 database to [`SCHEMA_VERSION`] in one transaction,
+/// Moves a version-4 database to version 5 in one transaction,
 /// adding the `modules(file_id, scope)` lookup index without touching rows.
 pub(crate) fn migrate_v4_to_v5(conn: &mut Connection) -> Result<(), StoreError> {
     #[cfg(test)]
     crate::open_trace::record("migrate_v4_to_v5");
     let tx = conn.transaction()?;
     tx.execute_batch("CREATE INDEX IF NOT EXISTS modules_file_scope ON modules(file_id, scope);")?;
+    stamp_version(&tx, 5)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Moves a version-5 database to [`SCHEMA_VERSION`] in one transaction,
+/// adding `packages.workspace_private` without rewriting rows.
+pub(crate) fn migrate_v5_to_v6(conn: &mut Connection) -> Result<(), StoreError> {
+    #[cfg(test)]
+    crate::open_trace::record("migrate_v5_to_v6");
+    let tx = conn.transaction()?;
+    ensure_workspace_private_column(&tx)?;
     stamp_version(&tx, SCHEMA_VERSION)?;
     tx.commit()?;
+    Ok(())
+}
+
+fn packages_has_column(conn: &Connection, column: &str) -> Result<bool, rusqlite::Error> {
+    let mut statement =
+        conn.prepare("SELECT 1 FROM pragma_table_info('packages') WHERE name = ?1 LIMIT 1")?;
+    statement.exists([column])
+}
+
+fn ensure_workspace_private_column(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+    if !packages_has_column(tx, "workspace_private")? {
+        tx.execute_batch("ALTER TABLE packages ADD COLUMN workspace_private INTEGER;")?;
+    }
     Ok(())
 }
 
@@ -458,6 +484,7 @@ const STEPS: &[Step] = &[
     (2, migrate_v2_to_v3),
     (3, migrate_v3_to_v4),
     (4, migrate_v4_to_v5),
+    (5, migrate_v5_to_v6),
 ];
 
 /// Brings a database stamped `version` up to [`SCHEMA_VERSION`].

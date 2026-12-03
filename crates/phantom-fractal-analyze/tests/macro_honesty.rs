@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Impact and graph exactness with macro-token callers (W17 P2).
 
 use std::fs;
@@ -75,7 +76,7 @@ fn impact_on_y_is_not_exact_when_only_macro_token_callers() {
     let db = TempDir::new("db");
     let mut store = Store::open(&db.0.join("graph.db")).expect("open");
     let rust = RustLanguage::new().expect("rust");
-    index(repo.0.as_path(), &mut store, &rust).expect("index");
+    index(repo.0.as_path(), &mut store).expect("index");
     let y = find_symbol(&store, "y");
     let imp = impact(&store, y, &ImpactOptions::default()).expect("impact");
     assert!(

@@ -495,6 +495,7 @@ fn convert_go_package_graph(
             name: "go-rootless".to_owned(),
             version: None,
             manifest_path: String::new(),
+            workspace_private: None,
         });
     }
     graph.packages = packages;
@@ -526,6 +527,7 @@ fn build_go_module_packages(
             name,
             version: None,
             manifest_path,
+            workspace_private: None,
         });
     }
     (packages, names_by_dir)

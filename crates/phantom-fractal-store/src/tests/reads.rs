@@ -106,11 +106,13 @@ fn populated(label: &str) -> Fixture {
             name: "sample".to_owned(),
             version: Some("0.0.0".to_owned()),
             manifest_path: "/w/Cargo.toml".to_owned(),
+            workspace_private: None,
         },
         Package {
             name: "nested".to_owned(),
             version: None,
             manifest_path: "/w/vendor/nested/Cargo.toml".to_owned(),
+            workspace_private: None,
         },
     ];
     let targets = [

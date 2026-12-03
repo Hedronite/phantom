@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Changed symbols (SPEC-w9 G2a, D8): the work tree against a base
 //! commit, extracted in memory on both sides.
 //!
@@ -445,7 +446,7 @@ fn the_keys_are_the_ones_the_store_gives() {
         copy_tree(&fixture, tree.path());
         let db = TempDir::new("diff-keys-db");
         let mut store = Store::open(&db.path().join("graph.db")).expect("open store");
-        index(tree.path(), &mut store, &rust).expect("index");
+        index(tree.path(), &mut store).expect("index");
         let mut keys: BTreeMap<String, ()> = BTreeMap::new();
         for file in walk(tree.path()).expect("walk").files {
             if !file.path.ends_with(".rs") {

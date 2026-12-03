@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! The receiver-hint walk's bound on a long function (SPEC-w11 G0b).
 
 mod common;
@@ -50,7 +51,7 @@ fn a_20000_statement_function_keeps_the_walk_bounded() {
     let rust = RustLanguage::new().expect("query compiles");
 
     let start = Instant::now();
-    let report = index(repo.path(), &mut store, &rust).expect("index");
+    let report = index(repo.path(), &mut store).expect("index");
     let took = start.elapsed();
     assert!(took < GUARD, "index took {took:?}");
 

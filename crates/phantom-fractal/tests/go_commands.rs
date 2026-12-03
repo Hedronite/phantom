@@ -439,7 +439,7 @@ fn doctor_names_both_grammars_and_version_the_store_schema() {
     let detail = text(&grammar["detail"]);
     assert!(detail.starts_with("tree-sitter-rust 0."), "{detail}");
     assert!(detail.ends_with(", tree-sitter-go 0.25.0"), "{detail}");
-    assert_eq!(tree.ok(&["version"])["store_schema"], 5);
+    assert_eq!(tree.ok(&["version"])["store_schema"], 6);
 }
 
 /// `find` keeps only files the walk `index` uses still keeps: once a tree

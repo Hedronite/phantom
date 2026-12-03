@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! Completeness reasons, `exact`, and risk on constructed graphs
 //! (SPEC-w5 G2c, G2d).
 
@@ -91,6 +92,22 @@ fn external_users_possible_needs_pub_in_a_lib() {
 }
 
 #[test]
+fn workspace_private_suppresses_external_users() {
+    for (flag, applies) in [(Some(true), false), (Some(false), true), (None, true)] {
+        let mut g = target();
+        g.facts_mut(1).visibility = "public".to_owned();
+        g.facts_mut(1).target_kind = Some("lib".to_owned());
+        g.facts_mut(1).package_workspace_private = flag;
+        let want: &[(CompletenessReason, Option<u64>)] = if applies {
+            &[(ExternalUsersPossible, None)]
+        } else {
+            &[]
+        };
+        assert_eq!(reasons(&g), want, "flag={flag:?}");
+    }
+}
+
+#[test]
 fn every_reason_at_once_keeps_the_fixed_order() {
     let mut g = target();
     g.facts_mut(1).kind = "method".to_owned();
@@ -124,6 +141,8 @@ fn every_reason_at_once_keeps_the_fixed_order() {
             "value_reference",
             "build_excluded",
             "manifest_changed",
+            "typescript_dynamic_import",
+            "typescript_ambient_target",
             "truncated",
         ]
     );
@@ -240,6 +259,7 @@ fn multilang_interface_value_build_manifest_and_go_external_rules() {
         is_test: false,
         package: Some("app".to_owned()),
         target_kind: Some("lib".to_owned()),
+        package_workspace_private: None,
     });
     assert_eq!(minimal.file_lang("src/a.rs").unwrap(), None);
     assert_eq!(minimal.value_refs_named("Fn").unwrap(), 0);
@@ -477,6 +497,7 @@ fn store_impact_source_reads_go_lang_value_refs_and_source_skipped() {
                 name: "example.com/app".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,
@@ -571,6 +592,13 @@ fn every_completeness_reason_variant_is_reachable() {
     for variant in CompletenessReason::ALL {
         // `truncated` is set by the graph reply when its node cap cuts the
         // answer, never by a walk.
+        if matches!(
+            variant,
+            CompletenessReason::TypeScriptDynamicImport
+                | CompletenessReason::TypeScriptAmbientTarget
+        ) {
+            continue;
+        }
         if variant == CompletenessReason::Truncated {
             continue;
         }

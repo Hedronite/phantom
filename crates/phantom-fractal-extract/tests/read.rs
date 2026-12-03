@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code)]
 //! The bounded, no-follow read (SPEC-w1 G0, SPEC-w2 G0a).
 
 mod common;
@@ -32,7 +33,7 @@ fn index_into_store(root: &Path) -> (TempDir, Store, IndexReport) {
     let db_dir = TempDir::new("db");
     let mut store = Store::open(&db_dir.path().join("graph.db")).expect("open store");
     let rust = RustLanguage::new().expect("query compiles");
-    let report = index(root, &mut store, &rust).expect("index");
+    let report = index(root, &mut store).expect("index");
     (db_dir, store, report)
 }
 

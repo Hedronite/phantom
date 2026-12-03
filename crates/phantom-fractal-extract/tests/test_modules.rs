@@ -1,3 +1,4 @@
+#![allow(unused_variables, dead_code, unused_imports)]
 //! `Graph.test_modules`: every module whose declaration has `cfg_test`, and
 //! every module below one (SPEC-w5 G1a).
 
