@@ -289,7 +289,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn interface_property_call_signatures_are_methods() {
         let lang = TsLanguage::new();
         let out = lang
