@@ -153,16 +153,21 @@ fn is_stringish(kind: &str) -> bool {
     matches!(kind, "string" | "string_fragment" | "template_string")
 }
 
-fn call_should_short_circuit(func: Node<'_>, src: &[u8]) -> bool {
-    let text = node_text(func, src);
-    is_computed_access(func.kind()) || is_banned_call_text(&text) || optional_chain_in_call(&text)
-}
-
 fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(func) = node.child_by_field_name("function") else {
         return;
     };
-    if call_should_short_circuit(func, src) {
+    let short_circuit = if is_computed_access(func.kind()) {
+        true
+    } else {
+        let text = node_text(func, src);
+        if is_banned_call_text(&text) || optional_chain_in_call(&text) {
+            true
+        } else {
+            false
+        }
+    };
+    if short_circuit {
         push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
         return;
     }
@@ -249,7 +254,11 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     let text = node_text(ctor, src);
-    if is_computed_access(ctor.kind()) || is_banned_call_text(&text) {
+    if is_computed_access(ctor.kind()) {
+        push_call_ref(node, text, RefKind::Call, out);
+        return;
+    }
+    if is_banned_call_text(&text) {
         push_call_ref(node, text, RefKind::Call, out);
         return;
     }
@@ -257,7 +266,10 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
 }
 
 fn is_banned_call_text(text: &str) -> bool {
-    is_bracket_indexed(text) || is_banned_identifier(text)
+    if is_bracket_indexed(text) {
+        return true;
+    }
+    is_banned_identifier(text)
 }
 
 fn is_computed_access(kind: &str) -> bool {
@@ -269,7 +281,10 @@ fn is_bracket_indexed(text: &str) -> bool {
 }
 
 fn is_banned_identifier(text: &str) -> bool {
-    is_eval_identifier(text) || is_function_constructor(text)
+    if is_eval_identifier(text) {
+        return true;
+    }
+    is_function_constructor(text)
 }
 
 fn is_eval_identifier(text: &str) -> bool {

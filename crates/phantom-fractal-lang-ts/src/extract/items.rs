@@ -181,9 +181,9 @@ fn collect_interface_members(
             }
             "property_signature" => {
                 let mut cursor = member.walk();
-                let callable = member.named_children(&mut cursor).any(|child| {
-                    matches!(child.kind(), "call_signature" | "method_signature")
-                });
+                let callable = member
+                    .named_children(&mut cursor)
+                    .any(|child| matches!(child.kind(), "call_signature" | "method_signature"));
                 if !callable {
                     continue;
                 }
@@ -316,10 +316,11 @@ mod tests {
         assert!(out.methods.iter().all(|m| m.owner == "Registry"));
         assert!(out.methods.iter().any(|m| m.name == "register"));
         assert!(out.methods.iter().any(|m| m.name == "step"));
-        assert!(!out
-            .items
-            .iter()
-            .any(|i| i.name == "register" || i.name == "step"));
+        assert!(
+            !out.items
+                .iter()
+                .any(|i| i.name == "register" || i.name == "step")
+        );
     }
 
     #[test]

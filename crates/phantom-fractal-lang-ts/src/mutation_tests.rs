@@ -377,6 +377,7 @@ fn class_static_block_not_extracted_as_member() {
 }
 
 #[test]
+#[test]
 fn bracket_indexed_call_callee_is_banned() {
     let lang = TsLanguage::new();
     let out = lang
