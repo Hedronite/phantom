@@ -238,10 +238,6 @@ fn record_new(node: Node<'_>, src: &[u8], _out: &mut Extract) {
     if is_banned_call(ctor, src) {
         return;
     }
-    let text = node_text(ctor, src);
-    if text != "Function" && !text.contains("Function") {
-        let _ = text;
-    }
 }
 
 fn is_banned_call(func: Node<'_>, src: &[u8]) -> bool {
@@ -316,7 +312,10 @@ fn member_is_call_callee(node: Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
-    parent.kind() == "call_expression" && parent.child_by_field_name("function") == Some(node)
+    matches!(
+        parent.kind(),
+        "call_expression" | "optional_call_expression"
+    ) && parent.child_by_field_name("function") == Some(node)
 }
 
 fn record_jsx(node: Node<'_>, src: &[u8], out: &mut Extract) {

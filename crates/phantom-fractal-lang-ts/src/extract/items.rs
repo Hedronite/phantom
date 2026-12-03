@@ -276,6 +276,33 @@ mod tests {
     }
 
     #[test]
+    fn iife_does_not_record_class_inside_expression_statement() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "(() => { class Hidden {} })();
+",
+            )
+            .unwrap();
+        assert!(!out.items.iter().any(|i| i.name == "Hidden"));
+    }
+
+    #[test]
+    fn namespace_declaration_records_mod_decl() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "declare module Pack { export function g() {} }
+",
+            )
+            .unwrap();
+        assert!(out.mod_decls.iter().any(|m| m.name == "Pack"));
+        assert!(out.items.iter().any(|i| i.name == "g"));
+    }
+
+    #[test]
     fn export_statement_unpacks_interface() {
         let lang = TsLanguage::new();
         let out = lang

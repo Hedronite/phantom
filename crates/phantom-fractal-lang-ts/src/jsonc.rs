@@ -273,6 +273,37 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn double_quoted_trailing_backslash_is_unterminated() {
+        assert_eq!(strip_jsonc("\"a\\"), Err(JsoncError::UnterminatedString));
+    }
+
+    #[test]
+    fn single_quoted_trailing_backslash_is_unterminated() {
+        assert_eq!(strip_jsonc("'a\\"), Err(JsoncError::UnterminatedString));
+    }
+
+    #[test]
+    fn single_quoted_escape_pushes_following_byte_exactly() {
+        assert_eq!(strip_jsonc(r"'a\nb'").unwrap(), r"'a\nb'");
+        assert_eq!(strip_jsonc(r"'x\\y'").unwrap(), r"'x\\y'");
+    }
+
+    #[test]
+    fn block_comment_ending_in_star_is_unterminated() {
+        assert_eq!(strip_jsonc("/*x*"), Err(JsoncError::UnterminatedComment));
+    }
+
+    #[test]
+    fn block_comment_inner_slash_not_terminator() {
+        assert_eq!(strip_jsonc("{\"a\":1/* / */}").unwrap(), "{\"a\":1}");
+    }
+
+    #[test]
+    fn trailing_comma_then_only_whitespace_to_eof() {
+        assert_eq!(strip_jsonc("1,  ").unwrap(), "1,  ");
+        assert_eq!(strip_jsonc("[1,\n").unwrap(), "[1,\n");
+    }
     fn object_trailing_comma_before_close_brace() {
         let raw = "{ \"n\" : 1 ,\n\t  }";
         let stripped = strip_jsonc(raw).unwrap();
