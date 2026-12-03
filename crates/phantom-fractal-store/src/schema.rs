@@ -455,19 +455,23 @@ pub(crate) fn migrate_v5_to_v6(conn: &mut Connection) -> Result<(), StoreError> 
     #[cfg(test)]
     crate::open_trace::record("migrate_v5_to_v6");
     let tx = conn.transaction()?;
-    if !column_exists(&tx, "packages", "workspace_private")? {
-        tx.execute_batch("ALTER TABLE packages ADD COLUMN workspace_private INTEGER;")?;
-    }
+    ensure_workspace_private_column(&tx)?;
     stamp_version(&tx, SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
 }
 
-fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool, rusqlite::Error> {
-    let mut statement = conn.prepare(&format!(
-        "SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1 LIMIT 1"
-    ))?;
+fn packages_has_column(conn: &Connection, column: &str) -> Result<bool, rusqlite::Error> {
+    let mut statement =
+        conn.prepare("SELECT 1 FROM pragma_table_info('packages') WHERE name = ?1 LIMIT 1")?;
     statement.exists([column])
+}
+
+fn ensure_workspace_private_column(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+    if !packages_has_column(tx, "workspace_private")? {
+        tx.execute_batch("ALTER TABLE packages ADD COLUMN workspace_private INTEGER;")?;
+    }
+    Ok(())
 }
 
 /// One migration step: the highest stamp it applies to, and the move.

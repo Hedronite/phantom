@@ -110,20 +110,22 @@ fn shell_word(word: &str) -> Cow<'_, str> {
     }
 }
 
+const TS_EXTS: &[&str] = &["ts", "tsx", "mts", "cts"];
+
 /// The language whose spelling the names of `file`'s symbols print in:
 /// Go's for a `.go` file, and the stored `::` for every other.
 fn lang_of(file: &str) -> &'static str {
     if file.ends_with(".go") {
-        "go"
-    } else if file.ends_with(".tsx")
-        || file.ends_with(".mts")
-        || file.ends_with(".cts")
-        || file.ends_with(".ts")
-    {
-        "ts"
-    } else {
-        "rust"
+        return "go";
     }
+    if Path::new(file)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| TS_EXTS.contains(&ext))
+    {
+        return "ts";
+    }
+    "rust"
 }
 
 /// Qualified names for every stored symbol, built from the resolver input.

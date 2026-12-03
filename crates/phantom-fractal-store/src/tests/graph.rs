@@ -901,6 +901,14 @@ impl phantom_fractal_lang::Language for GoFixtureLang {
     ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
         Ok(self.entries.get(source).cloned().unwrap_or_default())
     }
+
+    fn extract_path(
+        &self,
+        _path: &str,
+        source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        self.extract(source)
+    }
 }
 
 pub(super) fn go_item(
@@ -1977,4 +1985,98 @@ fn inbound_and_region_placed_macro_arg_edges() {
             .expect("empty"),
         0
     );
+}
+
+#[derive(Default)]
+struct PathRecordingLang {
+    last_path: std::cell::RefCell<String>,
+}
+
+impl phantom_fractal_lang::Language for PathRecordingLang {
+    fn name(&self) -> &'static str {
+        "record"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["ts"]
+    }
+    fn extract(
+        &self,
+        _source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        Ok(phantom_fractal_lang::Extract::default())
+    }
+    fn extract_path(
+        &self,
+        path: &str,
+        _source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        *self.last_path.borrow_mut() = path.to_owned();
+        Ok(phantom_fractal_lang::Extract::default())
+    }
+}
+
+#[test]
+fn put_source_forwards_path_to_extract_path() {
+    let db = TempDb::new("put-path");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let lang = PathRecordingLang::default();
+    store
+        .put_source("src/foo.tsx", "export {}", 0, &lang)
+        .expect("put");
+    assert_eq!(lang.last_path.borrow().as_str(), "src/foo.tsx");
+}
+
+#[test]
+fn symbols_matching_display_rewrites_typescript_dots() {
+    use phantom_fractal_lang::{Extract, Item, ItemKind, Visibility};
+
+    let db = TempDb::new("ts-display");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    struct TsLang(Extract);
+    impl phantom_fractal_lang::Language for TsLang {
+        fn name(&self) -> &'static str {
+            "ts"
+        }
+        fn extensions(&self) -> &'static [&'static str] {
+            &["ts"]
+        }
+        fn extract(
+            &self,
+            source: &str,
+        ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+            self.extract_path("pkg/foo.ts", source)
+        }
+        fn extract_path(
+            &self,
+            _path: &str,
+            _source: &str,
+        ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+            Ok(self.0.clone())
+        }
+    }
+    let lang = TsLang(Extract {
+        items: vec![Item {
+            kind: ItemKind::Function,
+            name: "method".to_owned(),
+            visibility: Visibility::Public,
+            start_line: 2,
+            end_line: 2,
+            signature: String::new(),
+            doc_summary: None,
+            is_test: false,
+        }],
+        item_scopes: vec![String::new()],
+        item_owners: vec![Some("Class".to_owned())],
+        ..Extract::default()
+    });
+    store
+        .put_source("pkg/foo.ts", "class C {}", 0, &lang)
+        .expect("put");
+    let hits = store
+        .symbols_matching("pkg/foo.ts::Class.method")
+        .expect("display query");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].qual_name, "Class::method");
 }

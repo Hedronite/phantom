@@ -92,6 +92,22 @@ fn external_users_possible_needs_pub_in_a_lib() {
 }
 
 #[test]
+fn workspace_private_suppresses_external_users() {
+    for (flag, applies) in [(Some(true), false), (Some(false), true), (None, true)] {
+        let mut g = target();
+        g.facts_mut(1).visibility = "public".to_owned();
+        g.facts_mut(1).target_kind = Some("lib".to_owned());
+        g.facts_mut(1).package_workspace_private = flag;
+        let want: &[(CompletenessReason, Option<u64>)] = if applies {
+            &[(ExternalUsersPossible, None)]
+        } else {
+            &[]
+        };
+        assert_eq!(reasons(&g), want, "flag={flag:?}");
+    }
+}
+
+#[test]
 fn every_reason_at_once_keeps_the_fixed_order() {
     let mut g = target();
     g.facts_mut(1).kind = "method".to_owned();

@@ -866,15 +866,16 @@ impl crate::Store {
             return Ok(Vec::new());
         }
         let go_name = parse_qual_input("go", name);
+        let ts_name = parse_qual_input("ts", name);
         let mut statement = self.conn.prepare(
             "SELECT s.id, s.kind, COALESCE(m.path, ''), s.qual_name, f.path, s.start_line
              FROM symbols s
              JOIN files f ON f.id = s.file_id
              LEFT JOIN modules m ON m.id = s.module_id
-             WHERE f.path = ?1 AND (s.qual_name = ?2 OR (f.lang = 'go' AND s.qual_name = ?3))
+             WHERE f.path = ?1 AND (s.qual_name = ?2 OR (f.lang = 'go' AND s.qual_name = ?3) OR (f.lang = 'ts' AND s.qual_name = ?4))
              ORDER BY s.qual_name, f.path, s.id",
         )?;
-        let queried = statement.query([file, name, go_name.as_str()]);
+        let queried = statement.query([file, name, go_name.as_str(), ts_name.as_str()]);
         #[cfg(test)]
         let queried = crate::fault::tick(queried);
         let mut rows = queried?;
@@ -1101,6 +1102,19 @@ fn insert_targets(
     Ok(target_ids)
 }
 
+const PKG_TS_EXTS: &[&str] = &["ts", "tsx", "mts", "cts"];
+
+fn go_target_root(target_root: &str) -> bool {
+    target_root.ends_with(".go")
+}
+
+fn typescript_target_root(target_root: &str) -> bool {
+    std::path::Path::new(target_root)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| PKG_TS_EXTS.contains(&ext))
+}
+
 fn resolve_package_id(
     package_ids: &PackageIndex,
     package_name: &str,
@@ -1113,11 +1127,8 @@ fn resolve_package_id(
     if entries.len() == 1 {
         return Ok(entries[0].1);
     }
-    let want_go = target_root.ends_with(".go");
-    let want_ts = target_root.ends_with(".ts")
-        || target_root.ends_with(".tsx")
-        || target_root.ends_with(".mts")
-        || target_root.ends_with(".cts");
+    let want_go = go_target_root(target_root);
+    let want_ts = typescript_target_root(target_root);
     entries
         .iter()
         .max_by_key(|(manifest, _)| manifest_match_score(manifest, target_root, want_go, want_ts))

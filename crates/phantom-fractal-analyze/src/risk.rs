@@ -229,17 +229,31 @@ fn eval_call_reason(
     })
 }
 
+fn typescript_target_reason(
+    reason: CompletenessReason,
+    inputs: &ReasonInputs,
+) -> Option<Option<u64>> {
+    match reason {
+        CompletenessReason::TypeScriptDynamicImport => {
+            Some(inputs.ts_dynamic_import.then_some(None))
+        }
+        CompletenessReason::TypeScriptAmbientTarget => Some(inputs.ts_ambient.then_some(None)),
+        _ => None,
+    }
+}
+
 fn eval_target_reason(
     reason: CompletenessReason,
     inputs: &ReasonInputs,
 ) -> Option<Option<Option<u64>>> {
+    if let Some(inner) = typescript_target_reason(reason, inputs) {
+        return Some(inner);
+    }
     Some(match reason {
         CompletenessReason::InterfaceDispatch => inputs.interface_dispatch.then_some(None),
         CompletenessReason::ExternalUsersPossible => inputs.external_users.then_some(None),
         CompletenessReason::ParseSkippedFiles => skipped_count(inputs.skipped),
         CompletenessReason::BuildExcluded => inputs.build_excluded.filter(|&n| n > 0).map(Some),
-        CompletenessReason::TypeScriptDynamicImport => inputs.ts_dynamic_import.then_some(None),
-        CompletenessReason::TypeScriptAmbientTarget => inputs.ts_ambient.then_some(None),
         _ => return None,
     })
 }

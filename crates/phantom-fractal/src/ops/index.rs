@@ -339,3 +339,25 @@ fn resolve(path: &Path) -> PathBuf {
     }
     path
 }
+
+#[cfg(test)]
+mod index_gate_tests {
+    use super::*;
+    use crate::ops::envelope;
+    use phantom_fractal_git::Window;
+
+    #[test]
+    fn index_rejects_out_of_range_cochange_window() {
+        let request = IndexRequest {
+            path: PathBuf::from("."),
+            window: Window {
+                days: 0,
+                max_commits: 1,
+            },
+        };
+        let (json, code) = envelope(index(&request));
+        assert_ne!(code, 0);
+        let text = json.expect("usage failure is json");
+        assert!(text.contains("cochange_days"), "{text}");
+    }
+}

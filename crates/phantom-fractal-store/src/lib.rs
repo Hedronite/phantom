@@ -353,9 +353,10 @@ impl Store {
     /// returned to the caller.
     fn extract_or_skip(
         language: &impl Language,
+        path: &str,
         source: &str,
     ) -> Result<(phantom_fractal_lang::Extract, bool), StoreError> {
-        match language.extract(source) {
+        match language.extract_path(path, source) {
             Ok(extract) => Ok((extract, false)),
             Err(ExtractError::ScanBudgetExceeded) => {
                 Ok((phantom_fractal_lang::Extract::default(), true))
@@ -376,7 +377,7 @@ impl Store {
         mtime_ns: i64,
         language: &impl Language,
     ) -> Result<(), StoreError> {
-        let (extract, budget_skip) = Self::extract_or_skip(language, source)?;
+        let (extract, budget_skip) = Self::extract_or_skip(language, path, source)?;
         // Count before replacing rows: a kill between the two leaves an
         // over-count, never a skipped file with no skip recorded.
         self.add_source_skipped(u64::from(budget_skip))?;
