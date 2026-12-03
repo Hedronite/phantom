@@ -34,6 +34,29 @@ fn a_private_function_with_nothing_unseen_is_exact() {
 }
 
 #[test]
+fn typescript_ambient_js_and_dynamic_import_reasons() {
+    use CompletenessReason::{TypeScriptAmbientTarget, TypeScriptDynamicImport};
+
+    let mut g = target();
+    g.facts_mut(1).file = "src/types.d.ts".to_owned();
+    assert_eq!(reasons(&g), [(TypeScriptAmbientTarget, None)]);
+    g.facts_mut(1).file = "src/legacy.js".to_owned();
+    assert_eq!(reasons(&g), [(TypeScriptAmbientTarget, None)]);
+
+    let mut dyn_graph = Graph::new();
+    let callee = dyn_graph.function(1, "t");
+    dyn_graph.facts_mut(callee).file = "src/app.ts".to_owned();
+    let caller = dyn_graph.function(2, "caller");
+    dyn_graph.facts_mut(caller).file = "src/app.ts".to_owned();
+    dyn_graph.call_with(caller, callee, 0.5, "inexact");
+    assert_eq!(reasons(&dyn_graph), [(TypeScriptDynamicImport, None)]);
+
+    let mut tsx = target();
+    tsx.facts_mut(1).file = "src/App.tsx".to_owned();
+    assert_eq!(reasons(&tsx), []);
+}
+
+#[test]
 fn unresolved_refs_and_macro_boundary_count_refs_named_like_the_target() {
     let mut g = target();
     g.unresolved.insert("t".to_owned(), 0);

@@ -898,6 +898,75 @@ func Loose() {}
     }
 
     #[test]
+    fn ts_driver_graph_ids_and_method_owners() {
+        let driver = TsDriver::new();
+        assert!(driver
+            .method_owners(&ResolveInput::default())
+            .is_none());
+        let manifests = vec![ManifestFile {
+            path: "apps/a/package.json".to_owned(),
+            text: r#"{"name":"@scope/a","private":false}"#.to_owned(),
+        }];
+        let files = vec![
+            SourceFileExtract {
+                path: "apps/a/one.ts".to_owned(),
+                extract: phantom_fractal_lang::Extract::default(),
+            },
+            SourceFileExtract {
+                path: "apps/a/two.ts".to_owned(),
+                extract: phantom_fractal_lang::Extract::default(),
+            },
+        ];
+        let g = driver.build_graph(&manifests, &files);
+        assert_eq!(g.modules.len(), 2);
+        assert_eq!(g.modules[0].id, 1);
+        assert_eq!(g.modules[1].id, 2);
+        assert_eq!(g.modules[0].target, 1);
+        assert_eq!(g.modules[0].path, "apps/a/one.ts");
+        let two_pkg = driver.build_graph(
+            &[
+                ManifestFile {
+                    path: "apps/a/package.json".to_owned(),
+                    text: r#"{"name":"a"}"#.into(),
+                },
+                ManifestFile {
+                    path: "apps/b/package.json".to_owned(),
+                    text: r#"{"name":"b"}"#.into(),
+                },
+            ],
+            &[
+                SourceFileExtract {
+                    path: "apps/a/x.ts".to_owned(),
+                    extract: phantom_fractal_lang::Extract::default(),
+                },
+                SourceFileExtract {
+                    path: "apps/b/y.ts".to_owned(),
+                    extract: phantom_fractal_lang::Extract::default(),
+                },
+            ],
+        );
+        assert_eq!(two_pkg.targets.len(), 2);
+        assert_eq!(two_pkg.modules[1].id, 2);
+        assert_eq!(two_pkg.modules[1].target, 2);
+        assert_eq!(
+            driver.manifest_names(),
+            &["package.json", "tsconfig.json", "tsconfig.build.json"]
+        );
+        assert!(!driver.prune_rule()(std::path::Path::new("/tmp"), "src", 0));
+        assert_eq!(
+            target_for_ts_file(
+                "apps/a/x.ts",
+                &[
+                    ("apps/a".to_owned(), 2),
+                    ("apps".to_owned(), 1),
+                ],
+                0,
+            ),
+            2
+        );
+    }
+
+    #[test]
     fn go_missing_package_clause_prefilter_skipped() {
         let go = GoDriver::new();
         let man = vec![ManifestFile {

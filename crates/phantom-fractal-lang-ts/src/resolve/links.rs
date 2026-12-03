@@ -47,3 +47,241 @@ fn resolve_import_target(input: &ResolveInput, idx: &TsIndex<'_>, u: &UseBinding
     }
     Node::Module(u.module.unwrap_or(0))
 }
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use phantom_fractal_lang::{Module, Target, TargetKind};
+
+    #[test]
+    fn dynamic_import_has_zero_confidence() {
+        let input = ResolveInput {
+            targets: vec![Target {
+                id: 1,
+                package: "p".into(),
+                name: "p".into(),
+                kind: TargetKind::Lib,
+                root: "a.ts".into(),
+            }],
+            modules: vec![Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "a.ts".into(),
+                file: "a.ts".into(),
+                scope: String::new(),
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                path: "./pkg(${id})".into(),
+                alias: None,
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut links = Vec::new();
+        collect_import_links(&input, &idx, &mut links);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].confidence, 0.0);
+    }
+
+    #[test]
+    fn paren_only_import_has_zero_confidence() {
+        let input = ResolveInput {
+            modules: vec![Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "a.ts".into(),
+                file: "a.ts".into(),
+                scope: String::new(),
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                path: "./x(y)".into(),
+                alias: None,
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut links = Vec::new();
+        collect_import_links(&input, &idx, &mut links);
+        assert_eq!(links[0].confidence, 0.0);
+    }
+
+    #[test]
+    fn resolves_target_by_symbol_file_path() {
+        use phantom_fractal_lang::{Symbol, SymbolKind};
+        let input = ResolveInput {
+            modules: vec![Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "a.ts".into(),
+                file: "a.ts".into(),
+                scope: String::new(),
+            }],
+            symbols: vec![Symbol {
+                id: 9,
+                kind: SymbolKind::Function,
+                name: "fn".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "peer.ts".into(),
+                signature: None,
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                path: "peer.ts".into(),
+                alias: None,
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut links = Vec::new();
+        collect_import_links(&input, &idx, &mut links);
+        assert_eq!(links[0].target, Node::Symbol(9));
+    }
+
+    #[test]
+    fn resolves_target_by_symbol_name_only() {
+        use phantom_fractal_lang::{Symbol, SymbolKind};
+        let input = ResolveInput {
+            modules: vec![Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "a.ts".into(),
+                file: "a.ts".into(),
+                scope: String::new(),
+            }],
+            symbols: vec![Symbol {
+                id: 9,
+                kind: SymbolKind::Function,
+                name: "peer.ts".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "other.ts".into(),
+                signature: None,
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                path: "peer.ts".into(),
+                alias: None,
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut links = Vec::new();
+        collect_import_links(&input, &idx, &mut links);
+        assert_eq!(links[0].target, Node::Symbol(9));
+    }
+
+    #[test]
+    fn resolves_target_by_symbol_name() {
+        use phantom_fractal_lang::{Symbol, SymbolKind};
+        let input = ResolveInput {
+            targets: vec![Target {
+                id: 1,
+                package: "p".into(),
+                name: "p".into(),
+                kind: TargetKind::Lib,
+                root: "a.ts".into(),
+            }],
+            modules: vec![Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "a.ts".into(),
+                file: "a.ts".into(),
+                scope: String::new(),
+            }],
+            symbols: vec![Symbol {
+                id: 9,
+                kind: SymbolKind::Function,
+                name: "dep.ts".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "dep.ts".into(),
+                signature: None,
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                path: "dep.ts".into(),
+                alias: None,
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut links = Vec::new();
+        collect_import_links(&input, &idx, &mut links);
+        assert_eq!(links[0].target, Node::Symbol(9));
+    }
+
+    #[test]
+    fn resolves_target_by_module_file() {
+        let input = ResolveInput {
+            modules: vec![
+                Module {
+                    id: 1,
+                    target: 1,
+                    parent: None,
+                    path: "a.ts".into(),
+                    file: "a.ts".into(),
+                    scope: String::new(),
+                },
+                Module {
+                    id: 2,
+                    target: 1,
+                    parent: None,
+                    path: "peer.ts".into(),
+                    file: "peer.ts".into(),
+                    scope: String::new(),
+                },
+            ],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                path: "peer.ts".into(),
+                alias: None,
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut links = Vec::new();
+        collect_import_links(&input, &idx, &mut links);
+        assert_eq!(links[0].target, Node::Module(2));
+    }
+}

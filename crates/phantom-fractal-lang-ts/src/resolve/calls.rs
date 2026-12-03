@@ -1,6 +1,8 @@
-use phantom_fractal_lang::{CallRef, Edge, Id, Reason, RefKind, ResolveCounts, ResolveInput, SymbolKind};
+use phantom_fractal_lang::{
+    CallRef, Edge, Id, Reason, RefKind, ResolveCounts, ResolveInput, SymbolKind,
+};
 
-use super::bans::{call_confidence, should_skip_call, TS_BUILTINS};
+use super::bans::{TS_BUILTINS, call_confidence, should_skip_call};
 use super::context::TsIndex;
 use super::{push_edge, unique_callable};
 
@@ -141,7 +143,7 @@ fn dispatch_callable(
     edges: &mut Vec<Edge>,
     counts: &mut ResolveCounts,
 ) {
-    if call_ref.kind == RefKind::MethodCall && TS_BUILTINS.iter().any(|&b| b == name) {
+    if call_ref.kind == RefKind::MethodCall && TS_BUILTINS.contains(&name) {
         counts.unresolved += 1;
         return;
     }
@@ -217,26 +219,51 @@ fn ambiguous_method(input: &ResolveInput, module: Id, name: &str, call_ref: &Cal
 #[cfg(test)]
 mod call_tests {
     use super::*;
-    use phantom_fractal_lang::{Module, Symbol, SymbolKind, Target, TargetKind};
+    use phantom_fractal_lang::{
+        CallRef, Id, Module, RefKind, Symbol, SymbolKind, Target, TargetKind,
+    };
+
+    fn lib_target() -> Target {
+        Target {
+            id: 1,
+            package: "p".into(),
+            name: "p".into(),
+            kind: TargetKind::Lib,
+            root: "a.ts".into(),
+        }
+    }
+
+    fn module_a() -> Module {
+        Module {
+            id: 1,
+            target: 1,
+            parent: None,
+            path: "a.ts".into(),
+            file: "a.ts".into(),
+            scope: String::new(),
+        }
+    }
+
+    fn call_ref(id: Id, from: Option<Id>, kind: RefKind, text: &str) -> CallRef {
+        CallRef {
+            id,
+            from,
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            kind,
+            text: text.into(),
+            receiver: None,
+            receiver_type: None,
+            shadowed: false,
+        }
+    }
 
     #[test]
     fn unique_method_single_hit() {
         let input = ResolveInput {
-            targets: vec![Target {
-                id: 1,
-                package: "p".into(),
-                name: "p".into(),
-                kind: TargetKind::Lib,
-                root: "a.ts".into(),
-            }],
-            modules: vec![Module {
-                id: 1,
-                target: 1,
-                parent: None,
-                path: "a.ts".into(),
-                file: "a.ts".into(),
-                scope: String::new(),
-            }],
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
             symbols: vec![Symbol {
                 id: 2,
                 kind: SymbolKind::Method,
@@ -255,5 +282,634 @@ mod call_tests {
         };
         let idx = TsIndex::build(&input);
         assert!(unique_method(&idx, 1, "m").is_some());
+    }
+
+    #[test]
+    fn resolve_skips_prefetch_and_counts() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            refs: vec![
+                call_ref(1, Some(1), RefKind::ValueRef, "x"),
+                call_ref(2, Some(1), RefKind::Call, "import"),
+                call_ref(3, Some(1), RefKind::Call, "jsx-error"),
+            ],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let (_, counts) = resolve_calls(&input, &idx);
+        assert_eq!(counts.unresolved, 2);
+        assert_eq!(counts.edges, 0);
+    }
+
+    #[test]
+    fn resolve_missing_source_and_module() {
+        let mut no_src = call_ref(1, None, RefKind::Call, "f");
+        no_src.module = Some(1);
+        let mut no_mod = call_ref(2, Some(1), RefKind::Call, "f");
+        no_mod.module = None;
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            refs: vec![no_src, no_mod],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let (_, counts) = resolve_calls(&input, &idx);
+        assert_eq!(counts.no_source, 1);
+        assert_eq!(counts.unresolved, 1);
+    }
+
+    #[test]
+    fn resolve_low_confidence_method_call() {
+        let mut m = call_ref(1, Some(2), RefKind::MethodCall, "arr.map");
+        m.receiver_type = Some("any".into());
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![Symbol {
+                id: 2,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            }],
+            refs: vec![m],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let (_, counts) = resolve_calls(&input, &idx);
+        assert_eq!(counts.method_calls, 1);
+        assert_eq!(counts.unresolved, 1);
+    }
+
+    #[test]
+    fn resolve_super_class_and_callable_edges() {
+        let symbols = vec![
+            Symbol {
+                id: 2,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("Base".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 3,
+                kind: SymbolKind::Class,
+                name: "Svc".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 4,
+                kind: SymbolKind::Function,
+                name: "helper".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 5,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ];
+        let mut super_call = call_ref(1, Some(5), RefKind::MethodCall, "super.m");
+        super_call.receiver_type = Some("Base".into());
+        let refs = vec![
+            super_call,
+            call_ref(2, Some(5), RefKind::Call, "Svc"),
+            call_ref(3, Some(5), RefKind::Call, "helper"),
+        ];
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols,
+            refs,
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let (edges, counts) = resolve_calls(&input, &idx);
+        assert_eq!(counts.edges, 3);
+        assert_eq!(edges.len(), 3);
+    }
+
+    #[test]
+    fn resolve_builtin_and_ambiguous_methods_unresolved() {
+        let symbols = vec![
+            Symbol {
+                id: 2,
+                kind: SymbolKind::Method,
+                name: "map".into(),
+                owner: Some("A".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 3,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("A".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 4,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("B".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 5,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ];
+        let twin = call_ref(2, Some(5), RefKind::MethodCall, "this.m");
+        let refs = vec![
+            call_ref(1, Some(5), RefKind::MethodCall, "items.map"),
+            twin.clone(),
+        ];
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols,
+            refs,
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let (edges, counts) = resolve_calls(&input, &idx);
+        assert!(edges.is_empty());
+        assert_eq!(counts.unresolved, 2);
+        assert!(unique_class(&idx, 1, "Svc").is_none());
+        assert!(ambiguous_method(&input, 1, "m", &twin));
+    }
+
+    #[test]
+    fn dispatch_helpers_directly() {
+        let cr = call_ref(1, Some(5), RefKind::Call, "import");
+        let mut counts = ResolveCounts::default();
+        assert!(prefetch_skip(&cr, &mut counts));
+        assert_eq!(counts.unresolved, 1);
+        counts = ResolveCounts::default();
+        let vr = call_ref(2, Some(5), RefKind::ValueRef, "x");
+        assert!(prefetch_skip(&vr, &mut counts));
+        assert_eq!(counts.unresolved, 0);
+        counts = ResolveCounts::default();
+        assert!(call_sources(&call_ref(3, None, RefKind::Call, "f"), &mut counts).is_none());
+        assert_eq!(counts.no_source, 1);
+        counts = ResolveCounts::default();
+        assert!(low_confidence(
+            &call_ref(4, Some(5), RefKind::MethodCall, "a.map"),
+            &mut counts
+        ));
+        assert_eq!(counts.method_calls, 1);
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![
+                Symbol {
+                    id: 2,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 3,
+                    kind: SymbolKind::Class,
+                    name: "Svc".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mut edges = Vec::new();
+        counts = ResolveCounts::default();
+        let mut super_call = call_ref(5, Some(3), RefKind::MethodCall, "super.m");
+        super_call.receiver_type = Some("Base".into());
+        assert!(dispatch_super(
+            &super_call,
+            &idx,
+            1,
+            3,
+            "m",
+            &mut edges,
+            &mut counts
+        ));
+        assert_eq!(counts.edges, 1);
+        let non_super = call_ref(6, Some(3), RefKind::Call, "f");
+        assert!(!dispatch_super(
+            &non_super,
+            &idx,
+            1,
+            3,
+            "f",
+            &mut edges,
+            &mut counts
+        ));
+        counts = ResolveCounts::default();
+        edges.clear();
+        assert!(dispatch_class_ctor(
+            &call_ref(7, Some(3), RefKind::Call, "Svc"),
+            &idx,
+            1,
+            3,
+            "Svc",
+            &mut edges,
+            &mut counts
+        ));
+        assert!(!dispatch_class_ctor(
+            &non_super,
+            &idx,
+            1,
+            3,
+            "f",
+            &mut edges,
+            &mut counts
+        ));
+        let mut shadowed_call = call_ref(8, Some(3), RefKind::Call, "g");
+        shadowed_call.shadowed = true;
+        assert!(ambiguous_method(&input, 1, "m", &shadowed_call));
+        assert!(!ambiguous_method(
+            &input,
+            1,
+            "m",
+            &call_ref(9, Some(3), RefKind::Call, "g")
+        ));
+        counts = ResolveCounts::default();
+        edges.clear();
+        assert!(dispatch_super(
+            &call_ref(10, Some(3), RefKind::MethodCall, "super.ghost"),
+            &idx,
+            1,
+            3,
+            "ghost",
+            &mut edges,
+            &mut counts
+        ));
+        assert_eq!(counts.unresolved, 1);
+        assert_eq!(counts.edges, 0);
+    }
+
+    #[test]
+    fn unique_method_rejects_non_method_and_extra_counts() {
+        let symbols = vec![
+            Symbol {
+                id: 2,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 3,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ];
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols,
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        assert!(unique_method(&idx, 1, "m").is_none());
+        let twin_symbols = vec![
+            Symbol {
+                id: 4,
+                kind: SymbolKind::Method,
+                name: "x".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 5,
+                kind: SymbolKind::Method,
+                name: "x".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 6,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ];
+        let mut twin_call = call_ref(1, Some(6), RefKind::MethodCall, "this.x");
+        twin_call.receiver_type = Some("T".into());
+        let refs = vec![twin_call];
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: twin_symbols,
+            refs,
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let (_, counts) = resolve_calls(&input, &idx);
+        assert_eq!(counts.unresolved, 1);
+        let builtin_input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![Symbol {
+                id: 6,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            }],
+            refs: vec![{
+                let mut m = call_ref(2, Some(6), RefKind::MethodCall, "xs.map");
+                m.receiver_type = Some("number[]".into());
+                m
+            }],
+            ..ResolveInput::default()
+        };
+        let (_, counts) = resolve_calls(&builtin_input, &TsIndex::build(&builtin_input));
+        assert_eq!(counts.unresolved, 1);
+        let solo = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![Symbol {
+                id: 2,
+                kind: SymbolKind::Method,
+                name: "solo".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            }],
+            ..ResolveInput::default()
+        };
+        assert!(!ambiguous_method(
+            &solo,
+            1,
+            "solo",
+            &call_ref(1, Some(1), RefKind::MethodCall, "this.solo")
+        ));
+        let mut shadow_call = call_ref(2, Some(1), RefKind::Call, "g");
+        shadow_call.shadowed = true;
+        assert!(ambiguous_method(&solo, 1, "solo", &shadow_call));
+        let missing = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![Symbol {
+                id: 6,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            }],
+            refs: vec![call_ref(3, Some(6), RefKind::Call, "missingFn")],
+            ..ResolveInput::default()
+        };
+        let (_, counts) = resolve_calls(&missing, &TsIndex::build(&missing));
+        assert_eq!(counts.unresolved, 1);
+        assert_eq!(counts.edges, 0);
+        let builtin_kill = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![
+                Symbol {
+                    id: 2,
+                    kind: SymbolKind::Function,
+                    name: "map".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 6,
+                    kind: SymbolKind::Function,
+                    name: "caller".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
+            refs: vec![call_ref(4, Some(6), RefKind::Call, "items.map")],
+            ..ResolveInput::default()
+        };
+        let (edges, counts) = resolve_calls(&builtin_kill, &TsIndex::build(&builtin_kill));
+        assert_eq!(counts.edges, 1);
+        assert_eq!(edges.len(), 1);
+        let mut builtin_method = call_ref(5, Some(6), RefKind::MethodCall, "xs.map");
+        builtin_method.receiver_type = Some("Rows".into());
+        let builtin_input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![Symbol {
+                id: 6,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            }],
+            refs: vec![builtin_method],
+            ..ResolveInput::default()
+        };
+        let (edges, counts) = resolve_calls(&builtin_input, &TsIndex::build(&builtin_input));
+        assert!(edges.is_empty());
+        assert_eq!(counts.unresolved, 1);
+        let other_mod = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![
+                module_a(),
+                Module {
+                    id: 2,
+                    target: 1,
+                    parent: None,
+                    path: "b.ts".into(),
+                    file: "b.ts".into(),
+                    scope: String::new(),
+                },
+            ],
+            symbols: vec![
+                Symbol {
+                    id: 2,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 3,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(2),
+                    file: "b.ts".into(),
+                    signature: None,
+                },
+            ],
+            ..ResolveInput::default()
+        };
+        assert!(!ambiguous_method(
+            &other_mod,
+            1,
+            "m",
+            &call_ref(1, Some(1), RefKind::MethodCall, "this.m")
+        ));
+        let mut twin_shadow = call_ref(10, Some(6), RefKind::MethodCall, "this.m");
+        twin_shadow.receiver_type = Some("T".into());
+        twin_shadow.shadowed = true;
+        let twin_input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![
+                Symbol {
+                    id: 2,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 6,
+                    kind: SymbolKind::Function,
+                    name: "caller".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
+            refs: vec![twin_shadow],
+            ..ResolveInput::default()
+        };
+        let (_, counts) = resolve_calls(&twin_input, &TsIndex::build(&twin_input));
+        assert_eq!(counts.unresolved, 1);
     }
 }

@@ -1,7 +1,10 @@
 //! Broad regression tests to keep in-diff mutants caught.
 
 use phantom_fractal_extract::{LanguageDriver, ManifestFile};
-use phantom_fractal_lang::{CallRef, ExtractError, Id, ItemKind, Language, LinkKind, Module, RefKind, ResolveInput, Resolver, Symbol, SymbolKind, Target, TargetKind, UseBinding};
+use phantom_fractal_lang::{
+    CallRef, ExtractError, ItemKind, Language, LinkKind, Module, RefKind, ResolveInput, Resolver,
+    Symbol, SymbolKind, Target, TargetKind, UseBinding,
+};
 
 use crate::{TsLanguage, TsResolver, load_tsconfig_program, parse_package_json};
 use phantom_fractal_extract::TsDriver;
@@ -119,6 +122,14 @@ fn dynamic_import_literal_and_export_from() {
         )
         .unwrap();
     assert_eq!(out.imports.len(), 2);
+    let star = lang
+        .extract_path("b.ts", "export * from \"./peer\";\n")
+        .unwrap();
+    assert!(star.imports.iter().any(|i| i.glob && i.path == "./peer"));
+    let named = lang
+        .extract_path("c.ts", "export { x } from \"./peer\";\n")
+        .unwrap();
+    assert!(named.imports.iter().any(|i| !i.glob && i.path == "./peer"));
 }
 
 #[test]

@@ -156,7 +156,10 @@ fn resolve_extends(repo_root: &Path, from: &Path, spec: &str) -> Result<PathBuf,
 fn normalize_under_repo(repo_root: &Path, path: &Path) -> Result<PathBuf, TsConfigError> {
     let mut out = PathBuf::new();
     for component in path.components() {
-        fold_component(&mut out, component)?;
+        match fold_component(&mut out, component) {
+            Err(TsConfigError::PathEscape) => return Err(TsConfigError::ExtendsEscape),
+            other => other?,
+        }
     }
     let abs = repo_root.join(out);
     let repo = canonical(repo_root);
