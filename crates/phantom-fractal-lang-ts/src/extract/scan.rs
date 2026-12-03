@@ -153,6 +153,8 @@ fn is_stringish(kind: &str) -> bool {
     matches!(kind, "string" | "string_fragment" | "template_string")
 }
 
+pub(crate) const TS_DYNAMIC_CALLEE: &str = "__ts_dynamic__";
+
 fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(func) = node.child_by_field_name("function") else {
         return;
@@ -167,7 +169,7 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
         (true, _, _) | (_, true, _) | (_, _, true)
     );
     if short_circuit {
-        push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
+        push_call_ref_dynamic(node, node_text(func, src), call_ref_kind(func), out);
         return;
     }
     if try_require_literal(node, func, src, out) {
@@ -196,7 +198,7 @@ fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Ext
         return false;
     }
     let Some(arg) = first_call_argument(node) else {
-        push_call_ref(node, "require", RefKind::Call, out);
+        push_call_ref_dynamic(node, "require", RefKind::Call, out);
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
@@ -209,7 +211,7 @@ fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Ext
         });
         out.import_scopes.push(String::new());
     } else {
-        push_call_ref(node, "require", RefKind::Call, out);
+        push_call_ref_dynamic(node, "require", RefKind::Call, out);
     }
     true
 }
@@ -224,7 +226,7 @@ fn try_dynamic_import_literal(
         return false;
     }
     let Some(arg) = first_call_argument(node) else {
-        push_call_ref(node, "import", RefKind::Call, out);
+        push_call_ref_dynamic(node, "import", RefKind::Call, out);
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
@@ -237,7 +239,7 @@ fn try_dynamic_import_literal(
         });
         out.import_scopes.push(String::new());
     } else {
-        push_call_ref(node, "import", RefKind::Call, out);
+        push_call_ref_dynamic(node, "import", RefKind::Call, out);
     }
     true
 }
@@ -257,7 +259,7 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
         (is_computed_access(ctor.kind()), is_banned_call_text(text)),
         (true, _) | (_, true)
     ) {
-        push_call_ref(node, text, RefKind::Call, out);
+        push_call_ref_dynamic(node, text, RefKind::Call, out);
         return;
     }
     push_call_ref(node, text, RefKind::Call, out);
@@ -293,11 +295,25 @@ fn is_function_constructor(text: &str) -> bool {
     text == "Function" || text.contains("new Function")
 }
 
+fn push_call_ref_dynamic(node: Node<'_>, text: &str, kind: RefKind, out: &mut Extract) {
+    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_CALLEE, out);
+}
+
 fn push_call_ref(node: Node<'_>, text: &str, kind: RefKind, out: &mut Extract) {
+    push_call_ref_with_segment(node, text, kind, &last_segment(text), out);
+}
+
+fn push_call_ref_with_segment(
+    node: Node<'_>,
+    text: &str,
+    kind: RefKind,
+    segment: &str,
+    out: &mut Extract,
+) {
     out.refs.push(Reference {
         kind,
         text: text.to_owned(),
-        last_segment: last_segment(text),
+        last_segment: segment.to_owned(),
         line: start_line(node),
         col: start_col(node),
         scope: String::new(),

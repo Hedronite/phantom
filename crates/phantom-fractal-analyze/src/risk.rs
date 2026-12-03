@@ -324,14 +324,34 @@ fn is_typescript_file(path: &str) -> bool {
         || path.ends_with(".cts")
 }
 
+fn ts_dynamic_ref_count(source: &impl ImpactSource) -> bool {
+    source
+        .name_counts(&BTreeSet::from(["__ts_dynamic__"]))
+        .ok()
+        .is_some_and(|(unresolved, _, _)| unresolved > 0)
+}
+
+fn has_low_confidence_ts_caller(source: &impl ImpactSource, target: &SymbolFacts) -> bool {
+    source
+        .callers(target.id)
+        .ok()
+        .is_some_and(|hits| hits.iter().any(|h| h.confidence < 1.0))
+}
+
 fn has_typescript_dynamic(source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
-    targets.iter().any(|t| {
-        is_typescript_file(&t.file)
-            && source
-                .callers(t.id)
-                .ok()
-                .is_some_and(|hits| hits.iter().any(|h| h.confidence < 1.0))
-    })
+    let ts_targets: Vec<_> = targets
+        .iter()
+        .filter(|t| is_typescript_file(&t.file))
+        .collect();
+    if ts_targets.is_empty() {
+        return false;
+    }
+    if ts_dynamic_ref_count(source) {
+        return true;
+    }
+    ts_targets
+        .iter()
+        .any(|t| has_low_confidence_ts_caller(source, t))
 }
 
 fn has_typescript_ambient(_source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {

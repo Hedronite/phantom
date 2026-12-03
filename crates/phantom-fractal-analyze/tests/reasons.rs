@@ -72,6 +72,21 @@ fn typescript_ambient_js_and_dynamic_import_reasons() {
         );
     }
 
+    let mut dynamic_ref = Graph::new();
+    let callee = dynamic_ref.function(1, "m");
+    dynamic_ref.facts_mut(callee).file = "src/app.ts".to_owned();
+    let caller = dynamic_ref.function(2, "caller");
+    dynamic_ref.facts_mut(caller).file = "src/app.ts".to_owned();
+    dynamic_ref.call_with(caller, callee, 1.0, "exact");
+    dynamic_ref
+        .unresolved
+        .insert("__ts_dynamic__".to_owned(), 1);
+    assert_eq!(
+        reasons(&dynamic_ref),
+        [(TypeScriptDynamicImport, None)],
+        "repo-wide ts dynamic ref"
+    );
+
     let mut tsx = target();
     tsx.facts_mut(1).file = "src/App.tsx".to_owned();
     assert_eq!(reasons(&tsx), []);

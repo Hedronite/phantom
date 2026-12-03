@@ -162,8 +162,12 @@ fn normalize_under_repo(repo_root: &Path, path: &Path) -> Result<PathBuf, TsConf
         }
     }
     let abs = repo_root.join(out);
-    let repo = canonical(repo_root);
     let resolved = abs.canonicalize().unwrap_or(abs);
+    contained_in_repo(repo_root, resolved)
+}
+
+fn contained_in_repo(repo_root: &Path, resolved: PathBuf) -> Result<PathBuf, TsConfigError> {
+    let repo = canonical(repo_root);
     if !resolved.starts_with(&repo) {
         return Err(TsConfigError::ExtendsEscape);
     }
@@ -292,6 +296,15 @@ mod tests {
         );
         assert_eq!(dst.include, vec!["src".to_owned()]);
         assert_eq!(dst.exclude, vec!["out".to_owned()]);
+    }
+
+    #[test]
+    fn normalize_keeps_relative_path_inside_repo() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("child.json"), r#"{}"#).unwrap();
+        let hit = normalize_under_repo(root, Path::new("child.json")).unwrap();
+        assert_eq!(hit, root.join("child.json").canonicalize().unwrap());
     }
 
     #[test]

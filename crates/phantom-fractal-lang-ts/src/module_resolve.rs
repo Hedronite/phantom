@@ -240,20 +240,22 @@ fn split_package_spec(spec: &str) -> (String, String) {
     (spec.to_owned(), String::new())
 }
 
+fn package_entry_from_map(entries: &[(String, String)], subpath: &str) -> Option<String> {
+    let key = if subpath.is_empty() {
+        ".".to_owned()
+    } else {
+        format!("./{subpath}")
+    };
+    entries
+        .iter()
+        .find(|(k, _)| k == &key)
+        .map(|(_, v)| v.clone())
+}
+
 fn package_entry_path(pkg: &PackageJson, subpath: &str) -> Option<String> {
     match &pkg.exports {
         ExportsField::String(s) if subpath.is_empty() => Some(s.clone()),
-        ExportsField::Map(entries) => {
-            let key = if subpath.is_empty() {
-                ".".to_owned()
-            } else {
-                format!("./{subpath}")
-            };
-            entries
-                .iter()
-                .find(|(k, _)| k == &key)
-                .map(|(_, v)| v.clone())
-        }
+        ExportsField::Map(entries) => package_entry_from_map(entries, subpath),
         ExportsField::Absent if subpath.is_empty() => {
             pkg.module.clone().or_else(|| pkg.main.clone())
         }
@@ -644,6 +646,14 @@ mod tests {
             package_entry_path(&map_pkg, "sub").as_deref(),
             Some("./sub.ts")
         );
+        let dot_pkg = PackageJson {
+            exports: ExportsField::Map(vec![(".".into(), "./root.ts".into())]),
+            ..PackageJson::default()
+        };
+        assert_eq!(
+            package_entry_path(&dot_pkg, "").as_deref(),
+            Some("./root.ts")
+        );
         let str_pkg = PackageJson {
             exports: ExportsField::String("./all.ts".into()),
             ..PackageJson::default()
@@ -661,12 +671,16 @@ mod tests {
         assert!(package_entry_path(&map_pkg, "missing").is_none());
         assert!(package_entry_path(&str_pkg, "tail").is_none());
         assert!(package_entry_path(&str_pkg, "sub").is_none());
-        let main_pkg = PackageJson {
+        let main_only_pkg = PackageJson {
             exports: ExportsField::Absent,
             main: Some("./main.ts".into()),
             ..PackageJson::default()
         };
-        assert!(package_entry_path(&main_pkg, "subpath").is_none());
+        assert_eq!(
+            package_entry_path(&main_only_pkg, "").as_deref(),
+            Some("./main.ts")
+        );
+        assert!(package_entry_path(&main_only_pkg, "subpath").is_none());
     }
 
     #[test]

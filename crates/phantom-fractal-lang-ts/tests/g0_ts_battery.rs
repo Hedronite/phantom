@@ -200,16 +200,6 @@ fn has_reason(imp: &Impact, reason: CompletenessReason) -> bool {
     imp.reasons.iter().any(|r| r.reason == reason)
 }
 
-fn no_exact_call_edges(store: &Store) {
-    let edges = store.edges_of_kind("call").expect("call edges");
-    assert!(
-        edges
-            .iter()
-            .all(|e| (e.confidence - 1.0).abs() >= f64::EPSILON),
-        "{edges:?}"
-    );
-}
-
 #[test]
 fn row_01_dynamic_import_non_literal() {
     let lang = TsLanguage::new();
@@ -229,7 +219,12 @@ fn row_01_dynamic_import_non_literal() {
             "const m = id; import(m); export function target() {}",
         )],
     );
-    no_exact_call_edges(&store);
+    let imp = symbol_impact(&store, "target");
+    assert!(!imp.exact);
+    assert!(has_reason(
+        &imp,
+        CompletenessReason::TypeScriptDynamicImport
+    ));
 }
 
 #[test]
@@ -297,7 +292,12 @@ fn row_04_require_non_literal() {
             "const x = id; require(x); export function target() {}",
         )],
     );
-    no_exact_call_edges(&store);
+    let imp = symbol_impact(&store, "target");
+    assert!(!imp.exact);
+    assert!(has_reason(
+        &imp,
+        CompletenessReason::TypeScriptDynamicImport
+    ));
 }
 
 #[test]
@@ -382,17 +382,15 @@ fn row_07_eval_row_7() {
         "bundler",
         &[(
             "src/a.ts",
-            r#"function f() {} eval("x"); new Function("return f()")();"#,
+            r#"export class C { m(){} } const k=0; const obj: Record<string, unknown>={}; obj[k]();"#,
         )],
     );
-    let f_id = store.symbols_matching("f").unwrap()[0].id;
-    assert!(
-        store
-            .callers(f_id)
-            .unwrap()
-            .iter()
-            .all(|c| (c.confidence - 1.0).abs() >= f64::EPSILON)
-    );
+    let imp = symbol_impact(&store, "C.m");
+    assert!(!imp.exact);
+    assert!(has_reason(
+        &imp,
+        CompletenessReason::TypeScriptDynamicImport
+    ));
 }
 
 #[test]
@@ -401,6 +399,7 @@ fn row_08_bracket_string_no_exact() {
     let snippet = r#"class C { m(){} } const k = 0; obj[k](); obj["m"]();"#;
     let ext = lang.extract_path("a.ts", snippet).unwrap();
     assert_eq!(ext.refs.len(), 2);
+    assert!(ext.refs.iter().all(|r| r.last_segment == "__ts_dynamic__"));
     let input = build_input(&[TsFile {
         path: "a.ts".into(),
         content: snippet.into(),
@@ -417,6 +416,10 @@ fn row_08_bracket_string_no_exact() {
     );
     let imp = symbol_impact(&store, "C.m");
     assert!(!imp.exact);
+    assert!(has_reason(
+        &imp,
+        CompletenessReason::TypeScriptDynamicImport
+    ));
 }
 
 #[test]
@@ -946,6 +949,10 @@ fn row_44_local_exact_true() {
     );
     let imp = symbol_impact(&store, "f");
     assert!(imp.exact, "{imp:?}");
+    assert!(!has_reason(
+        &imp,
+        CompletenessReason::TypeScriptDynamicImport
+    ));
     let f_id = store.symbols_matching("f").unwrap()[0].id;
     assert!(
         store

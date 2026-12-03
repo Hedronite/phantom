@@ -173,25 +173,28 @@ fn collect_interface_members(
     for member in body.named_children(&mut cursor) {
         match member.kind() {
             "method_signature" => {
-                let Some(name_node) = member.child_by_field_name("name") else {
-                    continue;
-                };
-                let name = node_text(name_node, src).to_owned();
-                push_owned_method(member, name, owner, scope, src, out);
+                push_interface_method(member, src, out, owner, scope);
             }
-            "property_signature" => {
-                if !member_has_callable_type(member) {
-                    continue;
-                }
-                let Some(name_node) = member.child_by_field_name("name") else {
-                    continue;
-                };
-                let name = node_text(name_node, src).to_owned();
-                push_owned_method(member, name, owner, scope, src, out);
+            "property_signature" if member_has_callable_type(member) => {
+                push_interface_method(member, src, out, owner, scope);
             }
             _ => {}
         }
     }
+}
+
+fn push_interface_method(
+    member: Node<'_>,
+    src: &[u8],
+    out: &mut Extract,
+    owner: &str,
+    scope: &str,
+) {
+    let Some(name_node) = member.child_by_field_name("name") else {
+        return;
+    };
+    let name = node_text(name_node, src).to_owned();
+    push_owned_method(member, name, owner, scope, src, out);
 }
 
 fn member_has_callable_type(member: Node<'_>) -> bool {
@@ -241,9 +244,6 @@ fn push_owned_method(
     src: &[u8],
     out: &mut Extract,
 ) {
-    if name == "constructor" {
-        return;
-    }
     out.methods.push(Method {
         owner: owner.to_owned(),
         owner_path: owner.to_owned(),
@@ -337,6 +337,22 @@ mod tests {
                 .any(|m| m.name == "invoke" && m.owner == "Api")
         );
         assert!(!out.items.iter().any(|i| i.name == "invoke"));
+    }
+
+    #[test]
+    fn class_constructor_is_owned_method() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "errors.ts",
+                "export class ComplexityError { constructor() {} }",
+            )
+            .unwrap();
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.owner == "ComplexityError" && m.name == "constructor")
+        );
     }
 
     #[test]
