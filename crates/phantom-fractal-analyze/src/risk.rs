@@ -232,22 +232,20 @@ fn eval_call_reason(
 fn typescript_target_reason(
     reason: CompletenessReason,
     inputs: &ReasonInputs,
-) -> Option<Option<u64>> {
-    match reason {
-        CompletenessReason::TypeScriptDynamicImport => {
-            Some(inputs.ts_dynamic_import.then_some(None))
-        }
-        CompletenessReason::TypeScriptAmbientTarget => Some(inputs.ts_ambient.then_some(None)),
-        _ => None,
-    }
+) -> Option<Option<Option<u64>>> {
+    Some(match reason {
+        CompletenessReason::TypeScriptDynamicImport => inputs.ts_dynamic_import.then_some(None),
+        CompletenessReason::TypeScriptAmbientTarget => inputs.ts_ambient.then_some(None),
+        _ => return None,
+    })
 }
 
 fn eval_target_reason(
     reason: CompletenessReason,
     inputs: &ReasonInputs,
 ) -> Option<Option<Option<u64>>> {
-    if let Some(inner) = typescript_target_reason(reason, inputs) {
-        return Some(inner);
+    if let Some(ts) = typescript_target_reason(reason, inputs) {
+        return Some(ts);
     }
     Some(match reason {
         CompletenessReason::InterfaceDispatch => inputs.interface_dispatch.then_some(None),
