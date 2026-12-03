@@ -621,7 +621,7 @@ fn is_test_is_written_from_the_extract_and_the_test_modules() {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
-            workspace_private: None,
+                workspace_private: None,
             }],
             &[phantom_fractal_lang::Target {
                 id: 1,
@@ -678,7 +678,7 @@ fn write_lib_graph(store: &mut Store, file: &str) {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
-            workspace_private: None,
+                workspace_private: None,
             }],
             &[phantom_fractal_lang::Target {
                 id: 1,
@@ -854,7 +854,7 @@ fn multilang_kinds_refs_edges_links_and_unresolved_value_ref() {
                 name: "example.com/k".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
-            workspace_private: None,
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,

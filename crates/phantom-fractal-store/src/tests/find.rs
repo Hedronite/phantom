@@ -24,7 +24,7 @@ fn write_modules(store: &mut Store, modules: &[(&str, &str)]) {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "Cargo.toml".to_owned(),
-            workspace_private: None,
+                workspace_private: None,
             }],
             &[phantom_fractal_lang::Target {
                 id: 1,

@@ -88,7 +88,7 @@ fn store_missing(label: &str, table: &str) -> (TempDb, Store) {
         name: "sample".to_owned(),
         version: None,
         manifest_path: "/w/Cargo.toml".to_owned(),
-            workspace_private: None,
+        workspace_private: None,
     };
     let target = phantom_fractal_lang::Target {
         id: 1,
@@ -280,7 +280,7 @@ fn a_fingerprint_or_a_target_this_slice_never_writes_is_refused() {
         name: "sample".to_owned(),
         version: None,
         manifest_path: "/w/Cargo.toml".to_owned(),
-            workspace_private: None,
+        workspace_private: None,
     };
     let target = phantom_fractal_lang::Target {
         id: 1,

@@ -46,11 +46,7 @@ fn score() {
     let temp = Temp::new("w10");
     let mut store = Store::open(&temp.db()).expect("open score store");
     let root_path = PathBuf::from(&root);
-    index(
-        &root_path,
-        &mut store,
-    )
-    .expect("index the scored root");
+    index(&root_path, &mut store).expect("index the scored root");
     let report = scip::score::score(&parsed, &store).expect("score");
 
     // Deterministic: two runs over the same inputs must print the same

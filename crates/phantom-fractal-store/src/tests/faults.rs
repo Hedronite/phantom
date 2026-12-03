@@ -28,7 +28,7 @@ fn populated(label: &str) -> (TempDb, Store) {
                 name: "sample".to_owned(),
                 version: None,
                 manifest_path: "/w/Cargo.toml".to_owned(),
-            workspace_private: None,
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,

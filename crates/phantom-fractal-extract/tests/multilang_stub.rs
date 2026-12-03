@@ -287,7 +287,7 @@ impl LanguageDriver for ToyDriver {
                 name: mod_name,
                 version: None,
                 manifest_path,
-                    workspace_private: None,
+                workspace_private: None,
             }],
             targets,
             modules,

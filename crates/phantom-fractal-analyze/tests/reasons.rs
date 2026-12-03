@@ -481,7 +481,7 @@ fn store_impact_source_reads_go_lang_value_refs_and_source_skipped() {
                 name: "example.com/app".to_owned(),
                 version: None,
                 manifest_path: "go.mod".to_owned(),
-            workspace_private: None,
+                workspace_private: None,
             }],
             &[Target {
                 id: 1,
@@ -576,7 +576,11 @@ fn every_completeness_reason_variant_is_reachable() {
     for variant in CompletenessReason::ALL {
         // `truncated` is set by the graph reply when its node cap cuts the
         // answer, never by a walk.
-        if matches!(variant, CompletenessReason::TypeScriptDynamicImport | CompletenessReason::TypeScriptAmbientTarget) {
+        if matches!(
+            variant,
+            CompletenessReason::TypeScriptDynamicImport
+                | CompletenessReason::TypeScriptAmbientTarget
+        ) {
             continue;
         }
         if variant == CompletenessReason::Truncated {

@@ -287,7 +287,7 @@ fn the_scorer_reads_answer_their_store_facts() {
         name: "fixture".to_owned(),
         version: Some("0.0.0".to_owned()),
         manifest_path: "/w/Cargo.toml".to_owned(),
-            workspace_private: None,
+        workspace_private: None,
     };
     let lib_target = Target {
         id: 1,
@@ -492,7 +492,7 @@ fn stored_text_decoders_refuse_values_this_slice_never_writes() {
         name: "fixture".to_owned(),
         version: Some("0.0.0".to_owned()),
         manifest_path: "/w/Cargo.toml".to_owned(),
-            workspace_private: None,
+        workspace_private: None,
     };
     let module = phantom_fractal_lang::Module {
         id: 5,
@@ -662,7 +662,7 @@ fn readers_answer_the_sqlite_error_when_their_tables_are_gone() {
         name: "gone".to_owned(),
         version: Some("0.0.0".to_owned()),
         manifest_path: "/w/Cargo.toml".to_owned(),
-            workspace_private: None,
+        workspace_private: None,
     };
     let target = phantom_fractal_lang::Target {
         id: 1,

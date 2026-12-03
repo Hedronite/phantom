@@ -20,8 +20,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{TempDir, copy_tree};
-use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_extract::{index, walk};
+use phantom_fractal_lang_rust::RustLanguage;
 use phantom_fractal_store::Store;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
