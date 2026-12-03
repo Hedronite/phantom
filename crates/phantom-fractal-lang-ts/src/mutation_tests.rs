@@ -3,8 +3,8 @@
 use phantom_fractal_extract::{LanguageDriver, ManifestFile};
 use phantom_fractal_lang::{ExtractError, ItemKind, Language, RefKind, ResolveInput, Resolver};
 
-use phantom_fractal_extract::TsDriver;
 use crate::{TsLanguage, TsResolver, load_tsconfig_program, parse_package_json};
+use phantom_fractal_extract::TsDriver;
 
 #[test]
 fn resolver_returns_empty_edges() {

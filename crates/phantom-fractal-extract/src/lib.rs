@@ -35,8 +35,8 @@ pub use rebuild::{
     stored_graph, stored_graph_with, stored_input, stored_links, stored_method_owners,
 };
 pub use registry::{
-    DriverFilter, GoDriver, LanguageDriver, ManifestFile, PackageGraph, Registry, RustDriver, TsDriver,
-    RustResolver, SourceFileExtract, default_registry,
+    DriverFilter, GoDriver, LanguageDriver, ManifestFile, PackageGraph, Registry, RustDriver,
+    RustResolver, SourceFileExtract, TsDriver, default_registry,
 };
 pub use walk::{Candidate, MAX_FILE_BYTES, SkipReason, Skipped, Walk, is_secret, walk, walk_with};
 

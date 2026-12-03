@@ -18,11 +18,12 @@ pub struct TsProgram {
 pub struct CompilerOptions {
     pub module_resolution: Option<String>,
     pub paths: Vec<(String, Vec<String>)>,
+    pub allow_importing_ts_extensions: bool,
 }
 
 #[derive(Deserialize)]
 struct RawTsConfig {
-    #[serde(default)]
+    #[serde(default, alias = "compilerOptions")]
     compiler_options: Option<RawCompilerOptions>,
     #[serde(default)]
     include: Option<Vec<String>>,
@@ -33,8 +34,11 @@ struct RawTsConfig {
 
 #[derive(Deserialize)]
 struct RawCompilerOptions {
+    #[serde(rename = "moduleResolution", alias = "module_resolution")]
     module_resolution: Option<String>,
     paths: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    #[serde(default, rename = "allowImportingTsExtensions")]
+    allow_importing_ts_extensions: bool,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +136,7 @@ fn compiler_options_from(raw: Option<RawCompilerOptions>) -> CompilerOptions {
     CompilerOptions {
         module_resolution: raw.module_resolution,
         paths,
+        allow_importing_ts_extensions: raw.allow_importing_ts_extensions,
     }
 }
 
@@ -272,6 +277,7 @@ mod tests {
             compiler_options: CompilerOptions {
                 module_resolution: Some("bundler".to_owned()),
                 paths: vec![("@x/*".to_owned(), vec!["lib/*".to_owned()])],
+                allow_importing_ts_extensions: false,
             },
             include: vec!["src".to_owned()],
             exclude: Vec::new(),

@@ -9,6 +9,9 @@ pub(crate) fn should_skip_call(call_ref: &CallRef) -> bool {
     if call_ref.kind == RefKind::ValueRef {
         return true;
     }
+    if call_ref.text == "import" || call_ref.text == "require" {
+        return true;
+    }
     if call_ref.text.contains("eval") || call_ref.text.contains("Function") {
         return true;
     }
@@ -24,6 +27,9 @@ pub(crate) fn should_skip_call(call_ref: &CallRef) -> bool {
 pub(crate) fn call_confidence(call_ref: &CallRef) -> f64 {
     if should_skip_call(call_ref) {
         return 0.0;
+    }
+    if call_ref.shadowed {
+        return 0.5;
     }
     if matches!(
         call_ref.receiver_type.as_deref(),

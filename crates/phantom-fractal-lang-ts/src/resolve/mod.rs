@@ -5,11 +5,8 @@ mod calls;
 mod context;
 mod links;
 
-use std::collections::HashMap;
-
 use phantom_fractal_lang::{
-    Edge, Graph, Id, Reason, ResolveCounts, ResolveInput, Resolver,
-    Symbol, SymbolKind,
+    Edge, Graph, Id, Reason, ResolveCounts, ResolveInput, Resolver, Symbol, SymbolKind,
 };
 
 use calls::resolve_calls;
@@ -48,23 +45,16 @@ impl Resolver for TsResolver {
     }
 }
 
-pub(crate) fn symbol_is_class(sym: &Symbol) -> bool {
-    sym.kind == SymbolKind::Class
-}
-
 pub(crate) fn unique_callable<'a>(
     idx: &'a TsIndex<'a>,
     module: Id,
     name: &str,
 ) -> Option<&'a Symbol> {
     let hits = idx.callable_in_mod(module, name);
-    if hits.len() == 1 {
-        Some(hits[0])
-    } else {
-        None
-    }
+    if hits.len() == 1 { Some(hits[0]) } else { None }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn push_edge(
     out: &mut Vec<Edge>,
     counts: &mut ResolveCounts,

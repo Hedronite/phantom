@@ -586,7 +586,6 @@ fn push_go_package_rows(id: Id, pkg_name: &str, pkg: &GoPackage, graph: &mut Pac
     }
 }
 
-
 /// Default TypeScript [`LanguageDriver`] backed by `phantom-fractal-lang-ts`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TsDriver {
@@ -624,11 +623,7 @@ impl LanguageDriver for TsDriver {
         is_ts_dir_pruned
     }
 
-    fn build_graph(
-        &self,
-        manifests: &[ManifestFile],
-        files: &[SourceFileExtract],
-    ) -> PackageGraph {
+    fn build_graph(&self, manifests: &[ManifestFile], files: &[SourceFileExtract]) -> PackageGraph {
         let mut packages = Vec::new();
         let mut targets = Vec::new();
         let mut modules = Vec::new();

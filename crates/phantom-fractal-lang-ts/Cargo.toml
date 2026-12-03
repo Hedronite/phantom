@@ -17,6 +17,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+phantom-fractal-analyze = { path = "../phantom-fractal-analyze", version = "0.0.0" }
+phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.0.0" }
 tempfile = "3"
 
 phantom-fractal-extract = { path = "../phantom-fractal-extract", version = "0.0.0" }
+
+[[test]]
+name = "g0_ts_battery"
+path = "tests/g0_ts_battery.rs"

@@ -1,23 +1,14 @@
-use phantom_fractal_lang::{Id, Link, LinkKind, LinkReason, Node, Reason, ResolveInput, UseBinding};
+use phantom_fractal_lang::{Link, LinkKind, LinkReason, Node, ResolveInput, UseBinding};
 
 use super::context::TsIndex;
 
-pub(crate) fn collect_import_links(
-    input: &ResolveInput,
-    idx: &TsIndex<'_>,
-    out: &mut Vec<Link>,
-) {
+pub(crate) fn collect_import_links(input: &ResolveInput, idx: &TsIndex<'_>, out: &mut Vec<Link>) {
     for u in &input.uses {
         push_import_link(input, idx, u, out);
     }
 }
 
-fn push_import_link(
-    input: &ResolveInput,
-    idx: &TsIndex<'_>,
-    u: &UseBinding,
-    out: &mut Vec<Link>,
-) {
+fn push_import_link(input: &ResolveInput, idx: &TsIndex<'_>, u: &UseBinding, out: &mut Vec<Link>) {
     let Some(module) = u.module else {
         return;
     };

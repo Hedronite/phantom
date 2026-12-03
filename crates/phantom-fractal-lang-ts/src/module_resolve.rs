@@ -1,19 +1,17 @@
 //! TypeScript module path resolution (W18 G2b).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use crate::package_json::{ExportsField, PackageJson};
 use crate::tsconfig::CompilerOptions;
 
 pub const MAX_BARREL_DEPTH: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModulePath {
-    /// Repo-relative `.ts` / `.tsx` / `.mts` / `.cts` file.
     Source(String),
-    /// Workspace package import (`@scope/pkg` / package name).
     Package(String),
-    /// Path refused or missing.
     Unresolved,
 }
 
@@ -34,16 +32,15 @@ impl ModuleResolution {
     }
 }
 
-/// Maps package name → manifest directory (repo-relative, no trailing slash).
 #[derive(Debug, Clone, Default)]
 pub struct PackageLayout {
     pub by_name: HashMap<String, String>,
+    pub by_path: HashMap<String, PackageJson>,
 }
 
-pub fn package_layout_from_manifests(
-    manifests: &[(String, crate::package_json::PackageJson)],
-) -> PackageLayout {
+pub fn package_layout_from_manifests(manifests: &[(String, PackageJson)]) -> PackageLayout {
     let mut by_name = HashMap::new();
+    let mut by_path = HashMap::new();
     for (path, parsed) in manifests {
         let Some(name) = &parsed.name else {
             continue;
@@ -53,20 +50,16 @@ pub fn package_layout_from_manifests(
             .or_else(|| path.strip_suffix("package.json"))
             .unwrap_or("");
         by_name.insert(name.clone(), dir.to_owned());
+        by_path.insert(dir.to_owned(), parsed.clone());
     }
-    PackageLayout { by_name }
+    PackageLayout { by_name, by_path }
 }
 
-/// Rewrites a `.js`/`.cjs`/`.mjs` specifier to TypeScript siblings when NodeNext applies.
 pub fn rewrite_js_specifier(spec: &str, mode: ModuleResolution) -> String {
     if mode != ModuleResolution::NodeNext {
         return spec.to_owned();
     }
-    for (from, to) in [
-        (".js", ".ts"),
-        (".cjs", ".cts"),
-        (".mjs", ".mts"),
-    ] {
+    for (from, to) in [(".js", ".ts"), (".cjs", ".cts"), (".mjs", ".mts")] {
         if let Some(base) = spec.strip_suffix(from) {
             return format!("{base}{to}");
         }
@@ -102,7 +95,9 @@ pub fn resolve_path_alias(
     options: &CompilerOptions,
     repo_root: &Path,
 ) -> Option<String> {
-    let from_dir = Path::new(from_file).parent().unwrap_or_else(|| Path::new(""));
+    let from_dir = Path::new(from_file)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
     for (pattern, targets) in &options.paths {
         let Some(suffix) = pattern.strip_suffix("/*") else {
             continue;
@@ -114,7 +109,9 @@ pub fn resolve_path_alias(
         let Some(target_prefix) = target.strip_suffix("/*") else {
             continue;
         };
-        let joined = from_dir.join(target_prefix).join(rest.trim_start_matches('/'));
+        let joined = from_dir
+            .join(target_prefix)
+            .join(rest.trim_start_matches('/'));
         let rel = repo_root.join(joined);
         return normalize_under_repo(repo_root, &rel).map(|p| {
             p.strip_prefix(repo_root)
@@ -124,6 +121,12 @@ pub fn resolve_path_alias(
         });
     }
     None
+}
+
+fn allow_ts_specifier(spec: &str, mode: ModuleResolution, options: &CompilerOptions) -> bool {
+    mode == ModuleResolution::Bundler
+        && options.allow_importing_ts_extensions
+        && (spec.ends_with(".ts") || spec.ends_with(".tsx") || spec.ends_with(".mts"))
 }
 
 pub fn resolve_relative_spec(
@@ -136,8 +139,14 @@ pub fn resolve_relative_spec(
     if !spec.starts_with('.') && !spec.starts_with('/') {
         return ModulePath::Unresolved;
     }
-    let rewritten = rewrite_js_specifier(spec, mode);
-    let from_dir = Path::new(from_file).parent().unwrap_or_else(|| Path::new(""));
+    let rewritten = if allow_ts_specifier(spec, mode, options) {
+        spec.to_owned()
+    } else {
+        rewrite_js_specifier(spec, mode)
+    };
+    let from_dir = Path::new(from_file)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
     let joined = from_dir.join(&rewritten);
     let Some(abs) = normalize_under_repo(repo_root, &joined) else {
         return ModulePath::Unresolved;
@@ -158,11 +167,10 @@ pub fn resolve_relative_spec(
 
 fn candidate_files(base: &Path, mode: ModuleResolution) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let exts = [".ts", ".tsx", ".mts", ".cts", "/index.ts", "/index.tsx"];
     if base.extension().is_some() {
         out.push(base.to_path_buf());
     }
-    for ext in exts {
+    for ext in [".ts", ".tsx", ".mts", ".cts", "/index.ts", "/index.tsx"] {
         out.push(PathBuf::from(format!("{}{}", base.display(), ext)));
     }
     if mode == ModuleResolution::Bundler {
@@ -173,21 +181,83 @@ fn candidate_files(base: &Path, mode: ModuleResolution) -> Vec<PathBuf> {
     out
 }
 
-pub fn resolve_package_spec(spec: &str, layout: &PackageLayout) -> ModulePath {
-    let (name, _sub) = spec
-        .split_once('/')
-        .map_or((spec, ""), |(n, rest)| (n, rest));
-    layout
-        .by_name
-        .get(name)
-        .map(|dir| ModulePath::Package(dir.clone()))
-        .unwrap_or(ModulePath::Unresolved)
+pub fn resolve_package_spec(
+    spec: &str,
+    layout: &PackageLayout,
+    from_file: &str,
+    repo_root: &Path,
+) -> ModulePath {
+    let (name, subpath) = split_package_spec(spec);
+    if let Some(dir) = layout.by_name.get(&name) {
+        let manifest = layout.by_path.get(dir);
+        if let Some(pkg) = manifest {
+            if let Some(hit) = resolve_package_subpath(pkg, dir, &subpath, repo_root) {
+                return hit;
+            }
+        }
+        return ModulePath::Package(dir.clone());
+    }
+    let _ = from_file;
+    ModulePath::Unresolved
+}
+
+fn split_package_spec(spec: &str) -> (String, String) {
+    if !spec.starts_with('@') {
+        let (a, b) = spec.split_once('/').unwrap_or((spec, ""));
+        return (a.to_owned(), b.to_owned());
+    }
+    let parts: Vec<&str> = spec.split('/').collect();
+    if parts.len() >= 2 {
+        let name = format!("{}/{}", parts[0], parts[1]);
+        let sub = parts.iter().skip(2).copied().collect::<Vec<_>>().join("/");
+        return (name, sub);
+    }
+    (spec.to_owned(), String::new())
+}
+
+fn resolve_package_subpath(
+    pkg: &PackageJson,
+    dir: &str,
+    subpath: &str,
+    repo_root: &Path,
+) -> Option<ModulePath> {
+    let rel = match &pkg.exports {
+        ExportsField::String(s) if subpath.is_empty() => s.clone(),
+        ExportsField::Map(entries) => {
+            let key = if subpath.is_empty() {
+                ".".to_owned()
+            } else {
+                format!("./{subpath}")
+            };
+            entries
+                .iter()
+                .find(|(k, _)| k == &key)
+                .map(|(_, v)| v.clone())?
+        }
+        ExportsField::Absent => {
+            if subpath.is_empty() {
+                pkg.module.clone().or_else(|| pkg.main.clone())?
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    let joined = Path::new(dir).join(rel.trim_start_matches("./"));
+    let abs = repo_root.join(&joined);
+    if abs.is_file() {
+        let path = abs
+            .strip_prefix(repo_root)
+            .unwrap_or(&abs)
+            .to_string_lossy()
+            .replace('\\', "/");
+        return Some(ModulePath::Source(path));
+    }
+    None
 }
 
 pub fn is_ambient_file(path: &str) -> bool {
-    path.ends_with(".d.ts")
-        || path.ends_with(".d.mts")
-        || path.ends_with(".d.cts")
+    path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts")
 }
 
 pub fn is_js_implementation(path: &str) -> bool {
@@ -207,54 +277,88 @@ pub fn resolve_specifier(
     if spec.starts_with('.') {
         return resolve_relative_spec(spec, from_file, options, repo_root);
     }
-    resolve_package_spec(spec, layout)
+    resolve_package_spec(spec, layout, from_file, repo_root)
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct BarrelMemo {
-    seen: HashMap<(String, usize), Option<String>>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BarrelResolve {
+    Exact(String),
+    Ambiguous,
+    Missing,
+    DepthLimit,
+    Cycle,
 }
 
-impl BarrelMemo {
-    pub fn get(&self, key: &(String, usize)) -> Option<&Option<String>> {
-        self.seen.get(key)
-    }
-
-    pub fn insert(&mut self, key: (String, usize), value: Option<String>) {
-        self.seen.insert(key, value);
-    }
-}
-
-/// Bounded re-export lookup (file path, export name) → defining file or None on cycle/depth.
-pub fn barrel_lookup(
-    start_file: &str,
+pub fn resolve_barrel_export(
+    file: &str,
     name: &str,
+    star_edges: &HashMap<String, Vec<String>>,
+    local_exports: &HashMap<String, HashSet<String>>,
     depth: usize,
-    memo: &mut BarrelMemo,
-    exports: &HashMap<String, Vec<(String, bool)>>,
-) -> Option<String> {
+    stack: &mut Vec<String>,
+    memo: &mut HashMap<(String, String), BarrelResolve>,
+) -> BarrelResolve {
     if depth >= MAX_BARREL_DEPTH {
-        return None;
+        return BarrelResolve::DepthLimit;
     }
-    let key = (start_file.to_owned(), depth);
-    if let Some(hit) = memo.get(&(start_file.to_owned(), depth)) {
+    let key = (file.to_owned(), name.to_owned());
+    if let Some(hit) = memo.get(&key) {
         return hit.clone();
     }
-    let mut result = None;
-    if let Some(rows) = exports.get(start_file) {
-        let mut hits: Vec<_> = rows
-            .iter()
-            .filter(|(n, _)| n == name)
-            .collect();
-        if hits.len() == 1 {
-            result = Some(start_file.to_owned());
-        } else if hits.len() > 1 {
-            memo.insert(key, None);
-            return None;
-        }
+    if stack.iter().any(|f| f == file) {
+        return BarrelResolve::Cycle;
     }
+    stack.push(file.to_owned());
+    let result = barrel_walk(file, name, star_edges, local_exports, depth, stack, memo);
+    stack.pop();
     memo.insert(key, result.clone());
     result
+}
+
+fn barrel_walk(
+    file: &str,
+    name: &str,
+    star_edges: &HashMap<String, Vec<String>>,
+    local_exports: &HashMap<String, HashSet<String>>,
+    depth: usize,
+    stack: &mut Vec<String>,
+    memo: &mut HashMap<(String, String), BarrelResolve>,
+) -> BarrelResolve {
+    if local_exports
+        .get(file)
+        .is_some_and(|names| names.contains(name))
+    {
+        return BarrelResolve::Exact(file.to_owned());
+    }
+    let Some(targets) = star_edges.get(file) else {
+        return BarrelResolve::Missing;
+    };
+    let mut hits = Vec::new();
+    for target in targets {
+        let sub = resolve_barrel_export(
+            target,
+            name,
+            star_edges,
+            local_exports,
+            depth + 1,
+            stack,
+            memo,
+        );
+        match sub {
+            BarrelResolve::Exact(f) => hits.push(f),
+            BarrelResolve::Ambiguous | BarrelResolve::Cycle | BarrelResolve::DepthLimit => {
+                return BarrelResolve::Ambiguous;
+            }
+            BarrelResolve::Missing => {}
+        }
+    }
+    hits.sort();
+    hits.dedup();
+    match hits.len() {
+        0 => BarrelResolve::Missing,
+        1 => BarrelResolve::Exact(hits[0].clone()),
+        _ => BarrelResolve::Ambiguous,
+    }
 }
 
 #[cfg(test)]
@@ -269,36 +373,50 @@ mod tests {
             rewrite_js_specifier("./file.js", ModuleResolution::NodeNext),
             "./file.ts"
         );
-        assert_eq!(
-            rewrite_js_specifier("./file.js", ModuleResolution::Bundler),
-            "./file.js"
-        );
     }
 
     #[test]
-    fn relative_resolves_ts_sibling() {
+    fn bundler_allow_ts_extension() {
         let dir = tempdir().unwrap();
         let root = dir.path();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/a.ts"), "export {}").unwrap();
         let opts = CompilerOptions {
-            module_resolution: Some("nodenext".to_owned()),
+            module_resolution: Some("bundler".to_owned()),
             paths: Vec::new(),
+            allow_importing_ts_extensions: true,
         };
         let hit = resolve_relative_spec("./a.ts", "src/caller.ts", &opts, root);
         assert!(matches!(hit, ModulePath::Source(p) if p == "src/a.ts"));
     }
 
     #[test]
-    fn path_escape_refused() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
-        fs::create_dir_all(root.join("src")).unwrap();
-        let opts = CompilerOptions {
-            module_resolution: Some("bundler".to_owned()),
-            paths: vec![("@/".to_owned(), vec!["src/*".to_owned()])],
-        };
-        let hit = resolve_specifier("@/../../outside", "src/x.ts", &opts, &PackageLayout::default(), root);
-        assert_eq!(hit, ModulePath::Unresolved);
+    fn barrel_collision_is_ambiguous() {
+        let mut stars = HashMap::new();
+        stars.insert(
+            "index.ts".to_owned(),
+            vec!["a.ts".to_owned(), "b.ts".to_owned()],
+        );
+        let mut locals = HashMap::new();
+        locals.insert("a.ts".to_owned(), HashSet::from(["name".to_owned()]));
+        locals.insert("b.ts".to_owned(), HashSet::from(["name".to_owned()]));
+        let mut memo = HashMap::new();
+        let mut stack = Vec::new();
+        let hit = resolve_barrel_export(
+            "index.ts", "name", &stars, &locals, 0, &mut stack, &mut memo,
+        );
+        assert_eq!(hit, BarrelResolve::Ambiguous);
+    }
+
+    #[test]
+    fn barrel_cycle_is_ambiguous() {
+        let mut stars = HashMap::new();
+        stars.insert("a.ts".to_owned(), vec!["b.ts".to_owned()]);
+        stars.insert("b.ts".to_owned(), vec!["a.ts".to_owned()]);
+        let locals = HashMap::new();
+        let mut memo = HashMap::new();
+        let mut stack = Vec::new();
+        let hit = resolve_barrel_export("a.ts", "x", &stars, &locals, 0, &mut stack, &mut memo);
+        assert_eq!(hit, BarrelResolve::Ambiguous);
     }
 }

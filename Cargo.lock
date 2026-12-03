@@ -1410,6 +1410,7 @@ dependencies = [
 name = "phantom-fractal-lang-ts"
 version = "0.0.0"
 dependencies = [
+ "phantom-fractal-analyze",
  "phantom-fractal-extract",
  "phantom-fractal-lang",
  "phantom-fractal-store",

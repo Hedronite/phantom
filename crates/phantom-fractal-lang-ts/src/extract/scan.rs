@@ -119,17 +119,18 @@ fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(source) = node.child_by_field_name("source") else {
         return;
     };
-    push_string_import(source, src, start_line(node), out);
+    let glob = node.kind() == "export_statement" && node_text(node, src).contains("export *");
+    push_string_import(source, src, start_line(node), glob, out);
 }
 
-fn push_string_import(source: Node<'_>, src: &[u8], line: u32, out: &mut Extract) {
+fn push_string_import(source: Node<'_>, src: &[u8], line: u32, glob: bool, out: &mut Extract) {
     let Some(path) = string_literal_text(source, src) else {
         return;
     };
     out.imports.push(Import {
         path: path.clone(),
         alias: None,
-        glob: false,
+        glob,
         visibility: Visibility::Public,
         start_line: line,
     });
@@ -185,6 +186,7 @@ fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Ext
         return false;
     }
     let Some(arg) = first_call_argument(node) else {
+        push_call_ref(node, "require", RefKind::Call, out);
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
@@ -196,6 +198,8 @@ fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Ext
             start_line: start_line(node),
         });
         out.import_scopes.push(String::new());
+    } else {
+        push_call_ref(node, "require", RefKind::Call, out);
     }
     true
 }
@@ -210,6 +214,7 @@ fn try_dynamic_import_literal(
         return false;
     }
     let Some(arg) = first_call_argument(node) else {
+        push_call_ref(node, "import", RefKind::Call, out);
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
@@ -221,6 +226,8 @@ fn try_dynamic_import_literal(
             start_line: start_line(node),
         });
         out.import_scopes.push(String::new());
+    } else {
+        push_call_ref(node, "import", RefKind::Call, out);
     }
     true
 }
@@ -337,11 +344,26 @@ fn record_jsx_opening(node: Node<'_>, src: &[u8], out: &mut Extract) {
 }
 
 fn push_jsx_component(name: Node<'_>, line: u32, src: &[u8], out: &mut Extract) {
+    if name.kind() == "ERROR" {
+        out.refs.push(Reference {
+            kind: RefKind::Call,
+            text: "jsx-error".to_owned(),
+            last_segment: "jsx-error".to_owned(),
+            line,
+            col: start_col(name),
+            scope: String::new(),
+            from: None,
+            receiver: None,
+            receiver_type: None,
+            shadowed: true,
+        });
+        return;
+    }
     let tag = node_text(name, src);
     let Some(first) = tag.chars().next() else {
         return;
     };
-    if !first.is_ascii_uppercase() {
+    if !first.is_ascii_uppercase() || tag.contains('.') {
         return;
     }
     out.refs.push(Reference {
