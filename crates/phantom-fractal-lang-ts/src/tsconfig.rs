@@ -67,32 +67,61 @@ pub fn load_tsconfig_program(
     load_tsconfig_at(repo_root, &path, &mut HashSet::new())
 }
 
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn load_tsconfig_at(
     repo_root: &Path,
     path: &Path,
     seen: &mut HashSet<PathBuf>,
 ) -> Result<TsProgram, TsConfigError> {
-    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canon = canonical(path);
     if !seen.insert(canon.clone()) {
         return Err(TsConfigError::ExtendsCycle);
     }
-    let text = std::fs::read_to_string(path).map_err(|_| TsConfigError::Json)?;
-    let json = strip_jsonc(&text).map_err(TsConfigError::Jsonc)?;
-    let raw: RawTsConfig = serde_json::from_str(&json).map_err(|_| TsConfigError::Json)?;
+    let result = load_uncycled(repo_root, path, seen);
+    seen.remove(&canon);
+    result
+}
+
+fn load_uncycled(
+    repo_root: &Path,
+    path: &Path,
+    seen: &mut HashSet<PathBuf>,
+) -> Result<TsProgram, TsConfigError> {
+    let raw = read_raw_tsconfig(path)?;
     let mut program = TsProgram {
         compiler_options: compiler_options_from(raw.compiler_options),
         include: raw.include.unwrap_or_default(),
         exclude: raw.exclude.unwrap_or_default(),
     };
-    if let Some(extends) = raw.extends {
-        for parent in extends_list(extends) {
-            let parent_path = resolve_extends(repo_root, path, &parent)?;
-            let base = load_tsconfig_at(repo_root, &parent_path, seen)?;
-            merge_program(&mut program, base);
-        }
-    }
-    seen.remove(&canon);
+    apply_extends(repo_root, path, raw.extends, seen, &mut program)?;
     Ok(program)
+}
+
+fn read_raw_tsconfig(path: &Path) -> Result<RawTsConfig, TsConfigError> {
+    let text = std::fs::read_to_string(path).map_err(|_| TsConfigError::Json)?;
+    let json = strip_jsonc(&text).map_err(TsConfigError::Jsonc)?;
+    serde_json::from_str(&json).map_err(|_| TsConfigError::Json)
+}
+
+fn apply_extends(
+    repo_root: &Path,
+    from: &Path,
+    extends: Option<ExtendsField>,
+    seen: &mut HashSet<PathBuf>,
+    program: &mut TsProgram,
+) -> Result<(), TsConfigError> {
+    let Some(extends) = extends else {
+        return Ok(());
+    };
+    for parent in extends_list(extends) {
+        let parent_path = resolve_extends(repo_root, from, &parent)?;
+        let base = load_tsconfig_at(repo_root, &parent_path, seen)?;
+        merge_program(program, base);
+    }
+    Ok(())
 }
 
 fn compiler_options_from(raw: Option<RawCompilerOptions>) -> CompilerOptions {
@@ -116,33 +145,44 @@ fn extends_list(field: ExtendsField) -> Vec<String> {
 fn resolve_extends(repo_root: &Path, from: &Path, spec: &str) -> Result<PathBuf, TsConfigError> {
     let base = from.parent().unwrap_or_else(|| Path::new("."));
     let joined = base.join(spec);
-    let normalized = normalize_under_repo(repo_root, &joined)?;
-    Ok(normalized)
+    normalize_under_repo(repo_root, &joined)
 }
 
 fn normalize_under_repo(repo_root: &Path, path: &Path) -> Result<PathBuf, TsConfigError> {
     let mut out = PathBuf::new();
     for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                if !out.pop() {
-                    return Err(TsConfigError::PathEscape);
-                }
-            }
-            Component::Normal(c) => out.push(c),
-            Component::CurDir => {}
-            Component::RootDir | Component::Prefix(_) => out.push(component.as_os_str()),
-        }
+        fold_component(&mut out, component)?;
     }
     let abs = repo_root.join(out);
-    let repo = repo_root
-        .canonicalize()
-        .unwrap_or_else(|_| repo_root.to_path_buf());
+    let repo = canonical(repo_root);
     let resolved = abs.canonicalize().unwrap_or(abs);
     if !resolved.starts_with(&repo) {
         return Err(TsConfigError::ExtendsEscape);
     }
     Ok(resolved)
+}
+
+fn fold_component(out: &mut PathBuf, component: Component<'_>) -> Result<(), TsConfigError> {
+    match component {
+        Component::ParentDir => pop_parent(out),
+        Component::Normal(c) => {
+            out.push(c);
+            Ok(())
+        }
+        Component::RootDir | Component::Prefix(_) => {
+            out.push(component.as_os_str());
+            Ok(())
+        }
+        Component::CurDir => Ok(()),
+    }
+}
+
+fn pop_parent(out: &mut PathBuf) -> Result<(), TsConfigError> {
+    if out.pop() {
+        Ok(())
+    } else {
+        Err(TsConfigError::PathEscape)
+    }
 }
 
 fn merge_program(dst: &mut TsProgram, base: TsProgram) {
@@ -202,5 +242,46 @@ mod tests {
             load_tsconfig_at(root, &cfg, &mut HashSet::new()),
             Err(TsConfigError::ExtendsEscape)
         );
+    }
+
+    #[test]
+    fn compiler_options_parsed_from_leaf_config() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compiler_options":{"module_resolution":"node10","paths":{"@app/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        let prog = load_tsconfig_program(root, root).unwrap();
+        assert_eq!(
+            prog.compiler_options.module_resolution.as_deref(),
+            Some("node10")
+        );
+        assert_eq!(prog.compiler_options.paths.len(), 1);
+    }
+
+    #[test]
+    fn merge_program_inherits_base_fields() {
+        let mut dst = TsProgram {
+            compiler_options: CompilerOptions::default(),
+            include: Vec::new(),
+            exclude: vec!["out".to_owned()],
+        };
+        let base = TsProgram {
+            compiler_options: CompilerOptions {
+                module_resolution: Some("bundler".to_owned()),
+                paths: vec![("@x/*".to_owned(), vec!["lib/*".to_owned()])],
+            },
+            include: vec!["src".to_owned()],
+            exclude: Vec::new(),
+        };
+        merge_program(&mut dst, base);
+        assert_eq!(
+            dst.compiler_options.module_resolution.as_deref(),
+            Some("bundler")
+        );
+        assert_eq!(dst.include, vec!["src".to_owned()]);
+        assert_eq!(dst.exclude, vec!["out".to_owned()]);
     }
 }

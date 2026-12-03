@@ -23,7 +23,11 @@ fn driver_manifest_and_method_owners() {
     assert!(d.method_owners(&ResolveInput::default()).is_none());
     let _ = d.language().name();
     let _ = d.resolver().name();
-    assert!(!d.prune_rule()(std::path::Path::new("/tmp"), "node_modules", 0));
+    assert!(!d.prune_rule()(
+        std::path::Path::new("/tmp"),
+        "node_modules",
+        0
+    ));
 }
 
 #[test]
@@ -53,7 +57,10 @@ fn package_json_exports_and_workspace_string() {
     )
     .unwrap();
     assert_eq!(pkg.workspaces, vec!["packages/*".to_owned()]);
-    assert!(matches!(pkg.exports, crate::package_json::ExportsField::Map(_)));
+    assert!(matches!(
+        pkg.exports,
+        crate::package_json::ExportsField::Map(_)
+    ));
 }
 
 #[test]
@@ -119,7 +126,9 @@ fn grammar_unsupported_extension_and_tsx_calls() {
         lang.extract_path("x.js", "export {}"),
         Err(ExtractError::Parse)
     ));
-    let tsx = lang.extract_path("c.tsx", "const n = <Bar></Bar>;\n").unwrap();
+    let tsx = lang
+        .extract_path("c.tsx", "const n = <Bar></Bar>;\n")
+        .unwrap();
     assert!(!tsx.refs.is_empty());
 }
 
@@ -139,8 +148,11 @@ fn language_metadata_and_parse_health() {
     assert_eq!(lang.name(), "ts");
     assert_eq!(lang.extensions(), &["ts", "tsx", "mts", "cts"]);
     assert_eq!(lang.qualifier_separator(), "::");
-    assert!(!lang.has_parse_errors_path("ok.ts", "export const x = 1;
-"));
+    assert!(!lang.has_parse_errors_path(
+        "ok.ts",
+        "export const x = 1;
+"
+    ));
 }
 
 #[test]
@@ -169,4 +181,148 @@ fn build_graph_two_packages_increments_targets() {
     assert_eq!(g.targets[1].id, 2);
     assert_eq!(g.modules.len(), 1);
     assert_eq!(g.modules[0].id, 1);
+}
+
+#[test]
+fn package_json_string_exports() {
+    let pkg = parse_package_json(r#"{"name":"m","exports":"./dist/index.js"}"#).unwrap();
+    assert!(matches!(
+        pkg.exports,
+        crate::package_json::ExportsField::String(s) if s == "./dist/index.js"
+    ));
+}
+
+#[test]
+fn tsconfig_reads_compiler_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compiler_options":{"module_resolution":"node","paths":{"@z/*":["z/*"]}},"include":["app"]}"#,
+    )
+    .unwrap();
+    let prog = load_tsconfig_program(root, root).unwrap();
+    assert_eq!(
+        prog.compiler_options.module_resolution.as_deref(),
+        Some("node")
+    );
+    assert!(!prog.compiler_options.paths.is_empty());
+    assert_eq!(prog.include, vec!["app".to_owned()]);
+}
+
+#[test]
+fn declare_module_namespace_and_decl_kinds() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path(
+            "a.ts",
+            "declare module Outer { export type Alias = number; export enum E { A } export const c = 1; }",
+        )
+        .unwrap();
+    assert!(out.mod_decls.iter().any(|m| m.name == "Outer"));
+    assert!(out.items.iter().any(|i| i.kind == ItemKind::TypeAlias));
+    assert!(out.items.iter().any(|i| i.kind == ItemKind::Enum));
+    assert!(out.items.iter().any(|i| i.kind == ItemKind::Var));
+}
+
+#[test]
+fn method_call_receiver_and_segments() {
+    let lang = TsLanguage::new();
+    let out = lang.extract_path("a.ts", "svc.run();\n").unwrap();
+    let call = out
+        .refs
+        .iter()
+        .find(|r| r.kind == RefKind::MethodCall)
+        .unwrap();
+    assert_eq!(call.receiver.as_deref(), Some("svc"));
+    assert_eq!(call.last_segment, "run");
+    let plain = lang.extract_path("a.ts", "pkg();\n").unwrap();
+    let c = plain.refs.iter().find(|r| r.kind == RefKind::Call).unwrap();
+    assert_eq!(c.last_segment, "pkg");
+}
+
+#[test]
+fn jsx_opening_only_for_tsx_extension() {
+    let lang = TsLanguage::new();
+    let ts = lang
+        .extract_path("f.ts", "const x = <Zed></Zed>;\n")
+        .unwrap();
+    assert!(ts.refs.is_empty());
+    let tsx = lang
+        .extract_path("f.tsx", "const x = <Zed></Zed>;\n")
+        .unwrap();
+    assert_eq!(tsx.refs[0].last_segment, "Zed");
+}
+
+#[test]
+fn detail_line_numbers_start_at_one() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path("a.ts", "export function lineOne() {}\n")
+        .unwrap();
+    let f = out.items.iter().find(|i| i.name == "lineOne").unwrap();
+    assert_eq!(f.start_line, 1);
+    assert_eq!(f.end_line, 1);
+}
+
+#[test]
+fn jsonc_strips_line_comment_prefix_exact() {
+    let stripped = crate::jsonc::strip_jsonc("//c\n{\"a\":1}").unwrap();
+    assert_eq!(stripped.trim(), "{\"a\":1}");
+    let with_sq = crate::jsonc::strip_jsonc(r#"{'k':'v'}"#).unwrap();
+    assert!(with_sq.contains("'k'"));
+    assert!(with_sq.contains("'v'"));
+}
+
+#[test]
+fn package_json_exports_map_skips_non_strings() {
+    let pkg =
+        parse_package_json(r#"{"name":"p","exports":{"./a":"./a.ts","./bad":42,"./b":"./b.ts"}}"#)
+            .unwrap();
+    let crate::package_json::ExportsField::Map(pairs) = pkg.exports else {
+        panic!("map exports");
+    };
+    assert_eq!(pairs.len(), 2);
+    assert!(pairs.iter().any(|(k, _)| k == "./a"));
+}
+
+#[test]
+fn resolver_counts_all_zero() {
+    let (_edges, counts) = TsResolver.resolve(&ResolveInput::default());
+    assert_eq!(counts.external, 0);
+    assert_eq!(counts.no_source, 0);
+}
+
+#[test]
+fn jsonc_escape_and_block_edges() {
+    let ok = crate::jsonc::strip_jsonc(r#"{"m":"ok\\x"}"#).unwrap();
+    assert!(ok.contains("ok"));
+    assert!(matches!(
+        crate::jsonc::strip_jsonc("/*"),
+        Err(crate::jsonc::JsoncError::UnterminatedComment)
+    ));
+    let arr = crate::jsonc::strip_jsonc("[1,\n\t]").unwrap();
+    assert!(arr.starts_with("[1"));
+    assert!(!arr.contains(','));
+}
+
+#[test]
+fn scan_banned_subscript_and_eval_patterns() {
+    let lang = TsLanguage::new();
+    let out = lang.extract_path("a.ts", "x[1](); y.eval(); z();").unwrap();
+    assert_eq!(out.refs.len(), 1);
+    assert_eq!(out.refs[0].last_segment, "z");
+}
+
+#[test]
+fn items_nested_module_scope_joins() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path(
+            "a.ts",
+            "declare module A { declare module B { export function inner() {} } }",
+        )
+        .unwrap();
+    assert!(out.mod_decls.iter().any(|m| m.name == "B"));
+    assert!(out.items.iter().any(|i| i.name == "inner"));
 }

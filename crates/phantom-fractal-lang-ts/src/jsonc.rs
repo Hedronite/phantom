@@ -12,27 +12,34 @@ pub fn strip_jsonc(input: &str) -> Result<String, JsoncError> {
     let mut out = String::with_capacity(input.len());
     let mut i = 0usize;
     while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' {
-            i = copy_string(bytes, i, &mut out)?;
-            continue;
-        }
-        if b == b'\'' {
-            i = copy_single_quoted(bytes, i, &mut out)?;
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i = skip_line_comment(bytes, i + 2);
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_block_comment(bytes, i + 2)?;
-            continue;
-        }
-        out.push(b as char);
-        i += 1;
+        i = step_jsonc(bytes, i, &mut out)?;
     }
     Ok(trim_trailing_commas(&out))
+}
+
+/// Consumes one lexical unit starting at `i`, returning the next index.
+fn step_jsonc(bytes: &[u8], i: usize, out: &mut String) -> Result<usize, JsoncError> {
+    match bytes[i] {
+        b'"' => copy_string(bytes, i, out),
+        b'\'' => copy_single_quoted(bytes, i, out),
+        b'/' => step_slash(bytes, i, out),
+        other => {
+            out.push(other as char);
+            Ok(i + 1)
+        }
+    }
+}
+
+/// Handles a `/`: `//` line comment, `/* */` block comment, or a literal slash.
+fn step_slash(bytes: &[u8], i: usize, out: &mut String) -> Result<usize, JsoncError> {
+    match bytes.get(i + 1) {
+        Some(b'/') => Ok(skip_line_comment(bytes, i + 2)),
+        Some(b'*') => skip_block_comment(bytes, i + 2),
+        _ => {
+            out.push('/');
+            Ok(i + 1)
+        }
+    }
 }
 
 fn copy_string(bytes: &[u8], start: usize, out: &mut String) -> Result<usize, JsoncError> {
@@ -153,5 +160,99 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&stripped).unwrap();
         assert_eq!(v["a"], 1);
         assert_eq!(v["b"], 2);
+    }
+
+    #[test]
+    fn line_comment_outside_strings_stripped() {
+        let raw = "{\n  \"a\": 1 // inline\n  ,\"b\": 2\n}";
+        let stripped = strip_jsonc(raw).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&stripped).unwrap();
+        assert_eq!(v["a"], 1);
+        assert_eq!(v["b"], 2);
+        assert!(!stripped.contains("inline"));
+    }
+
+    #[test]
+    fn leading_line_comment_removed() {
+        let stripped = strip_jsonc("// lead\n{\"z\":0}").unwrap();
+        assert_eq!(stripped.trim(), "{\"z\":0}");
+    }
+
+    #[test]
+    fn block_comment_inner_slashes() {
+        let raw = "{\"a\":1/* still */}";
+        assert_eq!(strip_jsonc(raw).unwrap(), "{\"a\":1}");
+    }
+
+    #[test]
+    fn slashes_inside_double_quotes_not_comments() {
+        let raw = r#"{"path":"a//b","blob":"/*not-comment*/"}"#;
+        let stripped = strip_jsonc(raw).unwrap();
+        assert_eq!(stripped, r#"{"path":"a//b","blob":"/*not-comment*/"}"#);
+        let v: serde_json::Value = serde_json::from_str(&stripped).unwrap();
+        assert_eq!(v["path"], "a//b");
+    }
+
+    #[test]
+    fn single_quoted_value_is_preserved() {
+        let raw = r#"{'name':'alpha', 'other':'beta\\tail'}"#;
+        let stripped = strip_jsonc(raw).unwrap();
+        assert!(stripped.contains("alpha"));
+        assert!(stripped.contains("name"));
+        assert!(stripped.contains("beta"));
+    }
+
+    #[test]
+    fn unterminated_single_quoted_string_errors() {
+        assert!(matches!(
+            strip_jsonc(r#"{'open"#),
+            Err(JsoncError::UnterminatedString)
+        ));
+    }
+
+    #[test]
+    fn escaped_backslash_before_quote_in_double_string() {
+        let raw = r#"{"x":"a\\\"b"}"#;
+        let stripped = strip_jsonc(raw).unwrap();
+        assert!(stripped.contains("a"));
+        assert!(stripped.contains("b"));
+    }
+
+    #[test]
+    fn line_comment_to_eof_without_newline() {
+        let raw = r#"{"a":1} // tail"#;
+        let stripped = strip_jsonc(raw).unwrap();
+        let v: serde_json::Value = serde_json::from_str(stripped.trim()).unwrap();
+        assert_eq!(v["a"], 1);
+    }
+
+    #[test]
+    fn block_comment_unterminated_errors() {
+        assert!(matches!(
+            strip_jsonc("/* never ends"),
+            Err(JsoncError::UnterminatedComment)
+        ));
+    }
+
+    #[test]
+    fn trailing_comma_before_array_bracket() {
+        let raw = r#"{"arr":[1,2,],}"#;
+        let stripped = strip_jsonc(raw).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&stripped).unwrap();
+        assert_eq!(v["arr"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn only_single_quoted_literals() {
+        let raw = "'solo'";
+        let stripped = strip_jsonc(raw).unwrap();
+        assert_eq!(stripped, "'solo'");
+    }
+
+    #[test]
+    fn object_trailing_comma_before_close_brace() {
+        let raw = "{ \"n\" : 1 ,\n\t  }";
+        let stripped = strip_jsonc(raw).unwrap();
+        assert_eq!(stripped.replace([' ', '\n', '\t'], ""), "{\"n\":1}");
     }
 }

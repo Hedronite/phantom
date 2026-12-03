@@ -50,69 +50,72 @@ fn default_limits() -> ScanLimits {
         })
 }
 
-enum Frame<'t> {
-    Visit(Node<'t>),
+struct Runner {
+    visits: usize,
+    limits: ScanLimits,
 }
 
-struct Runner<'t> {
-    stack: Vec<Frame<'t>>,
-    visits: usize,
-    exceeded: bool,
-    limits: ScanLimits,
+impl Runner {
+    /// Counts the visit and reports whether a visit or stack-depth cap is hit.
+    fn over_budget(&mut self, stack_depth: usize) -> bool {
+        if stack_depth > self.limits.max_stack_depth {
+            return true;
+        }
+        self.visits = self.visits.saturating_add(1);
+        self.visits > self.limits.max_visits
+    }
 }
 
 pub(crate) fn scan_tree(root: Node<'_>, src: &[u8], path: &str, out: &mut Extract) -> bool {
     let is_tsx = path.ends_with(".tsx");
     let mut runner = Runner {
-        stack: vec![Frame::Visit(root)],
         visits: 0,
-        exceeded: false,
         limits: default_limits(),
     };
-    while let Some(frame) = runner.stack.pop() {
-        if runner.exceeded {
-            return true;
-        }
-        if runner.stack.len() > runner.limits.max_stack_depth {
-            runner.exceeded = true;
-            return true;
-        }
-        let Frame::Visit(node) = frame;
-        runner.visits = runner.visits.saturating_add(1);
-        if runner.visits > runner.limits.max_visits {
-            runner.exceeded = true;
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if runner.over_budget(stack.len()) {
             return true;
         }
         record_node(node, src, is_tsx, out);
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            runner.stack.push(Frame::Visit(child));
+            stack.push(child);
         }
     }
     false
 }
 
 fn record_node(node: Node<'_>, src: &[u8], is_tsx: bool, out: &mut Extract) {
+    if record_common_node(node, src, out) {
+        return;
+    }
+    if is_tsx {
+        record_tsx_node(node, src, out);
+    }
+}
+
+fn record_common_node(node: Node<'_>, src: &[u8], out: &mut Extract) -> bool {
     match node.kind() {
         "call_expression" => record_call(node, src, out),
         "new_expression" => record_new(node, src, out),
-        "import_statement" => record_import_stmt(node, src, out),
-        "export_statement" => record_export_from(node, src, out),
+        "import_statement" | "export_statement" => record_source_import(node, src, out),
         "member_expression" => record_member_value(node, src, out),
-        "jsx_self_closing_element" if is_tsx => record_jsx(node, src, out),
-        "jsx_opening_element" if is_tsx => record_jsx_opening(node, src, out),
+        _ => return false,
+    }
+    true
+}
+
+fn record_tsx_node(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    match node.kind() {
+        "jsx_self_closing_element" => record_jsx(node, src, out),
+        "jsx_opening_element" => record_jsx_opening(node, src, out),
         _ => {}
     }
 }
 
-fn record_import_stmt(node: Node<'_>, src: &[u8], out: &mut Extract) {
-    let Some(source) = node.child_by_field_name("source") else {
-        return;
-    };
-    push_string_import(source, src, start_line(node), out);
-}
-
-fn record_export_from(node: Node<'_>, src: &[u8], out: &mut Extract) {
+/// Records the module path of an `import ... from` or `export ... from` statement.
+fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(source) = node.child_by_field_name("source") else {
         return;
     };
@@ -153,7 +156,7 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(func) = node.child_by_field_name("function") else {
         return;
     };
-    if is_banned_call(func, src) {
+    if skip_call(func, src) {
         return;
     }
     if try_require_literal(node, func, src, out) {
@@ -162,16 +165,19 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
     if try_dynamic_import_literal(node, func, src, out) {
         return;
     }
-    let text = node_text(func, src);
-    if text.contains("?.") {
-        return;
-    }
-    let kind = if func.kind() == "member_expression" {
+    push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
+}
+
+fn skip_call(func: Node<'_>, src: &[u8]) -> bool {
+    is_banned_call(func, src) || node_text(func, src).contains("?.")
+}
+
+fn call_ref_kind(func: Node<'_>) -> RefKind {
+    if func.kind() == "member_expression" {
         RefKind::MethodCall
     } else {
         RefKind::Call
-    };
-    push_call_ref(node, text, kind, out);
+    }
 }
 
 fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Extract) -> bool {
@@ -239,14 +245,22 @@ fn record_new(node: Node<'_>, src: &[u8], _out: &mut Extract) {
 }
 
 fn is_banned_call(func: Node<'_>, src: &[u8]) -> bool {
-    let kind = func.kind();
-    if kind == "subscript_expression" || kind == "element_access_expression" {
+    if is_computed_access(func.kind()) {
         return true;
     }
     let text = node_text(func, src);
-    if text.contains('[') && text.ends_with(']') {
-        return true;
-    }
+    is_bracket_indexed(text) || is_banned_identifier(text)
+}
+
+fn is_computed_access(kind: &str) -> bool {
+    matches!(kind, "subscript_expression" | "element_access_expression")
+}
+
+fn is_bracket_indexed(text: &str) -> bool {
+    text.contains('[') && text.ends_with(']')
+}
+
+fn is_banned_identifier(text: &str) -> bool {
     text == "eval" || text.ends_with(".eval") || text.contains("Function")
 }
 
@@ -398,6 +412,24 @@ mod tests {
     }
 
     #[test]
+    fn bans_bracket_ends_with_and_dot_eval() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "obj[tag](); stuff.eval(); ok();\n")
+            .unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert_eq!(out.refs[0].last_segment, "ok");
+    }
+
+    #[test]
+    fn optional_chaining_call_is_skipped() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "obj?.run(); plain();\n").unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert_eq!(out.refs[0].last_segment, "plain");
+    }
+
+    #[test]
     fn value_ref_on_member_expression() {
         let lang = TsLanguage::new();
         let out = lang
@@ -457,5 +489,59 @@ mod tests {
             )
         });
         assert!(hit);
+    }
+
+    #[test]
+    fn method_call_includes_receiver() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "svc.run();\n").unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.kind == RefKind::MethodCall)
+            .unwrap();
+        assert_eq!(call.receiver.as_deref(), Some("svc"));
+        assert_eq!(call.last_segment, "run");
+    }
+
+    #[test]
+    fn nested_call_last_segment() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "pkg.fn();\n").unwrap();
+        assert_eq!(out.refs[0].last_segment, "fn");
+    }
+
+    #[test]
+    fn callee_member_not_value_ref() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "obj.m();\n").unwrap();
+        assert!(out.refs.iter().all(|r| r.kind != RefKind::ValueRef));
+    }
+
+    #[test]
+    fn new_widget_no_call_ref() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "new Thing();\n").unwrap();
+        assert!(out.refs.is_empty());
+    }
+
+    #[test]
+    fn template_import_not_captured() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "import mod from `x`;\n").unwrap();
+        assert!(out.imports.is_empty());
+    }
+
+    #[test]
+    fn scan_limit_restore_on_drop() {
+        let ran = with_test_scan_limits(10, 10, || {
+            let lang = TsLanguage::new();
+            lang.extract_path("a.ts", "x();").is_ok()
+        });
+        assert!(ran);
+        let lang = TsLanguage::new();
+        let deep = "x();".repeat(5000);
+        let ok = lang.extract_path("a.ts", &format!("function f() {{ {deep} }}"));
+        assert!(ok.is_ok());
     }
 }

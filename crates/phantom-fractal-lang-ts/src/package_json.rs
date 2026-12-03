@@ -68,22 +68,21 @@ fn workspaces_from(field: WorkspaceField) -> Vec<String> {
 }
 
 fn exports_from(value: Option<serde_json::Value>) -> ExportsField {
-    let Some(value) = value else {
-        return ExportsField::Absent;
-    };
     match value {
-        serde_json::Value::String(s) => ExportsField::String(s),
-        serde_json::Value::Object(map) => {
-            let mut pairs = Vec::new();
-            for (k, v) in map {
-                if let serde_json::Value::String(s) = v {
-                    pairs.push((k, s));
-                }
-            }
-            ExportsField::Map(pairs)
-        }
+        Some(serde_json::Value::String(s)) => ExportsField::String(s),
+        Some(serde_json::Value::Object(map)) => ExportsField::Map(exports_pairs(map)),
         _ => ExportsField::Absent,
     }
+}
+
+fn exports_pairs(map: serde_json::Map<String, serde_json::Value>) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for (k, v) in map {
+        if let serde_json::Value::String(s) = v {
+            pairs.push((k, s));
+        }
+    }
+    pairs
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

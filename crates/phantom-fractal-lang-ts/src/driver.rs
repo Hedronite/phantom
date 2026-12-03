@@ -190,4 +190,3 @@ mod tests {
         assert!(graph.targets.is_empty());
     }
 }
-

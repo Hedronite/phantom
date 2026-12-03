@@ -14,3 +14,17 @@ impl Resolver for TsResolver {
         (Vec::new(), ResolveCounts::default())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phantom_fractal_lang::ResolveInput;
+
+    #[test]
+    fn name_and_empty_graph() {
+        assert_eq!(TsResolver.name(), "ts");
+        let (edges, counts) = TsResolver.resolve(&ResolveInput::default());
+        assert!(edges.is_empty());
+        assert_eq!(counts.unresolved, 0);
+    }
+}
