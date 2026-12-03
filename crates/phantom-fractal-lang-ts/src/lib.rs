@@ -1,0 +1,14 @@
+//! TypeScript / TSX extractor and driver (W18 G2a).
+
+mod driver;
+mod extract;
+pub mod jsonc;
+mod package_json;
+mod resolve;
+mod tsconfig;
+
+pub use driver::TsDriver;
+pub use extract::TsLanguage;
+pub use package_json::{PackageJson, parse_package_json};
+pub use resolve::TsResolver;
+pub use tsconfig::{TsProgram, load_tsconfig_program};

@@ -1,0 +1,183 @@
+use phantom_fractal_lang::{Extract, Item, ItemKind, ModDecl, Visibility};
+use tree_sitter::Node;
+
+use super::detail::{end_line, node_text, start_line};
+
+pub(crate) fn collect_declarations<'t>(root: Node<'t>, src: &[u8], _path: &str, out: &mut Extract) {
+    let mut stack: Vec<(Node<'t>, String)> = vec![(root, String::new())];
+    while let Some((node, scope)) = stack.pop() {
+        record_namespace(node, src, &scope, out);
+        if let Some(next_scope) = namespace_child_scope(node, src, &scope) {
+            push_namespace_children(node, src, &next_scope, &mut stack);
+            continue;
+        }
+        if let Some(item) = item_from_node(node, src) {
+            push_item(item, node, src, &scope, out);
+        } else if is_export_shell(node) {
+            push_export_children(node, &scope, &mut stack);
+        } else if should_descend(node) {
+            push_named_children(node, &scope, &mut stack);
+        }
+    }
+}
+
+fn record_namespace(node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) {
+    let kind = node.kind();
+    if kind != "internal_module" && kind != "module" {
+        return;
+    }
+    let Some(name_node) = node.child_by_field_name("name") else {
+        return;
+    };
+    let name = node_text(name_node, src).trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    let inline = node.child_by_field_name("body").is_some();
+    out.mod_decls.push(ModDecl {
+        name: name.clone(),
+        scope: scope.to_owned(),
+        inline,
+        path: None,
+        line: start_line(node),
+        cfg_test: false,
+    });
+}
+
+fn namespace_child_scope(node: Node<'_>, src: &[u8], scope: &str) -> Option<String> {
+    let kind = node.kind();
+    if kind != "internal_module" && kind != "module" {
+        return None;
+    }
+    let name_node = node.child_by_field_name("name")?;
+    let name = node_text(name_node, src).trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(join_scope(scope, name))
+}
+
+fn push_namespace_children<'t>(
+    node: Node<'t>,
+    _src: &[u8],
+    scope: &str,
+    stack: &mut Vec<(Node<'t>, String)>,
+) {
+    let Some(body) = node.child_by_field_name("body") else {
+        return;
+    };
+    let mut cursor = body.walk();
+    for child in body.named_children(&mut cursor) {
+        stack.push((child, scope.to_owned()));
+    }
+}
+
+fn push_export_children<'t>(node: Node<'t>, scope: &str, stack: &mut Vec<(Node<'t>, String)>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        stack.push((child, scope.to_owned()));
+    }
+}
+
+fn push_named_children<'t>(node: Node<'t>, scope: &str, stack: &mut Vec<(Node<'t>, String)>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        stack.push((child, scope.to_owned()));
+    }
+}
+
+fn should_descend(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "program" | "statement_block" | "export_statement" | "ambient_declaration" | "class_body"
+    )
+}
+
+fn is_export_shell(node: Node<'_>) -> bool {
+    matches!(node.kind(), "export_statement" | "export_declaration")
+}
+
+struct ItemSeed {
+    kind: ItemKind,
+    name: String,
+}
+
+fn item_from_node(node: Node<'_>, src: &[u8]) -> Option<ItemSeed> {
+    let kind = match node.kind() {
+        "function_declaration" | "generator_function_declaration" => ItemKind::Function,
+        "class_declaration" | "abstract_class_declaration" => ItemKind::Class,
+        "interface_declaration" => ItemKind::Interface,
+        "type_alias_declaration" => ItemKind::TypeAlias,
+        "enum_declaration" => ItemKind::Enum,
+        "lexical_declaration" | "variable_declaration" => ItemKind::Var,
+        "function_signature" | "method_signature" => ItemKind::Function,
+        _ => return None,
+    };
+    let name = decl_name(node, src).unwrap_or_else(|| "default".to_owned());
+    Some(ItemSeed { kind, name })
+}
+
+fn push_item(seed: ItemSeed, node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) {
+    let line = start_line(node);
+    out.items.push(Item {
+        kind: seed.kind,
+        name: seed.name.clone(),
+        visibility: Visibility::Public,
+        start_line: line,
+        end_line: end_line(node),
+        signature: node_text(node, src).chars().take(240).collect(),
+        doc_summary: None,
+        is_test: false,
+    });
+    out.item_scopes.push(scope.to_owned());
+    out.item_owners.push(None);
+    if seed.kind == ItemKind::Class {
+        collect_class_members(node, src, out, &seed.name, scope);
+    }
+}
+
+fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: &str, scope: &str) {
+    let Some(body) = class.child_by_field_name("body") else {
+        return;
+    };
+    let mut cursor = body.walk();
+    for member in body.named_children(&mut cursor) {
+        if !matches!(
+            member.kind(),
+            "method_definition" | "public_field_definition" | "method_signature"
+        ) {
+            continue;
+        }
+        let name = member
+            .child_by_field_name("name")
+            .map(|n| node_text(n, src).to_owned())
+            .unwrap_or_else(|| "ctor".to_owned());
+        let line = start_line(member);
+        out.items.push(Item {
+            kind: ItemKind::Function,
+            name,
+            visibility: Visibility::Public,
+            start_line: line,
+            end_line: end_line(member),
+            signature: String::new(),
+            doc_summary: None,
+            is_test: false,
+        });
+        out.item_scopes.push(scope.to_owned());
+        out.item_owners.push(Some(owner.to_owned()));
+    }
+}
+
+fn decl_name(node: Node<'_>, src: &[u8]) -> Option<String> {
+    let name = node.child_by_field_name("name")?;
+    let text = node_text(name, src).trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn join_scope(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}::{name}")
+    }
+}
