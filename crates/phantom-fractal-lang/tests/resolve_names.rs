@@ -205,6 +205,48 @@ fn w17_kinds_reasons_links_and_display_helpers_round_trip() {
 }
 
 #[test]
+fn language_path_defaults_delegate_to_extract_and_parse_flag() {
+    use phantom_fractal_lang::{Extract, ExtractError, Item, ItemKind, Language, Visibility};
+
+    struct PathProbe;
+    impl Language for PathProbe {
+        fn name(&self) -> &'static str {
+            "probe"
+        }
+        fn extensions(&self) -> &'static [&'static str] {
+            &["pr"]
+        }
+        fn extract(&self, source: &str) -> Result<Extract, ExtractError> {
+            let mut out = Extract::default();
+            if source == "mark" {
+                out.items.push(Item {
+                    kind: ItemKind::Function,
+                    name: "marked".into(),
+                    visibility: Visibility::Private,
+                    start_line: 1,
+                    end_line: 1,
+                    signature: "fn marked()".into(),
+                    doc_summary: None,
+                    is_test: false,
+                });
+            }
+            Ok(out)
+        }
+        fn has_parse_errors(&self, source: &str) -> bool {
+            source == "syntax-error"
+        }
+    }
+    let lang = PathProbe;
+    let via_path = lang
+        .extract_path("ignored/path.pr", "mark")
+        .expect("extract_path");
+    let direct = lang.extract("mark").expect("extract");
+    assert_eq!(via_path.items, direct.items);
+    assert!(lang.has_parse_errors_path("other.pr", "syntax-error"));
+    assert!(!lang.has_parse_errors_path("other.pr", "clean"));
+}
+
+#[test]
 fn ts_parse_qual_rewrites_dots_only_after_file_separator() {
     use phantom_fractal_lang::{format_file_display, parse_qual_input};
     assert_eq!(

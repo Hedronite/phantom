@@ -366,3 +366,32 @@ pub(crate) fn risk(counts: &Counts, reasons: &[ReasonCount]) -> Risk {
         Risk::Low
     }
 }
+
+#[cfg(test)]
+mod typescript_reason_tests {
+    use super::{CompletenessReason, ReasonInputs, eval_target_reason};
+
+    #[test]
+    fn typescript_target_reasons_follow_input_flags() {
+        let inputs = ReasonInputs {
+            unresolved: 0,
+            macro_args: 0,
+            value_refs: 0,
+            skipped: Some(0),
+            build_excluded: None,
+            trait_dispatch: false,
+            interface_dispatch: false,
+            external_users: false,
+            ts_dynamic_import: true,
+            ts_ambient: true,
+        };
+        assert_eq!(
+            eval_target_reason(CompletenessReason::TypeScriptDynamicImport, &inputs),
+            Some(Some(None))
+        );
+        assert_eq!(
+            eval_target_reason(CompletenessReason::TypeScriptAmbientTarget, &inputs),
+            Some(Some(None))
+        );
+    }
+}

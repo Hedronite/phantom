@@ -1333,6 +1333,45 @@ mod resolve_pkg_tests {
         );
         // Winner is NOT entries[0] ("go.mod" -> 30): catches `entries.len() == 1` mutation.
         assert_eq!(resolve_package_id(&pkg_ids, "app", "main.go").unwrap(), 30);
+        assert_eq!(
+            manifest_match_score("app/package.json", "app/src/run.ts", false, true),
+            (2, 4)
+        );
+        assert_eq!(
+            manifest_match_score("Cargo.toml", "app/src/run.ts", false, true),
+            (1, 1)
+        );
+
+        pkg_ids.insert(
+            "dual".to_owned(),
+            vec![
+                ("Cargo.toml".to_owned(), 1),
+                ("app/package.json".to_owned(), 2),
+            ],
+        );
+        assert_eq!(
+            resolve_package_id(&pkg_ids, "dual", "app/src/run.ts").unwrap(),
+            2
+        );
+        assert_eq!(
+            resolve_package_id(&pkg_ids, "dual", "src/lib.rs").unwrap(),
+            1
+        );
+
+        pkg_ids.insert(
+            "web".to_owned(),
+            vec![
+                ("Cargo.toml".to_owned(), 10),
+                ("pkg/package.json".to_owned(), 20),
+            ],
+        );
+        for root in ["src/App.tsx", "src/App.mts", "src/App.cts", "src/App.ts"] {
+            assert_eq!(
+                resolve_package_id(&pkg_ids, "web", root).unwrap(),
+                20,
+                "{root}"
+            );
+        }
         // Nested dir len=1 ("a/go.mod" -> score 2) beats root ("go.mod" -> score 1): catches `+ 1` -> `* 1`.
         assert_eq!(
             resolve_package_id(&pkg_ids, "app", "a/main.go").unwrap(),

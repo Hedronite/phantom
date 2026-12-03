@@ -380,3 +380,37 @@ fn an_open_runs_only_the_migrations_the_stamp_needs() {
         ]
     );
 }
+
+#[test]
+fn v5_database_without_workspace_private_column_gains_it_on_open() {
+    let db = TempDb::new("v5-mig-col");
+    assert_outside_workspace(db.path());
+    drop(Store::open(db.path()).expect("create"));
+    {
+        let conn = Connection::open(db.path()).expect("sqlite");
+        conn.execute_batch(
+            "ALTER TABLE packages DROP COLUMN workspace_private;
+             UPDATE meta SET value = 5 WHERE key = 'schema_version';
+             PRAGMA user_version = 5;",
+        )
+        .expect("downgrade");
+    }
+    {
+        let conn = Connection::open(db.path()).expect("sqlite");
+        let mut stmt = conn
+            .prepare(
+                "SELECT 1 FROM pragma_table_info('packages') WHERE name = 'workspace_private' LIMIT 1",
+            )
+            .expect("pragma");
+        assert!(!stmt.exists([]).expect("probe"));
+    }
+    let store = Store::open(db.path()).expect("open");
+    assert_eq!(store.schema_version().expect("schema"), SCHEMA_VERSION);
+    let conn = Connection::open(db.path()).expect("sqlite");
+    let mut stmt = conn
+        .prepare(
+            "SELECT 1 FROM pragma_table_info('packages') WHERE name = 'workspace_private' LIMIT 1",
+        )
+        .expect("pragma");
+    assert!(stmt.exists([]).expect("probe"));
+}

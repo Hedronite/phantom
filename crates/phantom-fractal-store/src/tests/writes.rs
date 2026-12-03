@@ -971,3 +971,57 @@ fn multilang_kinds_refs_edges_links_and_unresolved_value_ref() {
     let impl_rows = store.edges_of_kind("impl").expect("impl");
     assert_eq!(impl_rows[0].reason, "structural-impl");
 }
+
+#[test]
+fn workspace_private_round_trips_in_symbol_facts() {
+    use crate::Package;
+    use phantom_fractal_lang::{Module, Target, TargetKind};
+
+    let db = TempDb::new("ws-priv-facts");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let language = language();
+    store
+        .put_source(
+            "src/alpha.rs",
+            "pub fn alpha() {}
+",
+            0,
+            &language,
+        )
+        .expect("put");
+    let package = Package {
+        name: "sample".to_owned(),
+        version: None,
+        manifest_path: "Cargo.toml".to_owned(),
+        workspace_private: Some(true),
+    };
+    let targets = vec![phantom_fractal_lang::Target {
+        id: 1,
+        package: "sample".to_owned(),
+        name: "sample".to_owned(),
+        kind: TargetKind::Lib,
+        root: "src/alpha.rs".to_owned(),
+    }];
+    let modules = vec![Module {
+        id: 1,
+        target: 1,
+        parent: None,
+        path: "crate".to_owned(),
+        file: "src/alpha.rs".to_owned(),
+        scope: String::new(),
+    }];
+    store
+        .write_crate_graph(std::slice::from_ref(&package), &targets, &modules, &[])
+        .expect("graph");
+    let alpha = store
+        .graph_symbols()
+        .expect("symbols")
+        .into_iter()
+        .find(|symbol| symbol.name == "alpha")
+        .expect("alpha symbol");
+    let facts = store.symbol_facts(alpha.id).expect("facts").expect("row");
+    assert_eq!(facts.package_workspace_private, Some(true));
+    let all = store.symbol_facts_all().expect("all");
+    assert_eq!(all[0].package_workspace_private, Some(true));
+}

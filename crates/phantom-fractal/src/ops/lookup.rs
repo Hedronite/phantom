@@ -496,6 +496,16 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn lang_of_recognizes_typescript_extensions() {
+        assert_eq!(super::lang_of("src/a.ts"), "ts");
+        assert_eq!(super::lang_of("pkg/b.tsx"), "ts");
+        assert_eq!(super::lang_of("c.mts"), "ts");
+        assert_eq!(super::lang_of("d.cts"), "ts");
+        assert_eq!(super::lang_of("main.go"), "go");
+        assert_eq!(super::lang_of("lib.rs"), "rust");
+    }
+
     fn a_retry_puts_the_name_where_the_miss_was() {
         for (retry, line) in [
             (Retry::Verb("callers"), "phantom-fractal callers -- new"),

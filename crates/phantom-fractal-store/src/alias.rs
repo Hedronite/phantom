@@ -552,6 +552,25 @@ mod tests {
     use super::*;
 
     #[test]
+    #[test]
+    #[test]
+    fn typescript_scope_aliases_rewrite_scoped_queries() {
+        let targets = vec![StoredTarget {
+            target_id: 1,
+            package_id: 1,
+            package_name: "scoped-pkg".to_owned(),
+            target_name: "web".to_owned(),
+            kind: "lib".to_owned(),
+            lang: "ts".to_owned(),
+            module_id: Some(10),
+            module_path: "@scope/pkg".to_owned(),
+        }];
+        let scopes = resolve_alias_targets(&targets, "@scope/pkg::Helper.run");
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].1.rewritten, "@scope/pkg::Helper::run");
+        assert!(resolve_alias_targets(&targets, "@scope/other::Helper").is_empty());
+    }
+
     fn go_short_alias_rejects_empty_member_after_dot() {
         let targets = vec![StoredTarget {
             target_id: 1,

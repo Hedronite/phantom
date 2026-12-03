@@ -1577,6 +1577,157 @@ other.com/mod	Other
     assert_eq!(store.target_name(999999).expect("missing"), None);
 }
 
+pub(super) struct TsFixtureLang {
+    entries: std::collections::BTreeMap<&'static str, phantom_fractal_lang::Extract>,
+}
+
+impl TsFixtureLang {
+    pub(super) fn new(entries: Vec<(&'static str, phantom_fractal_lang::Extract)>) -> Self {
+        Self {
+            entries: entries.into_iter().collect(),
+        }
+    }
+}
+
+impl phantom_fractal_lang::Language for TsFixtureLang {
+    fn name(&self) -> &'static str {
+        "ts"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &["ts", "tsx", "mts", "cts"]
+    }
+
+    fn extract(
+        &self,
+        source: &str,
+    ) -> Result<phantom_fractal_lang::Extract, phantom_fractal_lang::ExtractError> {
+        Ok(self.entries.get(source).cloned().unwrap_or_default())
+    }
+}
+
+#[test]
+fn duplicate_app_package_links_ts_targets_to_package_json_manifest() {
+    let db = TempDb::new("dup-ts-app");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let ts = TsFixtureLang::new(vec![(
+        "export function run() {}",
+        phantom_fractal_lang::Extract {
+            items: vec![go_item(phantom_fractal_lang::ItemKind::Function, "run", 1)],
+            item_scopes: vec![String::new()],
+            ..phantom_fractal_lang::Extract::default()
+        },
+    )]);
+    store
+        .put_source("app/src/run.ts", "export function run() {}", 1, &ts)
+        .expect("put");
+    store
+        .write_crate_graph(
+            &[
+                Package {
+                    name: "app".to_owned(),
+                    version: None,
+                    manifest_path: "Cargo.toml".to_owned(),
+                    workspace_private: None,
+                },
+                Package {
+                    name: "app".to_owned(),
+                    version: None,
+                    manifest_path: "app/package.json".to_owned(),
+                    workspace_private: None,
+                },
+            ],
+            &[
+                phantom_fractal_lang::Target {
+                    id: 1,
+                    package: "app".to_owned(),
+                    name: "app".to_owned(),
+                    kind: phantom_fractal_lang::TargetKind::Lib,
+                    root: "src/lib.rs".to_owned(),
+                },
+                phantom_fractal_lang::Target {
+                    id: 2,
+                    package: "app".to_owned(),
+                    name: "web".to_owned(),
+                    kind: phantom_fractal_lang::TargetKind::Lib,
+                    root: "app/src/run.ts".to_owned(),
+                },
+            ],
+            &[phantom_fractal_lang::Module {
+                id: 1,
+                target: 2,
+                parent: None,
+                path: "@scope/pkg".to_owned(),
+                file: "app/src/run.ts".to_owned(),
+                scope: String::new(),
+            }],
+            &[],
+        )
+        .expect("graph");
+    let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+    let manifest: String = conn
+        .query_row(
+            "SELECT p.manifest_path FROM packages p
+             JOIN targets t ON t.package_id = p.id
+             WHERE t.root_file = ?1",
+            ["app/src/run.ts"],
+            |row| row.get(0),
+        )
+        .expect("row");
+    assert_eq!(manifest, "app/package.json");
+}
+
+#[test]
+fn typescript_scope_aliases_resolve_scoped_queries() {
+    let db = TempDb::new("ts-alias");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let ts = TsFixtureLang::new(vec![(
+        "export function Helper() {}",
+        phantom_fractal_lang::Extract {
+            items: vec![go_item(
+                phantom_fractal_lang::ItemKind::Function,
+                "Helper",
+                1,
+            )],
+            item_scopes: vec![String::new()],
+            ..phantom_fractal_lang::Extract::default()
+        },
+    )]);
+    store
+        .put_source("web/lib.ts", "export function Helper() {}", 1, &ts)
+        .expect("put");
+    store
+        .write_crate_graph(
+            &[Package {
+                name: "@scope/pkg".to_owned(),
+                version: None,
+                manifest_path: "web/package.json".to_owned(),
+                workspace_private: None,
+            }],
+            &[phantom_fractal_lang::Target {
+                id: 1,
+                package: "@scope/pkg".to_owned(),
+                name: "web".to_owned(),
+                kind: phantom_fractal_lang::TargetKind::Lib,
+                root: "web/lib.ts".to_owned(),
+            }],
+            &[phantom_fractal_lang::Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "@scope/pkg".to_owned(),
+                file: "web/lib.ts".to_owned(),
+                scope: String::new(),
+            }],
+            &[],
+        )
+        .expect("graph");
+    let hits = store.symbols_matching("@scope/pkg::Helper").expect("alias");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].file, "web/lib.ts");
+}
 struct ParseErrorOnlyLang;
 impl phantom_fractal_lang::Language for ParseErrorOnlyLang {
     fn name(&self) -> &'static str {
