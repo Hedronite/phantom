@@ -1,7 +1,7 @@
 //! Broad regression tests to keep in-diff mutants caught.
 
 use phantom_fractal_extract::{LanguageDriver, ManifestFile};
-use phantom_fractal_lang::{ExtractError, ItemKind, Language, RefKind, ResolveInput, Resolver};
+use phantom_fractal_lang::{CallRef, ExtractError, Id, ItemKind, Language, LinkKind, Module, RefKind, ResolveInput, Resolver, Symbol, SymbolKind, Target, TargetKind, UseBinding};
 
 use crate::{TsLanguage, TsResolver, load_tsconfig_program, parse_package_json};
 use phantom_fractal_extract::TsDriver;
@@ -403,4 +403,176 @@ fn member_value_ref_and_call_callee_distinct() {
             r.kind == phantom_fractal_lang::RefKind::MethodCall && r.last_segment == "m"
         })
     );
+}
+fn twin_method_input() -> ResolveInput {
+    ResolveInput {
+        targets: vec![Target {
+            id: 1,
+            package: "p".into(),
+            name: "p".into(),
+            kind: TargetKind::Lib,
+            root: "a.ts".into(),
+        }],
+        modules: vec![Module {
+            id: 1,
+            target: 1,
+            parent: None,
+            path: "a.ts".into(),
+            file: "a.ts".into(),
+            scope: String::new(),
+        }],
+        symbols: vec![
+            Symbol {
+                id: 10,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("Base".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 11,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("Sub".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 12,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ],
+        uses: vec![],
+        refs: vec![CallRef {
+            id: 1,
+            from: Some(12),
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            kind: RefKind::MethodCall,
+            text: "this.m".into(),
+            receiver: Some("this".into()),
+            receiver_type: None,
+            shadowed: false,
+        }],
+        deps: vec![],
+    }
+}
+
+#[test]
+fn ambiguous_twin_methods_stays_unresolved() {
+    let input = twin_method_input();
+    let (edges, counts) = TsResolver::new().resolve(&input);
+    assert!(edges.is_empty());
+    assert!(counts.unresolved >= 1);
+}
+
+#[test]
+fn glob_import_link_is_inexact() {
+    let input = ResolveInput {
+        targets: vec![Target {
+            id: 1,
+            package: "p".into(),
+            name: "p".into(),
+            kind: TargetKind::Lib,
+            root: "a.ts".into(),
+        }],
+        modules: vec![
+            Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "a.ts".into(),
+                file: "a.ts".into(),
+                scope: String::new(),
+            },
+            Module {
+                id: 2,
+                target: 1,
+                parent: None,
+                path: "barrel.ts".into(),
+                file: "barrel.ts".into(),
+                scope: String::new(),
+            },
+        ],
+        symbols: vec![],
+        uses: vec![UseBinding {
+            id: 1,
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            path: "./barrel.ts".into(),
+            alias: None,
+            glob: true,
+        }],
+        refs: vec![],
+        deps: vec![],
+    };
+    let graph = TsResolver::new().resolve_graph(&input);
+    assert_eq!(graph.links.len(), 1);
+    assert_eq!(graph.links[0].kind, LinkKind::Import);
+    assert!(graph.links[0].confidence < 1.0);
+}
+
+#[test]
+fn import_resolves_module_by_file_path() {
+    let input = ResolveInput {
+        targets: vec![Target {
+            id: 1,
+            package: "p".into(),
+            name: "p".into(),
+            kind: TargetKind::Lib,
+            root: "dep.ts".into(),
+        }],
+        modules: vec![
+            Module {
+                id: 1,
+                target: 1,
+                parent: None,
+                path: "a.ts".into(),
+                file: "a.ts".into(),
+                scope: String::new(),
+            },
+            Module {
+                id: 2,
+                target: 1,
+                parent: None,
+                path: "dep.ts".into(),
+                file: "dep.ts".into(),
+                scope: String::new(),
+            },
+        ],
+        symbols: vec![],
+        uses: vec![UseBinding {
+            id: 1,
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            path: "dep.ts".into(),
+            alias: None,
+            glob: false,
+        }],
+        refs: vec![],
+        deps: vec![],
+    };
+    let graph = TsResolver::new().resolve_graph(&input);
+    assert_eq!(graph.links.len(), 1);
+    assert!((graph.links[0].confidence - 1.0).abs() < f64::EPSILON);
 }
