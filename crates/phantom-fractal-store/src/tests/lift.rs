@@ -195,8 +195,8 @@ fn a_version_one_database_migrates_through_two_and_three_to_four() {
     }
     let before = file_bytes_before(db.path());
     let store = Store::open(db.path()).expect("open migrates");
-    assert_eq!(store.schema_version().expect("version"), 5);
-    assert_eq!(store.user_version().expect("user_version"), 5);
+    assert_eq!(store.schema_version().expect("version"), 6);
+    assert_eq!(store.user_version().expect("user_version"), 6);
     drop(store);
     // The migration wrote the database, unlike the refusal cases.
     assert_ne!(file_bytes_before(db.path()), before);
