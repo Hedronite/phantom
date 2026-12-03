@@ -338,20 +338,19 @@ fn has_low_confidence_ts_caller(source: &impl ImpactSource, target: &SymbolFacts
         .is_some_and(|hits| hits.iter().any(|h| h.confidence < 1.0))
 }
 
+fn ts_targets_have_dynamic(source: &impl ImpactSource, ts_targets: &[&SymbolFacts]) -> bool {
+    ts_dynamic_ref_count(source)
+        || ts_targets
+            .iter()
+            .any(|t| has_low_confidence_ts_caller(source, t))
+}
+
 fn has_typescript_dynamic(source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
     let ts_targets: Vec<_> = targets
         .iter()
         .filter(|t| is_typescript_file(&t.file))
         .collect();
-    if ts_targets.is_empty() {
-        return false;
-    }
-    if ts_dynamic_ref_count(source) {
-        return true;
-    }
-    ts_targets
-        .iter()
-        .any(|t| has_low_confidence_ts_caller(source, t))
+    !ts_targets.is_empty() && ts_targets_have_dynamic(source, &ts_targets)
 }
 
 fn has_typescript_ambient(_source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
