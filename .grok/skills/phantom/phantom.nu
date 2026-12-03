@@ -27,13 +27,15 @@
 # may also come before the command; they are handed to it unchanged, so a
 # command that does not take one says so as a usage error.
 #
-# A name in `where`'s display shape, `file.rs:LINE Owner::name` or
-# `file.go:LINE Owner.name`, is read as the path-qualified
-# `file.rs::Owner::name` or `file.go::Owner.name`. No name the CLI resolves
-# has that shape, so no answered query changes.
+# A name in `where`'s display shape, `file.rs:LINE Owner::name`,
+# `file.go:LINE Owner.name`, or `file.ts:LINE pkg.Func`, is read as the
+# path-qualified `file.rs::Owner::name`, `file.go::Owner.name`, or
+# `file.ts::pkg.Func`. No name the CLI resolves has that shape, so no
+# answered query changes.
 #
-# Go names use `.`. The displays this script builds for a `.go` file name
-# the owner of a method whatever its case, so each reads back as given.
+# Go and TypeScript names use `.`. The displays this script builds for
+# a `.go` or `.ts` file name the owner of a method whatever its case, so
+# each reads back as given.
 #
 # CLI each command actually runs:
 #   where        show [--repo=R] -- NAME, then find -- NAME on not_found
@@ -56,10 +58,11 @@
 const DISPLAY_SHAPES = [
   '\A(?<file>[\w./-]+\.rs):[0-9]+ (?<qual>[\w:]+)\z'
   '\A(?<file>[\w./-]+\.go):[0-9]+ (?<qual>[\w.:]+)\z'
+  '\A(?<file>[\w./@-]+\.(?:ts|tsx|mts|cts)):[0-9]+ (?<qual>[\w.:@/-]+)\z'
 ]
 
 const COUNT_NOTE = "raw counts: for every tracked file, the non-merge commits it shares with FILE in the scanned window, no decay and no lift floor; commits over scope.bulk_skip files are skipped and counted in scan.skipped_bulk; history, not dependency"
-const RUST_NOTE = "--rust: indexed Rust and Go files only, decay-weighted (90 days) and lift-filtered; together_decayed is a weight, not a commit count; for raw counts over every tracked file, drop --rust"
+const RUST_NOTE = "--rust: indexed Rust, Go, and TypeScript files only, decay-weighted (90 days) and lift-filtered; together_decayed is a weight, not a commit count; for raw counts over every tracked file, drop --rust"
 
 # The most a `--limit` lists.
 const LIMIT_CAP = 100
@@ -82,7 +85,7 @@ const HELP = {
     { usage: "diff-impact [--against REF]", answers: "what the uncommitted change reaches" }
     { usage: "path FROM TO", answers: "how A reaches B" }
     { usage: "cochange FILE [--limit N]", answers: "which tracked files change in the same commits: raw counts" }
-    { usage: "cochange --rust FILE [--limit N] [--min-lift X]", answers: "which indexed Rust and Go files tend to move with FILE: weights" }
+    { usage: "cochange --rust FILE [--limit N] [--min-lift X]", answers: "which indexed Rust, Go, and TypeScript files tend to move with FILE: weights" }
     { usage: "map [--budget N] [--focus PATH]", answers: "orient: ranked files and their symbols" }
     { usage: "rank [--files] [--limit N] [--focus PATH]", answers: "the most central symbols or files" }
     { usage: "show NAME [--source]", answers: "one symbol with its callers and callees" }
@@ -90,7 +93,7 @@ const HELP = {
     { usage: "index [PATH]", answers: "builds or refreshes the index; Phantom's data directory only" }
   ]
   flags: "--repo R, --limit N and --depth N go before or after the command; a word after -- is never a flag"
-  names: "NAME: a bare name, Type::method, module::name, <crate>::item, path:line of a definition (fresh index only), or a display from any reply; Go: pkg.Func, Type.Method, import/path.Func, file.go::Type.Method; on kind ambiguous, rerun with one of matches[].display"
+  names: "NAME: a bare name, Type::method, module::name, <crate>::item, path:line of a definition (fresh index only), or a display from any reply; Go: pkg.Func, Type.Method, import/path.Func, file.go::Type.Method; TS: pkg.Func, Type.method, @scope/pkg::Symbol, file.ts::Type.method; on kind ambiguous, rerun with one of matches[].display"
   limit: "--limit 1 to 100; above 100 is cut to 100, and meta.limit {asked, used} and data.truncated say so. Keep --limit and --budget small: a harness may cut long output"
   calls: "one phantomq command per shell call, never chained with ; or &&: a harness may cut combined output near 10 KB"
   miss: "on kind not_found nothing is guessed: did_you_mean lists symbols, and retry is the command for the first"
@@ -194,7 +197,7 @@ def failure [command: string, code: int, stdout: string, stderr: string, doc: an
 
 # `word` as one POSIX shell word, quoted unless it is plain.
 def shell-word [word: string] {
-  if $word =~ '\A[A-Za-z0-9_./:-]+\z' { $word } else {
+  if $word =~ '\A[A-Za-z0-9_./:@-]+\z' { $word } else {
     let inner = ($word | str replace --all "'" "'\\''")
     $"'($inner)'"
   }
@@ -372,12 +375,16 @@ def is-upper [s: string] {
 
 def is-go [file: string] { $file | str ends-with ".go" }
 
+def is-ts [file: string] {
+  ($file | str ends-with ".ts") or ($file | str ends-with ".tsx") or ($file | str ends-with ".mts") or ($file | str ends-with ".cts")
+}
+
 # `crate::tui::app::App::watch_dir` -> `App::watch_dir`; a free function
 # keeps its own name. The owner is kept when it looks like a type.
 # For a `.go` file, `import/path.Type.Method` -> `Type.Method`: an import
 # path may hold dots, so the name is cut from the right, by `kind`.
 def short-name [file: string, qual: string, kind: any] {
-  if (is-go $file) {
+  if (is-go $file) or (is-ts $file) {
     let keep = if $kind == "method" { 2 } else { 1 }
     return ($qual | str replace --all "::" "." | split row "." | last $keep | str join ".")
   }
@@ -406,7 +413,7 @@ def at-line [path: string, line: any, qual: string, kind: any] {
 # `file::name` for a reply that names a symbol by its bare name. In a
 # `.go` file the stored key, `file#Owner::name#kind#n`, supplies the owner.
 def at-key [file: string, name: string, key: any] {
-  if (is-go $file) and $key != null {
+  if ((is-go $file) or (is-ts $file)) and $key != null {
     let qual = ($key | str replace $"($file)#" "" | split row "#" | first)
     $"($file)::($qual | str replace --all '::' '.')"
   } else {

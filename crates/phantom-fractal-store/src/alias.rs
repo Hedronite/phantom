@@ -117,15 +117,15 @@ fn resolve_alias_targets(
     targets: &[StoredTarget],
     query: &str,
 ) -> Vec<(ScopeFilter, AliasRewrite)> {
+    let ts = ts_scope_aliases(targets, query);
+    if !ts.is_empty() {
+        return ts;
+    }
     let rust = rust_crate_aliases(targets, query);
     if !rust.is_empty() {
         return rust;
     }
-    let go = go_package_aliases(targets, query);
-    if !go.is_empty() {
-        return go;
-    }
-    ts_scope_aliases(targets, query)
+    go_package_aliases(targets, query)
 }
 
 fn ts_scope_aliases(targets: &[StoredTarget], query: &str) -> Vec<(ScopeFilter, AliasRewrite)> {
@@ -565,6 +565,7 @@ mod tests {
         }];
         let scopes = resolve_alias_targets(&targets, "@scope/pkg::Helper.run");
         assert_eq!(scopes.len(), 1);
+        assert!(matches!(scopes[0].0, ScopeFilter::Module(10)));
         assert_eq!(scopes[0].1.rewritten, "@scope/pkg::Helper::run");
         assert!(resolve_alias_targets(&targets, "@scope/other::Helper").is_empty());
     }

@@ -211,6 +211,10 @@ fn a_new_install_with_no_data_directory_is_ok() {
     assert_eq!(check(&data, "extractor")["detail"], "16");
     let grammar = check(&data, "grammar")["detail"].as_str().expect("grammar");
     assert!(grammar.starts_with("tree-sitter-rust 0."), "{grammar}");
+    assert!(
+        grammar.ends_with("tree-sitter-typescript 0.23.2"),
+        "{grammar}"
+    );
     // An extra argument is usage.
     let (code, line) = run(
         BINS[0],

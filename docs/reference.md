@@ -16,7 +16,7 @@ The `phantom-fractal` package builds two binaries from one `main.rs`: `phantom-f
 
 They have sixteen commands:
 
-- `index PATH` walks the Rust and Go files under PATH, extracts their items, imports (`use` paths in Rust), and calls, and stores them in a SQLite database in the Phantom data directory. It then builds each package's module tree and resolves calls to edges, as [Calls](#calls) describes, adds `import` and `impl` edges, and stores the rank of the graph, as [Rank](#rank) describes. On a git root it also reads the history and stores which files change together, as [Co-change](#co-change) describes. PATH itself is only read. It holds the database's writer lock while it runs, as [Freshness](#freshness) describes. A second run over an unchanged tree and an unmoved HEAD writes nothing.
+- `index PATH` walks the Rust, Go, and TypeScript files under PATH, extracts their items, imports (`use` paths in Rust, ES imports in TypeScript), and calls, and stores them in a SQLite database in the Phantom data directory. It then builds each package's module tree and resolves calls to edges, as [Calls](#calls) describes, adds `import` and `impl` edges, and stores the rank of the graph, as [Rank](#rank) describes. On a git root it also reads the history and stores which files change together, as [Co-change](#co-change) describes. PATH itself is only read. It holds the database's writer lock while it runs, as [Freshness](#freshness) describes. A second run over an unchanged tree and an unmoved HEAD writes nothing.
 - `find NAME` returns the indexed symbols named exactly NAME as `hits`, each with its kind, visibility, path, and line, ordered by path and then line. Methods are included: a function, struct, enum, trait or module hit gives its bare name, and a method hit gives its qualified name, such as `crate::meta::Meta::page`, since the bare name does not say whose method it is. It returns at most 100; `truncated` is true when more matched. A name that was not indexed returns no hits.
 - `callers SYMBOL` returns the resolved calls to SYMBOL.
 - `callees SYMBOL` returns the resolved calls SYMBOL makes, and `unresolved_calls`: how many calls, method calls, and macros inside SYMBOL have no edge.
@@ -94,6 +94,14 @@ In a Go tree, names are spelled with `.`:
 - by file, `dir/f.go::Func` or `dir/f.go::Type.Method`, and `path:line` as above.
 
 Replies spell Go names the same way: `import/path.Type.Method`, and `dir/f.go::Type.Method` as `display`.
+
+In a TypeScript tree, names are also spelled with `.`:
+
+- a bare name, `Type.method`, or a function under its package name, such as `pkg.func` or `@scope/pkg.func`;
+- a scoped package name from `package.json`, such as `@scope/pkg::Symbol` or `@scope/pkg::Type.method`;
+- by file, `dir/f.ts::Type.method` (also `.tsx`, `.mts`, `.cts`), and `path:line` as above.
+
+Replies spell TypeScript names the same way: `@scope/pkg.Type.method`, and `dir/f.ts::Type.method` as `display`.
 
 Output names a Rust symbol by its qualified name from `crate`, such as `crate::tests::check`. In a workspace, `crate` is the symbol's own target, and `path` or `symbol_path` says which package it is in. A symbol in an orphan file has no module, so its name starts at its own name or `impl` type.
 
@@ -275,11 +283,13 @@ A test that is reached goes to `tests`, with its depth, and never to `groups`. I
 | `unresolved_refs` | Calls or method calls whose last segment is SYMBOL's name have no edge. | how many |
 | `macro_boundary` | Call-shaped names inside macros end in SYMBOL's name and have no edge. One that [Calls inside macros](#calls-inside-macros) places is an ordinary caller instead. | how many |
 | `trait_dispatch` | SYMBOL is a method of a trait impl, which dynamic or generic calls reach with no edge. | null |
-| `parse_skipped_files` | The last `index` skipped source files (`.rs` or `.go`), or its count is unknown. | the count, or null |
+| `parse_skipped_files` | The last `index` skipped source files (`.rs`, `.go`, or TypeScript extensions), or its count is unknown. | the count, or null |
 | `external_users_possible` | SYMBOL is `pub` in a lib target, so code outside the indexed tree may call it. | null |
 | `interface_dispatch` | SYMBOL is a Go method that a call through an interface value can reach by structural satisfaction, with no edge. | null |
 | `value_reference` | SYMBOL's name is used as a value rather than called, such as a Go func value or callback, so calls through that value have no edge. | how many |
 | `build_excluded` | Go files were left out by build constraints under the pinned configuration (`linux/amd64`, `unix`, `cgo` off, `gc`). | how many |
+| `typescript_dynamic_import` | SYMBOL is reached through a non-literal `import()` or another dynamic edge the resolver does not place. | null |
+| `typescript_ambient_target` | SYMBOL is known only from ambient `.d.ts` or unindexed JavaScript. | null |
 | `truncated` | The answer was cut to its node cap, so it is a partial graph. `graph` only. | null |
 
 `exact` is true only when `reasons` is empty. The reasons are worked out for SYMBOL alone, not for the symbols it reaches.

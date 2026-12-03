@@ -6,7 +6,7 @@
 //! short.
 
 /// Sent with `initialize`: the README "For agents" list, trimmed.
-pub(crate) const INSTRUCTIONS: &str = "Phantom answers questions about a Rust or Go tree from a local index built from source text alone; nothing is compiled or run, and no language server is needed.
+pub(crate) const INSTRUCTIONS: &str = "Phantom answers questions about a Rust, Go, or TypeScript tree from a local index built from source text alone; nothing is compiled or run, and no language server is needed.
 - Where is X defined: find_symbols with the bare name (methods included), or show_symbol with a qualified one.
 - What X is: show_symbol gives the signature, doc summary, span, members, and the first 20 callers and callees.
 - Who calls X, and what X calls: callers and callees; read callers_distinct and files for the grouped answer.
@@ -15,7 +15,7 @@ pub(crate) const INSTRUCTIONS: &str = "Phantom answers questions about a Rust or
 - What matters most here: top_ranked; an overview that fits your context: repo_map with a budget in tokens.
 - What the graph looks like: repo_graph returns the whole index as nodes and edges, for files or symbols, or one focus's neighbourhood; a truncated or stale graph is not exact.
 - What usually changes with a file: cochange. It is decay-weighted, lift-filtered and over indexed files only; for raw commit counts over every tracked file use mode count, or git.
-- Names: a bare name such as parse, Type::method such as App::watch_dir, a module path such as tui::app::App::watch_dir or app::watch_dir, the same under a workspace crate's name, or path:line of a definition while the index is fresh.
+- Names: a bare name such as parse, Type::method such as App::watch_dir, a module path such as tui::app::App::watch_dir or app::watch_dir, the same under a workspace crate's name, Go pkg.Func and Type.Method, TS pkg.Func and Type.method or @scope/pkg::Symbol, or path:line of a definition while the index is fresh.
 - On ambiguous, pick a candidate and call show_symbol with its stable_key as id. On not_found nothing is guessed: read did_you_mean; data.retry is the command line that asks about the first suggestion.
 - A caller reached only through a re-export or a macro may be missing: confirm with one grep when completeness matters.
 - Is the index current: every result's meta.stale; repo_status says what changed. When it matters, refresh it: index_repo if offered, or phantom-fractal index .
@@ -112,7 +112,7 @@ pub(crate) const REPOS: &str = "Which trees can this server answer for: this ser
     file and symbol counts, by key. No path is given.";
 
 pub(crate) const INDEX_REPO: &str = "Build or refresh the index: whenever it is missing \
-    (`no_index`) or stale (`meta.stale`), or to make it current. It indexes the Rust and Go files under \
+    (`no_index`) or stale (`meta.stale`), or to make it current. It indexes the Rust, Go, and TypeScript files under \
     `path` and resolves their calls. The index is written only to Phantom's own data directory, \
     never under `path` or anywhere in the repository. A second run with nothing changed writes \
     nothing.";
