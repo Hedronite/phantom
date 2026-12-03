@@ -397,10 +397,7 @@ fn literal_dynamic_import_does_not_emit_call_ref() {
 fn eval_call_short_circuits_before_fallback_push() {
     let lang = TsLanguage::new();
     let out = lang
-        .extract_path(
-            "a.ts",
-            r#"eval("x"); require("./a"); import("pkg");"#,
-        )
+        .extract_path("a.ts", r#"eval("x"); require("./a"); import("pkg");"#)
         .unwrap();
     assert_eq!(out.refs.len(), 1);
     assert_eq!(out.refs[0].text, "eval");

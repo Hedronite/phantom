@@ -100,7 +100,9 @@ fn fold_path_under_repo(path: &Path) -> Option<PathBuf> {
 }
 
 fn path_within_repo(repo_root: &Path, absolute: &Path) -> Option<PathBuf> {
-    absolute.starts_with(repo_root).then(|| absolute.to_path_buf())
+    absolute
+        .starts_with(repo_root)
+        .then(|| absolute.to_path_buf())
 }
 
 pub fn normalize_under_repo(repo_root: &Path, path: &Path) -> Option<PathBuf> {
@@ -238,15 +240,23 @@ fn split_package_spec(spec: &str) -> (String, String) {
     (spec.to_owned(), String::new())
 }
 
-
 fn package_entry_path(pkg: &PackageJson, subpath: &str) -> Option<String> {
     match &pkg.exports {
         ExportsField::String(s) if subpath.is_empty() => Some(s.clone()),
         ExportsField::Map(entries) => {
-            let key = if subpath.is_empty() { ".".to_owned() } else { format!("./{subpath}") };
-            entries.iter().find(|(k, _)| k == &key).map(|(_, v)| v.clone())
+            let key = if subpath.is_empty() {
+                ".".to_owned()
+            } else {
+                format!("./{subpath}")
+            };
+            entries
+                .iter()
+                .find(|(k, _)| k == &key)
+                .map(|(_, v)| v.clone())
         }
-        ExportsField::Absent if subpath.is_empty() => pkg.module.clone().or_else(|| pkg.main.clone()),
+        ExportsField::Absent if subpath.is_empty() => {
+            pkg.module.clone().or_else(|| pkg.main.clone())
+        }
         _ => None,
     }
 }
@@ -257,7 +267,11 @@ fn module_path_from_rel(dir: &str, rel: &str, repo_root: &Path) -> Option<Module
     if !abs.is_file() {
         return None;
     }
-    let path = abs.strip_prefix(repo_root).unwrap_or(&abs).to_string_lossy().replace("\\", "/");
+    let path = abs
+        .strip_prefix(repo_root)
+        .unwrap_or(&abs)
+        .to_string_lossy()
+        .replace("\\", "/");
     Some(ModulePath::Source(path))
 }
 
@@ -329,8 +343,6 @@ pub fn resolve_barrel_export(
     memo.insert(key, result.clone());
     result
 }
-
-
 
 fn collapse_barrel_hits(mut hits: Vec<String>) -> BarrelResolve {
     hits.sort();
@@ -452,7 +464,6 @@ mod tests {
         let hit = resolve_barrel_export("a.ts", "x", &stars, &locals, 0, &mut stack, &mut memo);
         assert_eq!(hit, BarrelResolve::Ambiguous);
     }
-
 
     #[test]
     fn package_exports_map_resolves_entry() {
@@ -646,10 +657,7 @@ mod tests {
             module: Some("./m.ts".into()),
             ..PackageJson::default()
         };
-        assert_eq!(
-            package_entry_path(&main_pkg, "").as_deref(),
-            Some("./m.ts")
-        );
+        assert_eq!(package_entry_path(&main_pkg, "").as_deref(), Some("./m.ts"));
         assert!(package_entry_path(&map_pkg, "missing").is_none());
         assert!(package_entry_path(&str_pkg, "tail").is_none());
         assert!(package_entry_path(&str_pkg, "sub").is_none());
@@ -674,12 +682,16 @@ mod tests {
         };
         let hit = resolve_relative_spec("./foo", "src/caller.ts", &opts, root);
         assert!(matches!(hit, ModulePath::Source(p) if p == "src/foo.ts"));
-        let classic_stem: Vec<PathBuf> = candidate_files(&root.join("src/foo"), ModuleResolution::Classic);
-        let bundler_stem: Vec<PathBuf> = candidate_files(&root.join("src/foo"), ModuleResolution::Bundler);
+        let classic_stem: Vec<PathBuf> =
+            candidate_files(&root.join("src/foo"), ModuleResolution::Classic);
+        let bundler_stem: Vec<PathBuf> =
+            candidate_files(&root.join("src/foo"), ModuleResolution::Bundler);
         assert!(bundler_stem.len() > classic_stem.len());
-        assert!(bundler_stem
-            .iter()
-            .any(|p| p.to_string_lossy().ends_with("src/foo.ts")));
+        assert!(
+            bundler_stem
+                .iter()
+                .any(|p| p.to_string_lossy().ends_with("src/foo.ts"))
+        );
     }
 
     #[test]
@@ -709,8 +721,16 @@ mod tests {
             paths: Vec::new(),
             allow_importing_ts_extensions: true,
         };
-        assert!(allow_ts_specifier("./a.ts", ModuleResolution::Bundler, &opts));
-        assert!(allow_ts_specifier("./a.tsx", ModuleResolution::Bundler, &opts));
+        assert!(allow_ts_specifier(
+            "./a.ts",
+            ModuleResolution::Bundler,
+            &opts
+        ));
+        assert!(allow_ts_specifier(
+            "./a.tsx",
+            ModuleResolution::Bundler,
+            &opts
+        ));
         assert!(!allow_ts_specifier(
             "./a.js",
             ModuleResolution::Bundler,
@@ -725,7 +745,11 @@ mod tests {
             allow_importing_ts_extensions: false,
             ..opts.clone()
         };
-        assert!(!allow_ts_specifier("./a.ts", ModuleResolution::Bundler, &strict));
+        assert!(!allow_ts_specifier(
+            "./a.ts",
+            ModuleResolution::Bundler,
+            &strict
+        ));
     }
 
     #[test]

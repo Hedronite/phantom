@@ -158,13 +158,14 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     let text = node_text(func, src);
-    let mut short_circuit = is_computed_access(func.kind());
-    if !short_circuit {
-        short_circuit = is_banned_call_text(text);
-    }
-    if !short_circuit {
-        short_circuit = optional_chain_in_call(text);
-    }
+    let short_circuit = matches!(
+        (
+            is_computed_access(func.kind()),
+            is_banned_call_text(text),
+            optional_chain_in_call(text)
+        ),
+        (true, _, _) | (_, true, _) | (_, _, true)
+    );
     if short_circuit {
         push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
         return;
@@ -252,7 +253,10 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     let text = node_text(ctor, src);
-    if is_computed_access(ctor.kind()) || is_banned_call_text(text) {
+    if matches!(
+        (is_computed_access(ctor.kind()), is_banned_call_text(text)),
+        (true, _) | (_, true)
+    ) {
         push_call_ref(node, text, RefKind::Call, out);
         return;
     }
@@ -455,10 +459,11 @@ mod tests {
             .extract_path("a.ts", "eval(\"x\"); foo[bar](); new Function();\n")
             .unwrap();
         assert_eq!(out.refs.len(), 3);
-        assert!(out
-            .refs
-            .iter()
-            .all(|r| r.kind == phantom_fractal_lang::RefKind::Call));
+        assert!(
+            out.refs
+                .iter()
+                .all(|r| r.kind == phantom_fractal_lang::RefKind::Call)
+        );
     }
 
     #[test]

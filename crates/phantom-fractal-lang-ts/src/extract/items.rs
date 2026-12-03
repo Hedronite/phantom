@@ -326,8 +326,16 @@ mod tests {
             "property_signature arm must emit invoke: {:?}",
             out.methods
         );
-        assert!(out.methods.iter().any(|m| m.name == "run" && m.owner == "Api"));
-        assert!(out.methods.iter().any(|m| m.name == "invoke" && m.owner == "Api"));
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.name == "run" && m.owner == "Api")
+        );
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.name == "invoke" && m.owner == "Api")
+        );
         assert!(!out.items.iter().any(|i| i.name == "invoke"));
     }
 
@@ -354,10 +362,11 @@ mod tests {
         assert!(out.methods.iter().all(|m| m.owner == "Registry"));
         assert!(out.methods.iter().any(|m| m.name == "register"));
         assert!(out.methods.iter().any(|m| m.name == "step"));
-        assert!(!out
-            .items
-            .iter()
-            .any(|i| i.name == "register" || i.name == "step"));
+        assert!(
+            !out.items
+                .iter()
+                .any(|i| i.name == "register" || i.name == "step")
+        );
     }
 
     #[test]

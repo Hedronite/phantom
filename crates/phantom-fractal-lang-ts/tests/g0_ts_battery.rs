@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+use phantom_fractal_analyze::{CompletenessReason, Impact, ImpactOptions, impact};
+use phantom_fractal_extract::index;
 use phantom_fractal_lang::{
     CallRef, Graph, Id, Language, LinkKind, Module, RefKind, ResolveInput, Resolver, Symbol,
     SymbolKind, Target, TargetKind, UseBinding, Visibility,
@@ -14,8 +16,6 @@ use phantom_fractal_lang_ts::module_resolve::{
     resolve_specifier,
 };
 use phantom_fractal_lang_ts::tsconfig::TsConfigError;
-use phantom_fractal_analyze::{CompletenessReason, Impact, ImpactOptions, impact};
-use phantom_fractal_extract::index;
 use phantom_fractal_lang_ts::{
     TsLanguage, TsResolver, jsonc, load_tsconfig_program, module_resolve, parse_package_json,
     tsconfig::CompilerOptions,
@@ -292,7 +292,10 @@ fn row_04_require_non_literal() {
     let (_dir, store) = index_battery_repo(
         true,
         "bundler",
-        &[("src/a.ts", "const x = id; require(x); export function target() {}")],
+        &[(
+            "src/a.ts",
+            "const x = id; require(x); export function target() {}",
+        )],
     );
     no_exact_call_edges(&store);
 }
@@ -313,7 +316,10 @@ fn row_05_require_literal_static() {
         "bundler",
         &[
             ("a.ts", "export function f() {}"),
-            ("caller.ts", r#"const m = require("./a"); export const use = m;"#),
+            (
+                "caller.ts",
+                r#"const m = require("./a"); export const use = m;"#,
+            ),
         ],
     );
     let lang = TsLanguage::new();
@@ -424,10 +430,7 @@ fn row_09_untyped_receiver_9() {
     let (_dir, store) = index_battery_repo(
         true,
         "bundler",
-        &[(
-            "src/a.ts",
-            "export class C { m(){} } let x: any; x.m();",
-        )],
+        &[("src/a.ts", "export class C { m(){} } let x: any; x.m();")],
     );
     let imp = symbol_impact(&store, "C.m");
     assert!(!imp.exact);
@@ -481,10 +484,7 @@ fn row_12_untyped_receiver_12() {
     let (_dir, store) = index_battery_repo(
         true,
         "bundler",
-        &[(
-            "src/a.ts",
-            "export class C { m(){} } let x: any; x?.m();",
-        )],
+        &[("src/a.ts", "export class C { m(){} } let x: any; x?.m();")],
     );
     let imp = symbol_impact(&store, "C.m");
     assert!(!imp.exact);
@@ -834,7 +834,11 @@ fn row_38_barrel_dos_wide() {
     )
     .unwrap();
     for i in 0..32 {
-        fs::write(root.join(format!("f{i}.ts")), format!("export const v{i} = {i};")).unwrap();
+        fs::write(
+            root.join(format!("f{i}.ts")),
+            format!("export const v{i} = {i};"),
+        )
+        .unwrap();
     }
     fs::write(
         root.join("index.ts"),
@@ -929,7 +933,9 @@ fn row_44_local_exact_true() {
     }]);
     let g = graph_edges(&input);
     assert!(
-        g.calls.iter().any(|e| (e.confidence - 1.0).abs() < f64::EPSILON),
+        g.calls
+            .iter()
+            .any(|e| (e.confidence - 1.0).abs() < f64::EPSILON),
         "{:?}",
         g.calls
     );
@@ -984,10 +990,7 @@ fn row_46_new_c_constructor() {
     let (_dir, store) = index_battery_repo(
         true,
         "bundler",
-        &[(
-            "src/a.ts",
-            "export class C { constructor(){} } new C();",
-        )],
+        &[("src/a.ts", "export class C { constructor(){} } new C();")],
     );
     let class_id = store.symbols_matching("C").unwrap()[0].id;
     assert!(
@@ -1014,10 +1017,7 @@ fn row_47_class_not_struct() {
     let (_dir, store) = index_battery_repo(
         true,
         "bundler",
-        &[(
-            "src/a.ts",
-            "export class ComplexityError { m(){} }",
-        )],
+        &[("src/a.ts", "export class ComplexityError { m(){} }")],
     );
     let hits = store.symbols_matching("ComplexityError").unwrap();
     assert_eq!(hits[0].kind, "class");
