@@ -12,3 +12,6 @@ pub use extract::TsLanguage;
 pub use package_json::{PackageJson, parse_package_json};
 pub use resolve::TsResolver;
 pub use tsconfig::{TsProgram, load_tsconfig_program};
+
+#[cfg(test)]
+mod mutation_tests;
