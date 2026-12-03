@@ -158,9 +158,13 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
         return;
     };
     let text = node_text(func, src);
-    let short_circuit = is_computed_access(func.kind())
-        || is_banned_call_text(text)
-        || optional_chain_in_call(text);
+    let short_circuit = if is_computed_access(func.kind()) {
+        true
+    } else if is_banned_call_text(text) {
+        true
+    } else {
+        optional_chain_in_call(text)
+    };
     if short_circuit {
         push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
         return;
