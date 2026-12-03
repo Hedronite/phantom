@@ -258,11 +258,11 @@ fn jsx_opening_only_for_tsx_extension() {
 fn detail_line_numbers_start_at_one() {
     let lang = TsLanguage::new();
     let out = lang
-        .extract_path("a.ts", "export function lineOne() {}\n")
+        .extract_path("a.ts", "const pad = 0;\nexport function lineTwo() {}\n")
         .unwrap();
-    let f = out.items.iter().find(|i| i.name == "lineOne").unwrap();
-    assert_eq!(f.start_line, 1);
-    assert_eq!(f.end_line, 1);
+    let f = out.items.iter().find(|i| i.name == "lineTwo").unwrap();
+    assert_eq!(f.start_line, 2);
+    assert_eq!(f.end_line, 2);
 }
 
 #[test]
@@ -325,4 +325,43 @@ fn items_nested_module_scope_joins() {
         .unwrap();
     assert!(out.mod_decls.iter().any(|m| m.name == "B"));
     assert!(out.items.iter().any(|i| i.name == "inner"));
+}
+
+#[test]
+fn resolver_default_tuple() {
+    assert_eq!(
+        TsResolver.resolve(&ResolveInput::default()),
+        (Vec::new(), phantom_fractal_lang::ResolveCounts::default())
+    );
+}
+
+#[test]
+fn class_field_and_method_members() {
+    let lang = TsLanguage::new();
+    let out = lang
+        .extract_path("a.ts", "export class Unit { value = 1; step() {} }")
+        .unwrap();
+    assert!(out.items.iter().any(|i| i.name == "value"));
+    assert!(out.items.iter().any(|i| i.name == "step"));
+    assert!(out.item_owners.iter().any(|o| o.as_deref() == Some("Unit")));
+}
+
+#[test]
+fn visit_cap_triggers_scan_budget() {
+    let lang = TsLanguage::new();
+    let body = "f();\n".repeat(500);
+    let hit = crate::extract::with_test_scan_limits(20, 50_000, || {
+        matches!(
+            lang.extract_path("a.ts", &format!("function g() {{ {body} }}")),
+            Err(ExtractError::ScanBudgetExceeded)
+        )
+    });
+    assert!(hit);
+}
+
+#[test]
+fn jsonc_newline_escape_in_string() {
+    let stripped = crate::jsonc::strip_jsonc(r#"{"k":"a\nb"}"#).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&stripped).unwrap();
+    assert_eq!(v["k"], "a\nb");
 }

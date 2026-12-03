@@ -12,34 +12,27 @@ pub fn strip_jsonc(input: &str) -> Result<String, JsoncError> {
     let mut out = String::with_capacity(input.len());
     let mut i = 0usize;
     while i < bytes.len() {
-        i = step_jsonc(bytes, i, &mut out)?;
+        let b = bytes[i];
+        if b == b'"' {
+            i = copy_string(bytes, i, &mut out)?;
+            continue;
+        }
+        if b == b'\'' {
+            i = copy_single_quoted(bytes, i, &mut out)?;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i = skip_line_comment(bytes, i + 2);
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i = skip_block_comment(bytes, i + 2)?;
+            continue;
+        }
+        out.push(b as char);
+        i += 1;
     }
     Ok(trim_trailing_commas(&out))
-}
-
-/// Consumes one lexical unit starting at `i`, returning the next index.
-fn step_jsonc(bytes: &[u8], i: usize, out: &mut String) -> Result<usize, JsoncError> {
-    match bytes[i] {
-        b'"' => copy_string(bytes, i, out),
-        b'\'' => copy_single_quoted(bytes, i, out),
-        b'/' => step_slash(bytes, i, out),
-        other => {
-            out.push(other as char);
-            Ok(i + 1)
-        }
-    }
-}
-
-/// Handles a `/`: `//` line comment, `/* */` block comment, or a literal slash.
-fn step_slash(bytes: &[u8], i: usize, out: &mut String) -> Result<usize, JsoncError> {
-    match bytes.get(i + 1) {
-        Some(b'/') => Ok(skip_line_comment(bytes, i + 2)),
-        Some(b'*') => skip_block_comment(bytes, i + 2),
-        _ => {
-            out.push('/');
-            Ok(i + 1)
-        }
-    }
 }
 
 fn copy_string(bytes: &[u8], start: usize, out: &mut String) -> Result<usize, JsoncError> {
@@ -247,6 +240,29 @@ mod tests {
         let raw = "'solo'";
         let stripped = strip_jsonc(raw).unwrap();
         assert_eq!(stripped, "'solo'");
+    }
+
+    #[test]
+    fn lone_slash_not_block_comment() {
+        let raw = r#"{"n":1}/tail"#;
+        let stripped = strip_jsonc(raw).unwrap();
+        assert_eq!(stripped, raw);
+    }
+
+    #[test]
+    fn unicode_escape_in_double_string() {
+        let raw = r#"{"u":"\u0041"}"#;
+        let stripped = strip_jsonc(raw).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&stripped).unwrap();
+        assert_eq!(v["u"], "A");
+    }
+
+    #[test]
+    fn block_comment_to_eof() {
+        let raw = "{\"a\":1}/*end";
+        assert_eq!(strip_jsonc(raw), Err(JsoncError::UnterminatedComment));
+        let closed = "{\"a\":1}/*ok*/";
+        assert_eq!(strip_jsonc(closed).unwrap(), "{\"a\":1}");
     }
 
     #[test]
