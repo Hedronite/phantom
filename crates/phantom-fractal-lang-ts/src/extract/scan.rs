@@ -1020,6 +1020,27 @@ mod tests {
     }
 
     #[test]
+    fn import_default_as_form() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import { default as Def } from \"./d\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert_eq!(out.import_scopes[0], "default");
+        assert_eq!(out.imports[0].alias.as_deref(), Some("Def"));
+    }
+
+    #[test]
+    fn export_named_from_remote() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export { remote } from \"./remote\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert_eq!(out.import_scopes[0], "remote");
+    }
+
+    #[test]
     fn export_statement_visibility_public() {
         let lang = TsLanguage::new();
         let out = lang

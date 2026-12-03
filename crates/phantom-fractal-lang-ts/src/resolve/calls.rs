@@ -1323,4 +1323,52 @@ mod call_tests {
         let (_, counts) = resolve_calls(&twin_input, &TsIndex::build(&twin_input));
         assert_eq!(counts.unresolved, 1);
     }
+
+    #[test]
+    fn module_scope_skips_import_for_method_calls() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![
+                module_a(),
+                Module {
+                    id: 2,
+                    target: 1,
+                    parent: None,
+                    path: "b.ts".into(),
+                    file: "b.ts".into(),
+                    scope: String::new(),
+                },
+            ],
+            symbols: vec![Symbol {
+                id: 20,
+                kind: SymbolKind::Function,
+                name: "map".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "b.ts".into(),
+                signature: None,
+            }],
+            uses: vec![phantom_fractal_lang::UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: "map".into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("map".into()),
+                glob: false,
+            }],
+            refs: vec![{
+                let mut c = call_ref(1, None, RefKind::MethodCall, "xs.map");
+                c.receiver = Some("xs".into());
+                c
+            }],
+            ..ResolveInput::default()
+        };
+        let (edges, counts) = resolve_calls(&input, &TsIndex::build(&input));
+        assert!(edges.is_empty());
+        assert!(counts.unresolved >= 1);
+    }
 }

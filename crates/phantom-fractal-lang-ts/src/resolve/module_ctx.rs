@@ -424,21 +424,72 @@ mod module_ctx_tests {
     }
 
     #[test]
-    fn build_ctx_loads_crate_package_manifest() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    fn package_dir_prefers_longest_target_root() {
+        let mut outer = lib();
+        outer.root = "pkg".into();
+        let mut inner = lib();
+        inner.id = 2;
+        inner.root = "pkg/nested".into();
         let input = ResolveInput {
-            targets: vec![lib()],
+            targets: vec![outer, inner],
+            modules: vec![file_mod(1, "pkg/nested/a.ts")],
             ..ResolveInput::default()
         };
-        let layout = load_layout(&root, &input);
-        let manifest = root.join("package.json");
-        if manifest.is_file() {
-            assert!(
-                !layout.by_path.is_empty() || !layout.by_name.is_empty(),
-                "expected layout from {:?}",
-                manifest
-            );
-        }
+        assert_eq!(
+            super::package_dir_for_file(&input, "pkg/nested/a.ts").as_deref(),
+            Some("pkg/nested")
+        );
+    }
+
+    #[test]
+    fn exported_default_scope_name() {
+        assert_eq!(
+            TsModuleCtx::exported_name(&UseBinding {
+                id: 1,
+                module: None,
+                scope: EXPORT_DEFAULT.into(),
+                file: String::new(),
+                path: String::new(),
+                alias: Some("Local".into()),
+                glob: false,
+            }),
+            EXPORT_DEFAULT
+        );
+    }
+
+    #[test]
+    fn glob_import_without_alias_builds_star_edge() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![
+                file_mod(1, "barrel.ts"),
+                file_mod(2, "impl.ts"),
+            ],
+            uses: vec![
+                UseBinding {
+                    id: 1,
+                    module: Some(1),
+                    scope: String::new(),
+                    file: "barrel.ts".into(),
+                    path: "./impl.ts".into(),
+                    alias: None,
+                    glob: true,
+                },
+                UseBinding {
+                    id: 2,
+                    module: Some(1),
+                    scope: String::new(),
+                    file: "barrel.ts".into(),
+                    path: "./skip.ts".into(),
+                    alias: Some("named".into()),
+                    glob: true,
+                },
+            ],
+            ..ResolveInput::default()
+        };
+        let idx = super::super::context::TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert_eq!(ctx.star_edges.get("barrel.ts").map(|v| v.len()), Some(1));
     }
 
     #[test]
@@ -475,10 +526,7 @@ mod module_ctx_tests {
         };
         let idx = super::super::context::TsIndex::build(&input);
         let ctx = TsModuleCtx::build(&input, &idx);
-        assert_eq!(
-            ctx.resolve_export_file("barrel.ts", "fn"),
-            Some("impl.ts".into())
-        );
+        assert_eq!(ctx.resolve_export_file("barrel.ts", "fn"), Some("impl.ts".into()));
     }
 }
 

@@ -143,10 +143,11 @@ fn self_method_single_owner_resolves() {
         ..ResolveInput::default()
     };
     let (edges, _) = TsResolver::new().resolve(&input);
-    assert!(
-        edges.iter().any(|e| e.reason == Reason::SelfMethod),
-        "{edges:?}"
-    );
+    let edge = edges
+        .iter()
+        .find(|e| e.reason == Reason::SelfMethod)
+        .expect("self method edge");
+    assert_eq!(edge.target, 10);
 }
 
 #[test]
@@ -472,6 +473,65 @@ fn duplicate_exported_callable_is_ambiguous() {
             kind: RefKind::Call,
             text: "dup".into(),
             receiver: None,
+            receiver_type: None,
+            shadowed: false,
+        }],
+        ..ResolveInput::default()
+    };
+    let (edges, counts) = TsResolver::new().resolve(&input);
+    assert!(edges.is_empty());
+    assert_eq!(counts.unresolved, 1);
+}
+
+#[test]
+fn namespace_import_ambiguous_method_unresolved() {
+    let input = ResolveInput {
+        targets: vec![lib_target(1)],
+        modules: vec![file_module(1, "a.ts"), file_module(2, "lib.ts")],
+        symbols: vec![
+            Symbol {
+                id: 20,
+                kind: SymbolKind::Function,
+                name: "fn".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "lib.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 21,
+                kind: SymbolKind::Function,
+                name: "fn".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "lib.ts".into(),
+                signature: None,
+            },
+        ],
+        uses: vec![UseBinding {
+            id: 1,
+            module: Some(1),
+            scope: EXPORT_NAMESPACE.into(),
+            file: "a.ts".into(),
+            path: "./lib.ts".into(),
+            alias: Some("ns".into()),
+            glob: false,
+        }],
+        refs: vec![CallRef {
+            id: 1,
+            from: None,
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            kind: RefKind::MethodCall,
+            text: "ns.fn".into(),
+            receiver: Some("ns".into()),
             receiver_type: None,
             shadowed: false,
         }],

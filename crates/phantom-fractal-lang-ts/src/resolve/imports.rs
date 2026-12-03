@@ -168,6 +168,80 @@ mod import_lookup_tests {
     }
 
     #[test]
+    fn duplicate_exported_symbols_are_ambiguous() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts"), mod_file(2, "b.ts")],
+            symbols: vec![
+                Symbol {
+                    id: 20,
+                    kind: SymbolKind::Function,
+                    name: "dup".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(2),
+                    file: "b.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 21,
+                    kind: SymbolKind::Class,
+                    name: "dup".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(2),
+                    file: "b.ts".into(),
+                    signature: None,
+                },
+            ],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: "dup".into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("dup".into()),
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert!(matches!(
+            resolve_imported_callable(&ctx, &idx, &input, "a.ts", "dup"),
+            ImportLookup::Ambiguous
+        ));
+    }
+
+    #[test]
+    fn namespace_missing_method_returns_missing() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts"), mod_file(2, "lib.ts")],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: EXPORT_NAMESPACE.into(),
+                file: "a.ts".into(),
+                path: "./lib.ts".into(),
+                alias: Some("ns".into()),
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert!(matches!(
+            resolve_namespace_method(&ctx, &idx, &input, "a.ts", "ns", "missing"),
+            ImportLookup::Missing
+        ));
+    }
+
+    #[test]
     fn namespace_method_unique_resolves() {
         let input = ResolveInput {
             targets: vec![lib()],
