@@ -586,6 +586,29 @@ fn push_go_package_rows(id: Id, pkg_name: &str, pkg: &GoPackage, graph: &mut Pac
     }
 }
 
+fn package_root_from_manifest(path: &str) -> String {
+    path.strip_suffix("/package.json")
+        .or_else(|| path.strip_suffix("package.json"))
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn target_for_ts_file(file: &str, roots: &[(String, i64)], fallback: i64) -> i64 {
+    let mut best: Option<(usize, i64)> = None;
+    for (root, tid) in roots {
+        if root.is_empty() {
+            continue;
+        }
+        if file == root.as_str() || file.starts_with(&format!("{root}/")) {
+            let len = root.len();
+            if best.is_none_or(|(l, _)| len > l) {
+                best = Some((len, *tid));
+            }
+        }
+    }
+    best.map(|(_, t)| t).unwrap_or(fallback)
+}
+
 /// Default TypeScript [`LanguageDriver`] backed by `phantom-fractal-lang-ts`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TsDriver {
@@ -630,6 +653,7 @@ impl LanguageDriver for TsDriver {
         let mut file_modules = Vec::new();
         let mut next_pkg = 1i64;
         let mut next_mod = 1i64;
+        let mut pkg_roots: Vec<(String, i64)> = Vec::new();
         for manifest in manifests {
             if !manifest.path.ends_with("package.json") {
                 continue;
@@ -640,6 +664,7 @@ impl LanguageDriver for TsDriver {
             let Some(name) = parsed.name else {
                 continue;
             };
+            let root = package_root_from_manifest(&manifest.path);
             packages.push(Package {
                 name: name.clone(),
                 version: None,
@@ -652,22 +677,21 @@ impl LanguageDriver for TsDriver {
                 package: name.clone(),
                 name: name.clone(),
                 kind: TargetKind::Lib,
-                root: manifest
-                    .path
-                    .rsplit_once('/')
-                    .map_or(String::new(), |(d, _)| d.to_owned()),
+                root: root.clone(),
             });
+            pkg_roots.push((root, tid));
             next_pkg += 1;
         }
+        let fallback_target = targets.first().map(|t| t.id).unwrap_or(1);
         for file in files {
             let mid = next_mod;
             next_mod += 1;
-            let target = targets.first().map(|t| t.id).unwrap_or(1);
+            let target = target_for_ts_file(&file.path, &pkg_roots, fallback_target);
             modules.push(Module {
                 id: mid,
                 target,
                 parent: None,
-                path: String::new(),
+                path: file.path.clone(),
                 file: file.path.clone(),
                 scope: String::new(),
             });
