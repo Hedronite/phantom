@@ -273,7 +273,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn double_quoted_trailing_backslash_is_unterminated() {
         assert_eq!(strip_jsonc("\"a\\"), Err(JsoncError::UnterminatedString));
     }
@@ -304,6 +303,8 @@ mod tests {
         assert_eq!(strip_jsonc("1,  ").unwrap(), "1,  ");
         assert_eq!(strip_jsonc("[1,\n").unwrap(), "[1,\n");
     }
+
+    #[test]
     fn object_trailing_comma_before_close_brace() {
         let raw = "{ \"n\" : 1 ,\n\t  }";
         let stripped = strip_jsonc(raw).unwrap();
