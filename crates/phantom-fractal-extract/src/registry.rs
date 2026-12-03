@@ -586,11 +586,141 @@ fn push_go_package_rows(id: Id, pkg_name: &str, pkg: &GoPackage, graph: &mut Pac
     }
 }
 
+fn package_root_from_manifest(path: &str) -> String {
+    path.strip_suffix("/package.json")
+        .or_else(|| path.strip_suffix("package.json"))
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn target_for_ts_file(file: &str, roots: &[(String, i64)], fallback: i64) -> i64 {
+    let mut best: Option<(usize, i64)> = None;
+    for (root, tid) in roots {
+        if root.is_empty() {
+            continue;
+        }
+        if file == root.as_str() || file.starts_with(&format!("{root}/")) {
+            let len = root.len();
+            if best.is_none_or(|(l, _)| len > l) {
+                best = Some((len, *tid));
+            }
+        }
+    }
+    best.map(|(_, t)| t).unwrap_or(fallback)
+}
+
+/// Default TypeScript [`LanguageDriver`] backed by `phantom-fractal-lang-ts`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TsDriver {
+    lang: phantom_fractal_lang_ts::TsLanguage,
+    resolver: phantom_fractal_lang_ts::TsResolver,
+}
+
+impl TsDriver {
+    pub fn new() -> Self {
+        Self {
+            lang: phantom_fractal_lang_ts::TsLanguage::new(),
+            resolver: phantom_fractal_lang_ts::TsResolver::new(),
+        }
+    }
+}
+
+pub(crate) fn is_ts_dir_pruned(parent: &Path, name: &str, depth: usize) -> bool {
+    phantom_fractal_lang_ts::driver::is_ts_dir_pruned(parent, name, depth)
+}
+
+impl LanguageDriver for TsDriver {
+    fn language(&self) -> &dyn Language {
+        &self.lang
+    }
+
+    fn resolver(&self) -> &dyn Resolver {
+        &self.resolver
+    }
+
+    fn manifest_names(&self) -> &'static [&'static str] {
+        &["package.json", "tsconfig.json", "tsconfig.build.json"]
+    }
+
+    fn prune_rule(&self) -> fn(&Path, &str, usize) -> bool {
+        is_ts_dir_pruned
+    }
+
+    fn build_graph(&self, manifests: &[ManifestFile], files: &[SourceFileExtract]) -> PackageGraph {
+        let mut packages = Vec::new();
+        let mut targets = Vec::new();
+        let mut modules = Vec::new();
+        let mut file_modules = Vec::new();
+        let mut next_pkg = 1i64;
+        let mut next_mod = 1i64;
+        let mut pkg_roots: Vec<(String, i64)> = Vec::new();
+        for manifest in manifests {
+            if !manifest.path.ends_with("package.json") {
+                continue;
+            }
+            let Ok(parsed) = phantom_fractal_lang_ts::parse_package_json(&manifest.text) else {
+                continue;
+            };
+            let Some(name) = parsed.name else {
+                continue;
+            };
+            let root = package_root_from_manifest(&manifest.path);
+            packages.push(Package {
+                name: name.clone(),
+                version: None,
+                manifest_path: manifest.path.clone(),
+                workspace_private: Some(parsed.private),
+            });
+            let tid = next_pkg;
+            targets.push(Target {
+                id: tid,
+                package: name.clone(),
+                name: name.clone(),
+                kind: TargetKind::Lib,
+                root: root.clone(),
+            });
+            pkg_roots.push((root, tid));
+            next_pkg += 1;
+        }
+        let fallback_target = targets.first().map(|t| t.id).unwrap_or(1);
+        for file in files {
+            let mid = next_mod;
+            next_mod += 1;
+            let target = target_for_ts_file(&file.path, &pkg_roots, fallback_target);
+            modules.push(Module {
+                id: mid,
+                target,
+                parent: None,
+                path: file.path.clone(),
+                file: file.path.clone(),
+                scope: String::new(),
+            });
+            file_modules.push(FileModule {
+                file: file.path.clone(),
+                module: mid,
+            });
+        }
+        PackageGraph {
+            packages,
+            targets,
+            modules,
+            file_modules,
+            test_modules: Vec::new(),
+            orphans: 0,
+        }
+    }
+
+    fn method_owners(&self, _input: &ResolveInput) -> Option<Vec<(Id, Id)>> {
+        None
+    }
+}
+
 /// Constructs the single default [`Registry`] for CLI and library callers.
 pub fn default_registry() -> Result<Registry<'static>, ExtractError> {
     Ok(Registry::from_owned(vec![
         Box::new(RustDriver::owned()?),
         Box::new(GoDriver::new()),
+        Box::new(TsDriver::new()),
     ]))
 }
 
@@ -765,6 +895,97 @@ func Loose() {}
         assert_eq!(g2.packages[0].manifest_path, "sub/go.mod");
         assert_eq!(g2.packages[0].name, "go-root");
         assert!(!is_go_dir_pruned(Path::new("."), "vendor", 0));
+    }
+
+    #[test]
+    fn ts_driver_graph_ids_and_method_owners() {
+        let driver = TsDriver::new();
+        assert!(driver.method_owners(&ResolveInput::default()).is_none());
+        let manifests = vec![ManifestFile {
+            path: "apps/a/package.json".to_owned(),
+            text: r#"{"name":"@scope/a","private":false}"#.to_owned(),
+        }];
+        let files = vec![
+            SourceFileExtract {
+                path: "apps/a/one.ts".to_owned(),
+                extract: phantom_fractal_lang::Extract::default(),
+            },
+            SourceFileExtract {
+                path: "apps/a/two.ts".to_owned(),
+                extract: phantom_fractal_lang::Extract::default(),
+            },
+        ];
+        let g = driver.build_graph(&manifests, &files);
+        assert_eq!(g.modules.len(), 2);
+        assert_eq!(g.modules[0].id, 1);
+        assert_eq!(g.modules[1].id, 2);
+        assert_eq!(g.modules[0].target, 1);
+        assert_eq!(g.modules[0].path, "apps/a/one.ts");
+        let two_pkg = driver.build_graph(
+            &[
+                ManifestFile {
+                    path: "apps/a/package.json".to_owned(),
+                    text: r#"{"name":"a"}"#.into(),
+                },
+                ManifestFile {
+                    path: "apps/b/package.json".to_owned(),
+                    text: r#"{"name":"b"}"#.into(),
+                },
+            ],
+            &[
+                SourceFileExtract {
+                    path: "apps/a/x.ts".to_owned(),
+                    extract: phantom_fractal_lang::Extract::default(),
+                },
+                SourceFileExtract {
+                    path: "apps/b/y.ts".to_owned(),
+                    extract: phantom_fractal_lang::Extract::default(),
+                },
+            ],
+        );
+        assert_eq!(two_pkg.targets.len(), 2);
+        assert_eq!(two_pkg.modules[1].id, 2);
+        assert_eq!(two_pkg.modules[1].target, 2);
+        assert_eq!(
+            driver.manifest_names(),
+            &["package.json", "tsconfig.json", "tsconfig.build.json"]
+        );
+        assert!(!driver.prune_rule()(std::path::Path::new("/tmp"), "src", 0));
+        assert_eq!(
+            target_for_ts_file(
+                "apps/a/x.ts",
+                &[("apps/a".to_owned(), 2), ("apps".to_owned(), 1),],
+                0,
+            ),
+            2
+        );
+        assert_eq!(
+            target_for_ts_file(
+                "apps/a/x.ts",
+                &[("apps".to_owned(), 1), ("apps/a".to_owned(), 2)],
+                0,
+            ),
+            2
+        );
+        assert_eq!(
+            target_for_ts_file(
+                "apps/foo.ts",
+                &[("apps".to_owned(), 1), ("apps".to_owned(), 2)],
+                0,
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn ts_prune_rule_prunes_node_modules_with_package_json() {
+        let base = std::env::temp_dir().join(format!("phantom-ts-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("node_modules")).unwrap();
+        std::fs::write(base.join("package.json"), r#"{"name":"pkg"}"#).unwrap();
+        let driver = TsDriver::new();
+        assert!(driver.prune_rule()(&base, "node_modules", 1));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

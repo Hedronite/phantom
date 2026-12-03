@@ -34,6 +34,65 @@ fn a_private_function_with_nothing_unseen_is_exact() {
 }
 
 #[test]
+fn typescript_ambient_js_and_dynamic_import_reasons() {
+    use CompletenessReason::{TypeScriptAmbientTarget, TypeScriptDynamicImport};
+
+    for file in [
+        "src/types.d.ts",
+        "src/types.d.mts",
+        "src/types.d.cts",
+        "src/legacy.js",
+        "pkg/index.cjs",
+        "pkg/index.mjs",
+    ] {
+        let mut g = target();
+        g.facts_mut(1).file = file.to_owned();
+        assert_eq!(reasons(&g), [(TypeScriptAmbientTarget, None)], "{file}");
+    }
+
+    let mut exact = Graph::new();
+    let callee = exact.function(1, "t");
+    exact.facts_mut(callee).file = "src/app.ts".to_owned();
+    let caller = exact.function(2, "caller");
+    exact.facts_mut(caller).file = "src/app.ts".to_owned();
+    exact.call_with(caller, callee, 1.0, "exact");
+    assert_eq!(reasons(&exact), [], "confidence 1.0 is not dynamic");
+
+    for file in ["src/app.ts", "src/App.tsx", "src/mod.mts", "src/mod.cts"] {
+        let mut dyn_graph = Graph::new();
+        let callee = dyn_graph.function(1, "t");
+        dyn_graph.facts_mut(callee).file = file.to_owned();
+        let caller = dyn_graph.function(2, "caller");
+        dyn_graph.facts_mut(caller).file = file.to_owned();
+        dyn_graph.call_with(caller, callee, 0.5, "inexact");
+        assert_eq!(
+            reasons(&dyn_graph),
+            [(TypeScriptDynamicImport, None)],
+            "{file}"
+        );
+    }
+
+    let mut dynamic_ref = Graph::new();
+    let callee = dynamic_ref.function(1, "m");
+    dynamic_ref.facts_mut(callee).file = "src/app.ts".to_owned();
+    let caller = dynamic_ref.function(2, "caller");
+    dynamic_ref.facts_mut(caller).file = "src/app.ts".to_owned();
+    dynamic_ref.call_with(caller, callee, 1.0, "exact");
+    dynamic_ref
+        .unresolved
+        .insert("__ts_dynamic__".to_owned(), 1);
+    assert_eq!(
+        reasons(&dynamic_ref),
+        [(TypeScriptDynamicImport, None)],
+        "repo-wide ts dynamic ref"
+    );
+
+    let mut tsx = target();
+    tsx.facts_mut(1).file = "src/App.tsx".to_owned();
+    assert_eq!(reasons(&tsx), []);
+}
+
+#[test]
 fn unresolved_refs_and_macro_boundary_count_refs_named_like_the_target() {
     let mut g = target();
     g.unresolved.insert("t".to_owned(), 0);

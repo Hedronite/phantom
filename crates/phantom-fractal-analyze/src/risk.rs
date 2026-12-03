@@ -308,12 +308,53 @@ fn has_external_users(
     Ok(false)
 }
 
-fn has_typescript_dynamic(_source: &impl ImpactSource, _targets: &[SymbolFacts]) -> bool {
-    false
+fn is_ts_ambient_path(path: &str) -> bool {
+    path.ends_with(".d.ts")
+        || path.ends_with(".d.mts")
+        || path.ends_with(".d.cts")
+        || path.ends_with(".js")
+        || path.ends_with(".cjs")
+        || path.ends_with(".mjs")
 }
 
-fn has_typescript_ambient(_source: &impl ImpactSource, _targets: &[SymbolFacts]) -> bool {
-    false
+fn is_typescript_file(path: &str) -> bool {
+    path.ends_with(".ts")
+        || path.ends_with(".tsx")
+        || path.ends_with(".mts")
+        || path.ends_with(".cts")
+}
+
+fn ts_dynamic_ref_count(source: &impl ImpactSource) -> bool {
+    source
+        .name_counts(&BTreeSet::from(["__ts_dynamic__"]))
+        .ok()
+        .is_some_and(|(unresolved, _, _)| unresolved > 0)
+}
+
+fn has_low_confidence_ts_caller(source: &impl ImpactSource, target: &SymbolFacts) -> bool {
+    source
+        .callers(target.id)
+        .ok()
+        .is_some_and(|hits| hits.iter().any(|h| h.confidence < 1.0))
+}
+
+fn ts_targets_have_dynamic(source: &impl ImpactSource, ts_targets: &[&SymbolFacts]) -> bool {
+    ts_dynamic_ref_count(source)
+        || ts_targets
+            .iter()
+            .any(|t| has_low_confidence_ts_caller(source, t))
+}
+
+fn has_typescript_dynamic(source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
+    let ts_targets: Vec<_> = targets
+        .iter()
+        .filter(|t| is_typescript_file(&t.file))
+        .collect();
+    !ts_targets.is_empty() && ts_targets_have_dynamic(source, &ts_targets)
+}
+
+fn has_typescript_ambient(_source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
+    targets.iter().any(|t| is_ts_ambient_path(&t.file))
 }
 
 fn is_go_file(source: &impl ImpactSource, path: &str) -> Result<bool, StoreError> {
@@ -399,5 +440,22 @@ mod typescript_reason_tests {
             eval_target_reason(CompletenessReason::TypeScriptAmbientTarget, &inputs),
             Some(Some(None))
         );
+    }
+
+    #[test]
+    fn ts_ambient_path_suffixes() {
+        for path in ["a.d.ts", "a.d.mts", "a.d.cts", "a.js", "a.cjs", "a.mjs"] {
+            assert!(super::is_ts_ambient_path(path), "{path}");
+        }
+        assert!(!super::is_ts_ambient_path("a.ts"));
+        assert!(!super::is_ts_ambient_path("a.tsx"));
+    }
+
+    #[test]
+    fn typescript_file_suffixes() {
+        for path in ["a.ts", "a.tsx", "a.mts", "a.cts"] {
+            assert!(super::is_typescript_file(path), "{path}");
+        }
+        assert!(!super::is_typescript_file("a.js"));
     }
 }

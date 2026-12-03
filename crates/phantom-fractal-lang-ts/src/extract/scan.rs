@@ -1,0 +1,779 @@
+//! Iterative reference scan with visit and stack depth caps.
+
+use phantom_fractal_lang::{Caller, Extract, Import, RefKind, Reference, Visibility};
+use tree_sitter::Node;
+
+use super::detail::{node_text, start_col, start_line};
+
+#[derive(Clone, Copy)]
+pub(crate) struct ScanLimits {
+    max_visits: usize,
+    max_stack_depth: usize,
+}
+
+std::thread_local! {
+    static TEST_SCAN_LIMITS: std::cell::Cell<Option<ScanLimits>> = const { std::cell::Cell::new(None) };
+}
+
+const MAX_VISITS: usize = 8_388_608;
+const MAX_STACK_DEPTH: usize = 131_072;
+
+#[allow(dead_code)]
+#[doc(hidden)]
+pub fn with_test_scan_limits<R>(
+    max_visits: usize,
+    max_stack_depth: usize,
+    run: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<ScanLimits>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SCAN_LIMITS.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = TEST_SCAN_LIMITS.with(|cell| {
+        cell.replace(Some(ScanLimits {
+            max_visits,
+            max_stack_depth,
+        }))
+    });
+    let _restore = Restore(previous);
+    run()
+}
+
+fn default_limits() -> ScanLimits {
+    TEST_SCAN_LIMITS
+        .with(|cell| cell.get())
+        .unwrap_or(ScanLimits {
+            max_visits: MAX_VISITS,
+            max_stack_depth: MAX_STACK_DEPTH,
+        })
+}
+
+struct Runner {
+    visits: usize,
+    limits: ScanLimits,
+}
+
+impl Runner {
+    /// Counts the visit and reports whether a visit or stack-depth cap is hit.
+    fn over_budget(&mut self, stack_depth: usize) -> bool {
+        if stack_depth > self.limits.max_stack_depth {
+            return true;
+        }
+        self.visits = self.visits.saturating_add(1);
+        self.visits > self.limits.max_visits
+    }
+}
+
+pub(crate) fn scan_tree(root: Node<'_>, src: &[u8], path: &str, out: &mut Extract) -> bool {
+    let is_tsx = path.ends_with(".tsx");
+    let mut runner = Runner {
+        visits: 0,
+        limits: default_limits(),
+    };
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if runner.over_budget(stack.len()) {
+            return true;
+        }
+        record_node(node, src, is_tsx, out);
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            stack.push(child);
+        }
+    }
+    false
+}
+
+fn record_node(node: Node<'_>, src: &[u8], is_tsx: bool, out: &mut Extract) {
+    if record_common_node(node, src, out) {
+        return;
+    }
+    if is_tsx {
+        record_tsx_node(node, src, out);
+    }
+}
+
+fn record_common_node(node: Node<'_>, src: &[u8], out: &mut Extract) -> bool {
+    match node.kind() {
+        "call_expression" => record_call(node, src, out),
+        "new_expression" => record_new(node, src, out),
+        "import_statement" | "export_statement" => record_source_import(node, src, out),
+        "member_expression" => record_member_value(node, src, out),
+        _ => return false,
+    }
+    true
+}
+
+fn record_tsx_node(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    match node.kind() {
+        "jsx_self_closing_element" => record_jsx(node, src, out),
+        "jsx_opening_element" => record_jsx_opening(node, src, out),
+        _ => {}
+    }
+}
+
+/// Records the module path of an `import ... from` or `export ... from` statement.
+fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    let Some(source) = node.child_by_field_name("source") else {
+        return;
+    };
+    let glob = node.kind() == "export_statement" && node_text(node, src).contains("export *");
+    push_string_import(source, src, start_line(node), glob, out);
+}
+
+fn push_string_import(source: Node<'_>, src: &[u8], line: u32, glob: bool, out: &mut Extract) {
+    let Some(path) = string_literal_text(source, src) else {
+        return;
+    };
+    out.imports.push(Import {
+        path: path.clone(),
+        alias: None,
+        glob,
+        visibility: Visibility::Public,
+        start_line: line,
+    });
+    out.import_scopes.push(String::new());
+}
+
+fn string_literal_text(node: Node<'_>, src: &[u8]) -> Option<String> {
+    if !is_stringish(node.kind()) {
+        return None;
+    }
+    let raw = node_text(node, src).trim();
+    let unquoted = raw.trim_matches(['"', '\'', '`']);
+    if unquoted == raw {
+        return None;
+    }
+    Some(unquoted.to_owned())
+}
+
+fn is_stringish(kind: &str) -> bool {
+    matches!(kind, "string" | "string_fragment" | "template_string")
+}
+
+pub(crate) const TS_DYNAMIC_CALLEE: &str = "__ts_dynamic__";
+
+fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    let Some(func) = node.child_by_field_name("function") else {
+        return;
+    };
+    let text = node_text(func, src);
+    let short_circuit = matches!(
+        (
+            is_computed_access(func.kind()),
+            is_banned_call_text(text),
+            optional_chain_in_call(text)
+        ),
+        (true, _, _) | (_, true, _) | (_, _, true)
+    );
+    if short_circuit {
+        push_call_ref_dynamic(node, node_text(func, src), call_ref_kind(func), out);
+        return;
+    }
+    if try_require_literal(node, func, src, out) {
+        return;
+    }
+    if try_dynamic_import_literal(node, func, src, out) {
+        return;
+    }
+    push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
+}
+
+fn optional_chain_in_call(text: &str) -> bool {
+    text.contains("?.")
+}
+
+fn call_ref_kind(func: Node<'_>) -> RefKind {
+    if func.kind() == "member_expression" {
+        RefKind::MethodCall
+    } else {
+        RefKind::Call
+    }
+}
+
+fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Extract) -> bool {
+    if node_text(func, src) != "require" {
+        return false;
+    }
+    let Some(arg) = first_call_argument(node) else {
+        push_call_ref_dynamic(node, "require", RefKind::Call, out);
+        return true;
+    };
+    if let Some(path) = string_literal_text(arg, src) {
+        out.imports.push(Import {
+            path,
+            alias: None,
+            glob: false,
+            visibility: Visibility::Private,
+            start_line: start_line(node),
+        });
+        out.import_scopes.push(String::new());
+    } else {
+        push_call_ref_dynamic(node, "require", RefKind::Call, out);
+    }
+    true
+}
+
+fn try_dynamic_import_literal(
+    node: Node<'_>,
+    func: Node<'_>,
+    src: &[u8],
+    out: &mut Extract,
+) -> bool {
+    if node_text(func, src) != "import" {
+        return false;
+    }
+    let Some(arg) = first_call_argument(node) else {
+        push_call_ref_dynamic(node, "import", RefKind::Call, out);
+        return true;
+    };
+    if let Some(path) = string_literal_text(arg, src) {
+        out.imports.push(Import {
+            path,
+            alias: None,
+            glob: false,
+            visibility: Visibility::Public,
+            start_line: start_line(node),
+        });
+        out.import_scopes.push(String::new());
+    } else {
+        push_call_ref_dynamic(node, "import", RefKind::Call, out);
+    }
+    true
+}
+
+fn first_call_argument(node: Node<'_>) -> Option<Node<'_>> {
+    let args = node.child_by_field_name("arguments")?;
+    let mut cursor = args.walk();
+    args.named_children(&mut cursor).next()
+}
+
+fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    let Some(ctor) = node.child_by_field_name("constructor") else {
+        return;
+    };
+    let text = node_text(ctor, src);
+    if matches!(
+        (is_computed_access(ctor.kind()), is_banned_call_text(text)),
+        (true, _) | (_, true)
+    ) {
+        push_call_ref_dynamic(node, text, RefKind::Call, out);
+        return;
+    }
+    push_call_ref(node, text, RefKind::Call, out);
+}
+
+fn is_banned_call_text(text: &str) -> bool {
+    if is_bracket_indexed(text) {
+        return true;
+    }
+    is_banned_identifier(text)
+}
+
+fn is_computed_access(kind: &str) -> bool {
+    matches!(kind, "subscript_expression" | "element_access_expression")
+}
+
+fn is_bracket_indexed(text: &str) -> bool {
+    text.contains('[') && text.ends_with(']')
+}
+
+fn is_banned_identifier(text: &str) -> bool {
+    if is_eval_identifier(text) {
+        return true;
+    }
+    is_function_constructor(text)
+}
+
+fn is_eval_identifier(text: &str) -> bool {
+    text == "eval" || text.ends_with(".eval")
+}
+
+fn is_function_constructor(text: &str) -> bool {
+    text == "Function" || text.contains("new Function")
+}
+
+fn push_call_ref_dynamic(node: Node<'_>, text: &str, kind: RefKind, out: &mut Extract) {
+    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_CALLEE, out);
+}
+
+fn push_call_ref(node: Node<'_>, text: &str, kind: RefKind, out: &mut Extract) {
+    push_call_ref_with_segment(node, text, kind, &last_segment(text), out);
+}
+
+fn push_call_ref_with_segment(
+    node: Node<'_>,
+    text: &str,
+    kind: RefKind,
+    segment: &str,
+    out: &mut Extract,
+) {
+    out.refs.push(Reference {
+        kind,
+        text: text.to_owned(),
+        last_segment: segment.to_owned(),
+        line: start_line(node),
+        col: start_col(node),
+        scope: String::new(),
+        from: None,
+        receiver: call_receiver(text, kind),
+        receiver_type: None,
+        shadowed: false,
+    });
+}
+
+fn call_receiver(text: &str, kind: RefKind) -> Option<String> {
+    if kind != RefKind::MethodCall {
+        return None;
+    }
+    text.rsplit_once('.').map(|(recv, _)| recv.to_owned())
+}
+
+fn record_member_value(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    if member_is_call_callee(node) {
+        return;
+    }
+    let Some(prop) = node.child_by_field_name("property") else {
+        return;
+    };
+    if !matches!(prop.kind(), "property_identifier" | "identifier") {
+        return;
+    }
+    let text = node_text(node, src);
+    let leaf = node_text(prop, src).to_owned();
+    out.refs.push(Reference {
+        kind: RefKind::ValueRef,
+        text: text.to_owned(),
+        last_segment: leaf,
+        line: start_line(node),
+        col: start_col(node),
+        scope: String::new(),
+        from: None,
+        receiver: None,
+        receiver_type: None,
+        shadowed: false,
+    });
+}
+
+fn member_is_call_callee(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if !matches!(
+        parent.kind(),
+        "call_expression" | "optional_call_expression"
+    ) {
+        return false;
+    }
+    parent.child_by_field_name("function") == Some(node)
+}
+
+fn record_jsx(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    let Some(name) = node.child_by_field_name("name") else {
+        return;
+    };
+    push_jsx_component(name, start_line(node), src, out);
+}
+
+fn record_jsx_opening(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    let Some(name) = node.child_by_field_name("name") else {
+        return;
+    };
+    push_jsx_component(name, start_line(node), src, out);
+}
+
+fn push_jsx_component(name: Node<'_>, line: u32, src: &[u8], out: &mut Extract) {
+    if name.kind() == "ERROR" {
+        out.refs.push(Reference {
+            kind: RefKind::Call,
+            text: "jsx-error".to_owned(),
+            last_segment: "jsx-error".to_owned(),
+            line,
+            col: start_col(name),
+            scope: String::new(),
+            from: None,
+            receiver: None,
+            receiver_type: None,
+            shadowed: true,
+        });
+        return;
+    }
+    let tag = node_text(name, src);
+    let Some(first) = tag.chars().next() else {
+        return;
+    };
+    if !first.is_ascii_uppercase() || tag.contains('.') {
+        return;
+    }
+    out.refs.push(Reference {
+        kind: RefKind::Call,
+        text: tag.to_owned(),
+        last_segment: tag.to_owned(),
+        line,
+        col: start_col(name),
+        scope: String::new(),
+        from: Some(Caller {
+            name: "jsx".to_owned(),
+            owner: None,
+            start_line: line,
+        }),
+        receiver: None,
+        receiver_type: None,
+        shadowed: false,
+    });
+}
+
+fn last_segment(text: &str) -> String {
+    text.rsplit(['.', ':', '/'])
+        .next()
+        .unwrap_or(text)
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extract::TsLanguage;
+    use phantom_fractal_lang::Language;
+
+    #[test]
+    fn static_import_goes_to_imports() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import x from \"./mod\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert_eq!(out.imports[0].path, "./mod");
+        assert!(out.refs.is_empty());
+    }
+
+    #[test]
+    fn dynamic_import_without_literal_records_nothing() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const m = id; import(m);\n")
+            .unwrap();
+        assert!(out.imports.is_empty());
+    }
+
+    #[test]
+    fn require_string_literal_import() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const fs = require(\"node:fs\");\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert_eq!(out.imports[0].path, "node:fs");
+    }
+
+    #[test]
+    fn bans_computed_and_eval_calls() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "eval(\"x\"); foo[bar](); new Function();\n")
+            .unwrap();
+        assert_eq!(out.refs.len(), 3);
+        assert!(
+            out.refs
+                .iter()
+                .all(|r| r.kind == phantom_fractal_lang::RefKind::Call)
+        );
+    }
+
+    #[test]
+    fn optional_chain_call_is_still_recorded() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "obj?.m();\n").unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert!(out.refs[0].text.contains("?."));
+    }
+
+    #[test]
+    fn banned_identifier_branches() {
+        assert!(super::is_eval_identifier("eval"));
+        assert!(super::is_eval_identifier("obj.eval"));
+        assert!(!super::is_eval_identifier("evaluate"));
+        assert!(super::is_function_constructor("Function"));
+        assert!(super::is_function_constructor("new Function"));
+        assert!(!super::is_function_constructor("MyFunction"));
+        assert!(super::is_banned_call_text("obj[k]"));
+        assert!(super::is_banned_call_text("eval"));
+        assert!(!super::is_banned_call_text("plain"));
+        assert!(super::is_banned_identifier("eval"));
+        assert!(super::is_banned_identifier("new Function()"));
+        assert!(!super::is_banned_identifier("evaluate"));
+        assert!(super::optional_chain_in_call("obj?.m"));
+        assert!(!super::optional_chain_in_call("obj.m"));
+    }
+
+    #[test]
+    fn require_literal_skips_call_ref_when_short_circuit_off() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", r#"const m = require("./a");"#)
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert!(out.refs.is_empty());
+    }
+
+    #[test]
+    fn bans_bracket_ends_with_and_dot_eval() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "obj[tag](); stuff.eval(); ok();\n")
+            .unwrap();
+        assert_eq!(out.refs.len(), 3);
+        assert!(out.refs.iter().any(|r| r.text.contains('[')));
+    }
+
+    #[test]
+    fn value_ref_on_member_expression() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const f = obj.method;\n")
+            .unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert_eq!(out.refs[0].kind, RefKind::ValueRef);
+    }
+
+    #[test]
+    fn jsx_components_only_in_tsx() {
+        let lang = TsLanguage::new();
+        let ts = lang.extract_path("a.ts", "const x = <Foo />;\n").unwrap();
+        assert!(ts.refs.is_empty());
+        let tsx = lang.extract_path("a.tsx", "const x = <Foo />;\n").unwrap();
+        assert_eq!(tsx.refs.len(), 1);
+        let lower = lang.extract_path("a.tsx", "const x = <div />;\n").unwrap();
+        assert!(lower.refs.is_empty());
+    }
+
+    #[test]
+    fn deep_tree_hits_scan_budget() {
+        let deep = format!("function f() {{{}}}", "x();".repeat(50_000));
+        let exceeded = with_test_scan_limits(100, 50, || {
+            let lang = TsLanguage::new();
+            matches!(
+                lang.extract_path("a.ts", &deep),
+                Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded)
+            )
+        });
+        assert!(exceeded);
+    }
+
+    #[test]
+    fn param_nesting_hits_scan_budget() {
+        let mut src = String::from("type T = ");
+        for _ in 0..400 {
+            src.push_str("Promise<");
+        }
+        src.push_str("void");
+        for _ in 0..400 {
+            src.push('>');
+        }
+        src.push_str(";\nfunction f(");
+        for i in 0..400 {
+            if i > 0 {
+                src.push_str(", ");
+            }
+            src.push_str(&format!("p{i}: number"));
+        }
+        src.push_str(") {}\n");
+        let hit = with_test_scan_limits(500, 64, || {
+            let lang = TsLanguage::new();
+            matches!(
+                lang.extract_path("a.ts", &src),
+                Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded)
+            )
+        });
+        assert!(hit);
+    }
+
+    #[test]
+    fn method_call_includes_receiver() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "svc.run();\n").unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.kind == RefKind::MethodCall)
+            .unwrap();
+        assert_eq!(call.receiver.as_deref(), Some("svc"));
+        assert_eq!(call.last_segment, "run");
+    }
+
+    #[test]
+    fn nested_call_last_segment() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "pkg.fn();\n").unwrap();
+        assert_eq!(out.refs[0].last_segment, "fn");
+    }
+
+    #[test]
+    fn dual_member_use_and_call() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const f = obj.m; obj.m();\n")
+            .unwrap();
+        assert!(out.refs.iter().any(|r| r.kind == RefKind::ValueRef));
+        assert!(out.refs.iter().any(|r| r.kind == RefKind::MethodCall));
+    }
+
+    #[test]
+    fn stack_depth_budget_trips_before_visits() {
+        let mut wrap = String::from("function outer(){");
+        for _ in 0..30 {
+            wrap.push_str("function mid(){");
+        }
+        wrap.push_str("return 0;");
+        for _ in 0..31 {
+            wrap.push('}');
+        }
+        let hit = with_test_scan_limits(1_000_000, 8, || {
+            let lang = TsLanguage::new();
+            matches!(
+                lang.extract_path("a.ts", &wrap),
+                Err(phantom_fractal_lang::ExtractError::ScanBudgetExceeded)
+            )
+        });
+        assert!(hit);
+    }
+
+    #[test]
+    fn callee_member_not_value_ref() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "obj.m();\n").unwrap();
+        assert!(out.refs.iter().all(|r| r.kind != RefKind::ValueRef));
+    }
+
+    #[test]
+    fn new_expression_records_constructor_call() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "new Thing();\n").unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert_eq!(out.refs[0].kind, RefKind::Call);
+        assert_eq!(out.refs[0].last_segment, "Thing");
+    }
+
+    #[test]
+    fn new_banned_constructor_records_ref() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "new Function(\"x\");\n").unwrap();
+        assert_eq!(out.refs.len(), 1);
+        assert!(out.refs[0].text.contains("Function"));
+    }
+
+    #[test]
+    fn over_budget_boundary_semantics() {
+        let visit_limits = ScanLimits {
+            max_visits: 3,
+            max_stack_depth: 64,
+        };
+        let mut runner = Runner {
+            visits: 0,
+            limits: visit_limits,
+        };
+        assert!(!runner.over_budget(0));
+        assert!(!runner.over_budget(0));
+        assert!(!runner.over_budget(0));
+        assert!(runner.over_budget(0));
+
+        let depth_limits = ScanLimits {
+            max_visits: 1_000,
+            max_stack_depth: 2,
+        };
+        let mut depth_runner = Runner {
+            visits: 0,
+            limits: depth_limits,
+        };
+        assert!(!depth_runner.over_budget(2));
+        assert!(depth_runner.over_budget(3));
+    }
+
+    #[test]
+    fn predicate_helpers_for_bans_and_imports() {
+        assert!(is_computed_access("subscript_expression"));
+        assert!(!is_computed_access("identifier"));
+        assert!(is_bracket_indexed("obj[tag]"));
+        assert!(!is_bracket_indexed("obj.tag"));
+        assert!(!is_bracket_indexed("tag]"));
+        assert!(is_stringish("string"));
+        assert!(!is_stringish("number"));
+    }
+
+    #[test]
+    fn call_argument_member_emits_value_ref() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "Math.max(obj.m, 0);\n").unwrap();
+        assert!(
+            out.refs
+                .iter()
+                .any(|r| r.kind == RefKind::ValueRef && r.last_segment == "m")
+        );
+    }
+
+    #[test]
+    fn argument_member_is_not_call_callee() {
+        use tree_sitter::Parser;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let src = b"Math.max(obj.m, 0);";
+        let tree = parser.parse(src, None).unwrap();
+        let node = find_member_text(tree.root_node(), "obj.m", src).unwrap();
+        assert!(!member_is_call_callee(node));
+        let src2 = b"obj.m();";
+        let tree2 = parser.parse(src2, None).unwrap();
+        let callee = find_member_text(tree2.root_node(), "obj.m", src2).unwrap();
+        assert!(member_is_call_callee(callee));
+    }
+
+    fn find_member_text<'a>(
+        node: tree_sitter::Node<'a>,
+        target: &str,
+        src: &[u8],
+    ) -> Option<tree_sitter::Node<'a>> {
+        if node.kind() == "member_expression" && node_text(node, src) == target {
+            return Some(node);
+        }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if let Some(found) = find_member_text(child, target, src) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn optional_call_expression_skips_value_ref() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const x = obj.m; obj.m?.();")
+            .unwrap();
+        assert!(out.refs.iter().any(|r| r.kind == RefKind::ValueRef));
+        assert!(out.refs.iter().any(|r| r.kind == RefKind::MethodCall));
+    }
+
+    #[test]
+    fn template_import_not_captured() {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", "import mod from `x`;\n").unwrap();
+        assert!(out.imports.is_empty());
+    }
+
+    #[test]
+    fn scan_limit_restore_on_drop() {
+        let ran = with_test_scan_limits(10, 10, || {
+            let lang = TsLanguage::new();
+            lang.extract_path("a.ts", "x();").is_ok()
+        });
+        assert!(ran);
+        let lang = TsLanguage::new();
+        let deep = "x();".repeat(5000);
+        let ok = lang.extract_path("a.ts", &format!("function f() {{ {deep} }}"));
+        assert!(ok.is_ok());
+    }
+}
