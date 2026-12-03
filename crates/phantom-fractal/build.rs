@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const OVERRIDE: &str = "PHANTOM_FRACTAL_GIT_SHA";
-const GRAMMARS: &[&str] = &["tree-sitter-rust", "tree-sitter-go"];
+const GRAMMARS: &[&str] = &["tree-sitter-rust", "tree-sitter-go", "tree-sitter-typescript"];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

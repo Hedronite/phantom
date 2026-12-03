@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://github.com/Hedronite/phantom/actions/workflows/rust-tops.yml"><img src="https://img.shields.io/github/actions/workflow/status/Hedronite/phantom/rust-tops.yml?branch=main&style=flat&colorA=070D23&colorB=B79A78&label=ci" alt="CI"></a>
   <a href="#status"><img src="https://img.shields.io/badge/Status-pre--release-B79A78?style=flat&colorA=070D23" alt="pre-release"></a>
-  <a href="#languages"><img src="https://img.shields.io/badge/Languages-Rust%20%C2%B7%20Go-B79A78?style=flat&colorA=070D23" alt="Rust and Go"></a>
+  <a href="#languages"><img src="https://img.shields.io/badge/Languages-Rust%20%C2%B7%20Go%20%C2%B7%20TS-B79A78?style=flat&colorA=070D23" alt="Rust, Go, and TypeScript"></a>
   <a href="https://rustup.rs"><img src="https://img.shields.io/badge/Rust-1.95-F46623?style=flat&colorA=070D23&logo=rust&logoColor=white" alt="Rust 1.95"></a>
   <a href="#licence"><img src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-B79A78?style=flat&colorA=070D23" alt="MIT or Apache-2.0"></a>
 </p>
@@ -87,7 +87,7 @@ Each command prints one JSON envelope, `{"ok", "data", "meta", "error", "schema"
 | What does the whole graph look like? | `graph --kind file\|symbol` | One snapshot of nodes and edges for a canvas: files or symbols, a focus's neighbourhood, and `exact` with its reasons. |
 | Is the index current? | `status` | What changed since the last `index`, and why the index is stale. |
 
-Names can be bare (`helper`), qualified (`Type::method`, `module::name`, `<crate>::item`), by definition site (`src/util.rs:5`, on a fresh index), or a `display` copied from any reply. Go names use `.`: `pkg.Func`, `Type.Method`, `import/path.Func`, `dir/f.go::Type.Method`. A name that matches nothing returns `did_you_mean`; one that matches several returns the candidates.
+Names can be bare (`helper`), qualified (`Type::method`, `module::name`, `<crate>::item`), by definition site (`src/util.rs:5`, on a fresh index), or a `display` copied from any reply. Go names use `.`: `pkg.Func`, `Type.Method`, `import/path.Func`, `dir/f.go::Type.Method`. TypeScript: `pkg.Func`, `Type.method`, `@scope/pkg::Symbol`, `file.ts::Type.method`. A name that matches nothing returns `did_you_mean`; one that matches several returns the candidates.
 
 ## What you get
 
@@ -101,15 +101,15 @@ Names can be bare (`helper`), qualified (`Type::method`, `module::name`, `<crate
 
 ## Languages
 
-| | Rust | Go |
-|---|---|---|
-| Files | `.rs` | `.go` |
-| Structure | module tree per package from each target root; `use`, `impl` and `import` edges | packages and imports from `go.mod`; methods by receiver; embedding |
-| Calls | paths, aliases, globs, re-exports, `self` and associated calls, typed methods, calls inside macro tokens | functions, methods, func values; interface calls answered with `interface_dispatch` |
-| Build configuration | every `.rs` file under the path is read; files no target reaches are counted as `orphans` | build constraints evaluated for a pinned `linux/amd64` (`unix`, `cgo` off, `gc`); files left out are reported as `build_excluded` |
-| Never guessed | macro expansion, dynamic or generic trait calls (`trait_dispatch`) | interface satisfaction (`interface_dispatch`), calls through values (`value_reference`) |
+| | Rust | Go | TypeScript |
+|---|---|---|---|
+| Files | `.rs` | `.go` | `.ts`, `.tsx`, `.mts`, `.cts` |
+| Structure | module tree per package from each target root; `use`, `impl` and `import` edges | packages and imports from `go.mod`; methods by receiver; embedding | `package.json` workspaces; one module per package; ES imports and `require` |
+| Calls | paths, aliases, globs, re-exports, `self` and associated calls, typed methods, calls inside macro tokens | functions, methods, func values; interface calls answered with `interface_dispatch` | functions, classes, methods; dynamic import and ambient JS targets flagged |
+| Build configuration | every `.rs` file under the path is read; files no target reaches are counted as `orphans` | build constraints evaluated for a pinned `linux/amd64` (`unix`, `cgo` off, `gc`); files left out are reported as `build_excluded` | `tsconfig` roots and extension-aware resolution |
+| Never guessed | macro expansion, dynamic or generic trait calls (`trait_dispatch`) | interface satisfaction (`interface_dispatch`), calls through values (`value_reference`) | non-literal `import()` / ambient `.d.ts` (`typescript_dynamic_import`, `typescript_ambient_target`) |
 
-Both packs fail closed. A Go file with parse errors, or one whose syntax tree would exceed the scan budget, is skipped whole; while the last `index` skipped any file, `impact` reports `parse_skipped_files` and is never `exact`. Files over 1 MiB, symlinks, hard links and secret-named files (`.env*`, `*.pem`, `*.key` and the like) are never read. The [reference](docs/reference.md) has the full resolution rules.
+All packs fail closed. A file with parse errors, or one whose syntax tree would exceed the scan budget, is skipped whole; while the last `index` skipped any file, `impact` reports `parse_skipped_files` and is never `exact`. Files over 1 MiB, symlinks, hard links and secret-named files (`.env*`, `*.pem`, `*.key` and the like) are never read. The [reference](docs/reference.md) has the full resolution rules.
 
 ## For agents
 
@@ -141,13 +141,13 @@ Then `phantomq callers app::watch_dir` is the whole call. A harness's allow list
 
 ```markdown
 ## Phantom
-This tree has a Phantom index. For code structure, run these before grep; nothing else needs reading first. (No `phantomq` shim: use `nu .agents/skills/phantom/phantom.nu` instead.)
+This tree has a Phantom index. For code structure, run these before grep; nothing else needs reading first.
 - Symbols: `phantomq where NAME`, `phantomq show NAME`, `phantomq callers NAME`, `phantomq callees NAME`, `phantomq impact NAME`, `phantomq path FROM TO`
 - Tree: `phantomq map --budget 1500`, `phantomq cochange FILE`, `phantomq diff-impact`, `phantomq status`, `phantomq index`
-- NAME: bare, `Type::method`, `module::name`, `<crate>::item`, Go `pkg.Func`, `Type.Method`, `import/path.Func`, a reply's `display`, or a definition's `path:line` (fresh index only).
-- One `phantomq` command per shell call, never chained with `;` or `&&` (output is cut near 10 KB). Use `--limit 20` on callers, callees, impact, cochange; above 100 it is cut to 100 (`meta.limit`).
+- NAME: bare, `Type::method`, `module::name`, `<crate>::item`, Go `pkg.Func`, `Type.Method`, `import/path.Func`, TS `Type.method`, `@scope/pkg::Symbol`, `file.ts::Type.method`, a `display`, or `path:line` (fresh index only).
+- One `phantomq` command per shell call, never chained with `;` or `&&` (output cut near 10 KB). `--limit 20`; above 100 cut to 100 (`meta.limit`).
 - On `not_found` pick from `did_you_mean`, or run `retry` if that is your symbol. On `ambiguous` rerun with a `matches[].display`.
-- Trust: answer `where`, `show`, `cochange`, and `path` with `found` true and `confidence` >= 0.5, from the reply, no grep or read. Confirm any other `path` with one grep. `callers`, `callees`, `impact`, `diff-impact` follow resolved calls only: confirm with one grep of the bare name; search further only on `confirm_with_grep: true`.
+- Trust: `where`, `show`, `cochange`: from the reply; and `path` with `found` true and `confidence` >= 0.5, from the reply. Confirm any other `path` with one grep. `callers`, `callees`, `impact`, `diff-impact`: one grep; more on `confirm_with_grep`.
 - No index, or `meta.stale: true`: run `phantomq index` (writes only to Phantom's own data directory, never the repo). It cannot clear `meta.stale_cause`: sync or push, or grep.
 ```
 
@@ -158,7 +158,7 @@ Phantom never writes an `AGENTS.md` or any other harness file. For an agent that
 ```markdown
 ## Phantom
 
-This repository may have a Phantom index. Phantom answers questions about Rust and Go code from its source text alone; nothing is compiled or run.
+This repository may have a Phantom index. Phantom answers questions about Rust, Go, and TypeScript code from its source text alone; nothing is compiled or run.
 
 - Where is X: `find_symbols` with the exact name, or `show_symbol` with a qualified name.
 - What X is: `show_symbol` gives the signature, doc summary, span, members, and the first 20 callers and callees.
@@ -192,7 +192,7 @@ The answers are heuristic. Only resolved calls, trait impls, and imports are edg
 
 ## Quality
 
-Phantom is measured against SCIP indexes from rust-analyzer and scip-go. Recall is the share of the reference's caller and callee pairs that Phantom has as edges; precision is the share of Phantom's edges the reference confirms. The Rust rows are from the review at `c3185a0`, the Go rows from `134f4c8a`.
+Phantom is measured against SCIP indexes from rust-analyzer, scip-go, and scip-typescript. Recall is the share of the reference's caller and callee pairs that Phantom has as edges; precision is the share of Phantom's edges the reference confirms. The Rust rows are from the review at `c3185a0`, the Go rows from `134f4c8a`, and the TypeScript rows from W18 G2 (web-tops and luminosi-ts).
 
 | Tree | Reference | Recall | Precision at confidence ≥ 0.85 |
 |---|---|---|---|
@@ -201,6 +201,9 @@ Phantom is measured against SCIP indexes from rust-analyzer and scip-go. Recall 
 | facet (Rust) | rust-analyzer 1.95.0 | 0.8048 | 0.9984 |
 | go-tops (Go) | scip-go 0.2.10 | 0.9371 | 0.9996 |
 | simplex (Go) | scip-go 0.2.10 | 0.9797 | 1.0000 |
+| web-tops (TS, methods) | scip-typescript | 1.0000 (9/9) | 1.0000 |
+| luminosi-ts packages (TS, methods) | scip-typescript | 1.0000 | 0.9930 |
+| luminosi-ts (TS, fn/class/interface/type) | scip-typescript | — | 1.0000 |
 
 - **No false "exact".** A sealed battery of 29 Go cases, each built to tempt a wrong `exact: true`, has 0 violations.
 - **Gates.** Every crate passes `cargo-tops gate`. Each crate's coverage, CRAP and mutation thresholds are in [RUST-TOPS.md](RUST-TOPS.md).

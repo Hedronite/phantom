@@ -1127,6 +1127,34 @@ fn a_changed_go_method_is_displayed_with_its_owner() {
     assert_eq!(displays(changed), ["job.go::job.run"], "{envelope}");
 }
 
+/// TypeScript `@scope` names and display shapes reach the CLI unchanged
+/// except for the `where` `file.ts:line qual` rewrite.
+#[cfg(unix)]
+#[test]
+fn only_the_ts_display_shape_is_rewritten() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::empty(nu, "skill-nu-ts-argv");
+    let (bin, log) = fake(&fx, FAKE_REPLY);
+
+    for refused in ["-x.ts::F", "-@scope/pkg::Sym"] {
+        fx.fails(&bin, &["callers", refused], "usage", 1);
+    }
+    assert!(argv(&log).is_empty(), "a usage error ran the CLI");
+
+    for (given, sent) in [
+        ("src/index.ts:1 greet", "src/index.ts::greet"),
+        ("pkg.Func", "pkg.Func"),
+        ("Type.method", "Type.method"),
+        ("@fixture/pkg::greet", "@fixture/pkg::greet"),
+        ("dir/f.ts::Type.method", "dir/f.ts::Type.method"),
+        ("dir/f.tsx:2 App.render", "dir/f.tsx::App.render"),
+    ] {
+        fs::write(&log, "").expect("clear log");
+        fx.ok_with(&bin, &["show", "--", given]);
+        assert_eq!(argv(&log), [format!("--json show -- {sent}")], "{given}");
+    }
+}
+
 /// Only the `where` display shape is rewritten: every other Go form, a
 /// near miss and a backslash reach the CLI as given, and a leading `-` is
 /// never read as part of a name before `--`.

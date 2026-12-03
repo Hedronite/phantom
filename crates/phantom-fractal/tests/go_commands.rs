@@ -438,7 +438,8 @@ fn doctor_names_both_grammars_and_version_the_store_schema() {
         .expect("grammar check");
     let detail = text(&grammar["detail"]);
     assert!(detail.starts_with("tree-sitter-rust 0."), "{detail}");
-    assert!(detail.ends_with(", tree-sitter-go 0.25.0"), "{detail}");
+    assert!(detail.contains("tree-sitter-go 0.25.0"), "{detail}");
+    assert!(detail.ends_with("tree-sitter-typescript 0.23.2"), "{detail}");
     assert_eq!(tree.ok(&["version"])["store_schema"], 6);
 }
 

@@ -51,7 +51,8 @@ const REPO: &str = "The indexed tree: one of the server's roots. Defaults to the
 
 const SYMBOL: &str = "A bare name such as `parse`; `Type::method` such as `App::watch_dir`; a \
     module path such as `tui::app::App::watch_dir` or `config::parse`, which may start with a \
-    workspace crate's name; a method by its module and name, such as `app::watch_dir`; or the \
+    workspace crate's name; Go `pkg.Func`, `Type.Method`, or `dir/f.go::Type.Method`; TypeScript \
+    `pkg.Func`, `Type.method`, `@scope/pkg::Symbol`, or `dir/f.ts::Type.method`; or the \
     `path:line` a definition starts at, such as `src/config.rs:12`, while the index is fresh.";
 
 const FOCUS: &str = "Indexed files, each relative to the repo, such as `src/lib.rs`.";
