@@ -308,12 +308,34 @@ fn has_external_users(
     Ok(false)
 }
 
-fn has_typescript_dynamic(_source: &impl ImpactSource, _targets: &[SymbolFacts]) -> bool {
-    false
+fn is_ts_ambient_path(path: &str) -> bool {
+    path.ends_with(".d.ts")
+        || path.ends_with(".d.mts")
+        || path.ends_with(".d.cts")
+        || path.ends_with(".js")
+        || path.ends_with(".cjs")
+        || path.ends_with(".mjs")
 }
 
-fn has_typescript_ambient(_source: &impl ImpactSource, _targets: &[SymbolFacts]) -> bool {
-    false
+fn is_typescript_file(path: &str) -> bool {
+    path.ends_with(".ts")
+        || path.ends_with(".tsx")
+        || path.ends_with(".mts")
+        || path.ends_with(".cts")
+}
+
+fn has_typescript_dynamic(source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
+    targets.iter().any(|t| {
+        is_typescript_file(&t.file)
+            && source
+                .callers(t.id)
+                .ok()
+                .is_some_and(|hits| hits.iter().any(|h| h.confidence < 1.0))
+    })
+}
+
+fn has_typescript_ambient(_source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
+    targets.iter().any(|t| is_ts_ambient_path(&t.file))
 }
 
 fn is_go_file(source: &impl ImpactSource, path: &str) -> Result<bool, StoreError> {

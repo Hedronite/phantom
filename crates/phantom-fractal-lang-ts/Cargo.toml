@@ -9,7 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-phantom-fractal-extract = { path = "../phantom-fractal-extract", version = "0.0.0" }
 phantom-fractal-lang.workspace = true
 phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.0.0" }
 tree-sitter.workspace = true
@@ -19,3 +18,5 @@ serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
+
+phantom-fractal-extract = { path = "../phantom-fractal-extract", version = "0.0.0" }

@@ -1,0 +1,4 @@
+
+[dev-dependencies]
+tempfile = "3"
+phantom-fractal-extract = { path = "../phantom-fractal-extract", version = "0.0.0" }

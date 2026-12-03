@@ -586,11 +586,122 @@ fn push_go_package_rows(id: Id, pkg_name: &str, pkg: &GoPackage, graph: &mut Pac
     }
 }
 
+
+/// Default TypeScript [`LanguageDriver`] backed by `phantom-fractal-lang-ts`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TsDriver {
+    lang: phantom_fractal_lang_ts::TsLanguage,
+    resolver: phantom_fractal_lang_ts::TsResolver,
+}
+
+impl TsDriver {
+    pub fn new() -> Self {
+        Self {
+            lang: phantom_fractal_lang_ts::TsLanguage::new(),
+            resolver: phantom_fractal_lang_ts::TsResolver::new(),
+        }
+    }
+}
+
+pub(crate) fn is_ts_dir_pruned(parent: &Path, name: &str, depth: usize) -> bool {
+    phantom_fractal_lang_ts::driver::is_ts_dir_pruned(parent, name, depth)
+}
+
+impl LanguageDriver for TsDriver {
+    fn language(&self) -> &dyn Language {
+        &self.lang
+    }
+
+    fn resolver(&self) -> &dyn Resolver {
+        &self.resolver
+    }
+
+    fn manifest_names(&self) -> &'static [&'static str] {
+        &["package.json", "tsconfig.json", "tsconfig.build.json"]
+    }
+
+    fn prune_rule(&self) -> fn(&Path, &str, usize) -> bool {
+        is_ts_dir_pruned
+    }
+
+    fn build_graph(
+        &self,
+        manifests: &[ManifestFile],
+        files: &[SourceFileExtract],
+    ) -> PackageGraph {
+        let mut packages = Vec::new();
+        let mut targets = Vec::new();
+        let mut modules = Vec::new();
+        let mut file_modules = Vec::new();
+        let mut next_pkg = 1i64;
+        let mut next_mod = 1i64;
+        for manifest in manifests {
+            if !manifest.path.ends_with("package.json") {
+                continue;
+            }
+            let Ok(parsed) = phantom_fractal_lang_ts::parse_package_json(&manifest.text) else {
+                continue;
+            };
+            let Some(name) = parsed.name else {
+                continue;
+            };
+            packages.push(Package {
+                name: name.clone(),
+                version: None,
+                manifest_path: manifest.path.clone(),
+                workspace_private: Some(parsed.private),
+            });
+            let tid = next_pkg;
+            targets.push(Target {
+                id: tid,
+                package: name.clone(),
+                name: name.clone(),
+                kind: TargetKind::Lib,
+                root: manifest
+                    .path
+                    .rsplit_once('/')
+                    .map_or(String::new(), |(d, _)| d.to_owned()),
+            });
+            next_pkg += 1;
+        }
+        for file in files {
+            let mid = next_mod;
+            next_mod += 1;
+            let target = targets.first().map(|t| t.id).unwrap_or(1);
+            modules.push(Module {
+                id: mid,
+                target,
+                parent: None,
+                path: String::new(),
+                file: file.path.clone(),
+                scope: String::new(),
+            });
+            file_modules.push(FileModule {
+                file: file.path.clone(),
+                module: mid,
+            });
+        }
+        PackageGraph {
+            packages,
+            targets,
+            modules,
+            file_modules,
+            test_modules: Vec::new(),
+            orphans: 0,
+        }
+    }
+
+    fn method_owners(&self, _input: &ResolveInput) -> Option<Vec<(Id, Id)>> {
+        None
+    }
+}
+
 /// Constructs the single default [`Registry`] for CLI and library callers.
 pub fn default_registry() -> Result<Registry<'static>, ExtractError> {
     Ok(Registry::from_owned(vec![
         Box::new(RustDriver::owned()?),
         Box::new(GoDriver::new()),
+        Box::new(TsDriver::new()),
     ]))
 }
 

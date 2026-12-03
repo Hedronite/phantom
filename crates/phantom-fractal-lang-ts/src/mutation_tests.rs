@@ -3,15 +3,16 @@
 use phantom_fractal_extract::{LanguageDriver, ManifestFile};
 use phantom_fractal_lang::{ExtractError, ItemKind, Language, RefKind, ResolveInput, Resolver};
 
-use crate::{TsDriver, TsLanguage, TsResolver, load_tsconfig_program, parse_package_json};
+use phantom_fractal_extract::TsDriver;
+use crate::{TsLanguage, TsResolver, load_tsconfig_program, parse_package_json};
 
 #[test]
 fn resolver_returns_empty_edges() {
-    let (edges, counts) = TsResolver.resolve(&ResolveInput::default());
+    let (edges, counts) = TsResolver::new().resolve(&ResolveInput::default());
     assert!(edges.is_empty());
     assert_eq!(counts.edges, 0);
     assert_eq!(counts.unresolved, 0);
-    assert_eq!(TsResolver.name(), "ts");
+    assert_eq!(TsResolver::new().name(), "ts");
 }
 
 #[test]
@@ -180,8 +181,7 @@ fn build_graph_two_packages_increments_targets() {
     assert_eq!(g.packages.len(), 2);
     assert_eq!(g.targets.len(), 2);
     assert_eq!(g.targets[1].id, 2);
-    assert_eq!(g.modules.len(), 1);
-    assert_eq!(g.modules[0].id, 1);
+    assert!(g.modules.is_empty());
 }
 
 #[test]

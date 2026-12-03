@@ -1367,6 +1367,7 @@ dependencies = [
  "phantom-fractal-lang",
  "phantom-fractal-lang-go",
  "phantom-fractal-lang-rust",
+ "phantom-fractal-lang-ts",
  "phantom-fractal-store",
 ]
 
