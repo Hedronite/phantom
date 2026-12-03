@@ -900,9 +900,7 @@ func Loose() {}
     #[test]
     fn ts_driver_graph_ids_and_method_owners() {
         let driver = TsDriver::new();
-        assert!(driver
-            .method_owners(&ResolveInput::default())
-            .is_none());
+        assert!(driver.method_owners(&ResolveInput::default()).is_none());
         let manifests = vec![ManifestFile {
             path: "apps/a/package.json".to_owned(),
             text: r#"{"name":"@scope/a","private":false}"#.to_owned(),
@@ -956,10 +954,7 @@ func Loose() {}
         assert_eq!(
             target_for_ts_file(
                 "apps/a/x.ts",
-                &[
-                    ("apps/a".to_owned(), 2),
-                    ("apps".to_owned(), 1),
-                ],
+                &[("apps/a".to_owned(), 2), ("apps".to_owned(), 1),],
                 0,
             ),
             2
