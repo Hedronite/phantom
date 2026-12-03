@@ -101,11 +101,12 @@ fn build_input(files: &[TsFile]) -> ResolveInput {
                 id,
             ));
         }
-        for imp in &ext.imports {
+        for (pos, imp) in ext.imports.iter().enumerate() {
+            let scope = ext.import_scopes.get(pos).cloned().unwrap_or_default();
             uses.push(UseBinding {
                 id: next_use,
                 module: Some(mid),
-                scope: String::new(),
+                scope,
                 file: file.path.clone(),
                 path: imp.path.clone(),
                 alias: imp.alias.clone(),
@@ -1030,4 +1031,34 @@ fn row_47_class_not_struct() {
     assert_eq!(hits[0].kind, "class");
     let method = store.symbols_matching("ComplexityError.m").unwrap();
     assert!(!method.is_empty());
+}
+
+#[test]
+fn cross_file_use_alias_nodenext_run_check() {
+    let files = [
+        TsFile {
+            path: "check.ts".into(),
+            content: "export function runCheck(opts: object) { return opts; }".into(),
+        },
+        TsFile {
+            path: "cli.ts".into(),
+            content:
+                "import { runCheck } from \"./check.js\"; export function main() { runCheck({}); }"
+                    .into(),
+        },
+    ];
+    let input = build_input(&files);
+    let g = graph_edges(&input);
+    let run_check = input
+        .symbols
+        .iter()
+        .find(|s| s.file == "check.ts" && s.name == "runCheck")
+        .expect("runCheck symbol");
+    let edge = g
+        .calls
+        .iter()
+        .find(|e| e.target == run_check.id)
+        .expect("call edge to runCheck");
+    assert_eq!(edge.reason, phantom_fractal_lang::Reason::UseAlias);
+    assert!((edge.confidence - 1.0).abs() < f64::EPSILON);
 }

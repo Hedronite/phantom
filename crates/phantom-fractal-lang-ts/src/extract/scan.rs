@@ -114,27 +114,194 @@ fn record_tsx_node(node: Node<'_>, src: &[u8], out: &mut Extract) {
     }
 }
 
-/// Records the module path of an `import ... from` or `export ... from` statement.
+const IMPORT_DEFAULT: &str = "__default__";
+const IMPORT_NAMESPACE: &str = "__namespace__";
+const IMPORT_TYPE_ONLY: &str = "__type__";
+
+/// Records import/export-from bindings for module resolution.
 fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
     let Some(source) = node.child_by_field_name("source") else {
         return;
     };
-    let glob = node.kind() == "export_statement" && node_text(node, src).contains("export *");
-    push_string_import(source, src, start_line(node), glob, out);
-}
-
-fn push_string_import(source: Node<'_>, src: &[u8], line: u32, glob: bool, out: &mut Extract) {
-    let Some(path) = string_literal_text(source, src) else {
+    let Some(specifier) = string_literal_text(source, src) else {
         return;
     };
+    let line = start_line(node);
+    let vis = if node.kind() == "export_statement" {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    };
+    if node_text(node, src).contains("export *") {
+        push_import_leaf(&specifier, None, "", true, vis, line, out);
+        return;
+    }
+    let Some(clause) = import_or_export_clause(node) else {
+        push_import_leaf(&specifier, None, "", false, vis, line, out);
+        return;
+    };
+    let type_only = clause_is_type_only(clause, src);
+    record_clause_imports(clause, src, &specifier, type_only, vis, line, out);
+}
+
+fn import_or_export_clause(node: Node<'_>) -> Option<Node<'_>> {
+    if let Some(clause) = node
+        .child_by_field_name("import_clause")
+        .or_else(|| node.child_by_field_name("export_clause"))
+    {
+        return Some(clause);
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .find(|child| matches!(child.kind(), "import_clause" | "export_clause"))
+}
+
+fn clause_is_type_only(clause: Node<'_>, src: &[u8]) -> bool {
+    let text = node_text(clause, src);
+    text.starts_with("type ") || text.starts_with("type{") || text.contains("import type")
+}
+
+fn record_clause_imports(
+    clause: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    let mut cursor = clause.walk();
+    for child in clause.named_children(&mut cursor) {
+        match child.kind() {
+            "named_imports" => {
+                record_named_imports(child, src, specifier, type_only, vis.clone(), line, out);
+            }
+            "namespace_import" => {
+                record_namespace_import(child, src, specifier, type_only, vis.clone(), line, out);
+            }
+            "import_specifier" => {
+                record_import_specifier(child, src, specifier, type_only, vis.clone(), line, out);
+            }
+            "export_specifier" => {
+                record_export_specifier(child, src, specifier, type_only, vis.clone(), line, out);
+            }
+            "identifier" | "jsx_name" => {
+                let local = node_text(child, src).to_owned();
+                let scope = if type_only {
+                    IMPORT_TYPE_ONLY.to_owned()
+                } else {
+                    IMPORT_DEFAULT.to_owned()
+                };
+                push_import_leaf(
+                    specifier,
+                    Some(local),
+                    &scope,
+                    false,
+                    vis.clone(),
+                    line,
+                    out,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+fn record_named_imports(
+    node: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "import_specifier" {
+            record_import_specifier(child, src, specifier, type_only, vis.clone(), line, out);
+        } else if child.kind() == "export_specifier" {
+            record_export_specifier(child, src, specifier, type_only, vis.clone(), line, out);
+        }
+    }
+}
+
+fn record_namespace_import(
+    node: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    let Some(name) = node.child_by_field_name("name") else {
+        return;
+    };
+    let local = node_text(name, src).to_owned();
+    let scope = if type_only {
+        IMPORT_TYPE_ONLY.to_owned()
+    } else {
+        IMPORT_NAMESPACE.to_owned()
+    };
+    push_import_leaf(specifier, Some(local), &scope, false, vis, line, out);
+}
+
+fn record_export_specifier(
+    node: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    record_import_specifier(node, src, specifier, type_only, vis, line, out);
+}
+
+fn record_import_specifier(
+    node: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    let exported = node
+        .child_by_field_name("name")
+        .map(|n| node_text(n, src).to_owned())
+        .unwrap_or_default();
+    let local = node
+        .child_by_field_name("alias")
+        .or_else(|| node.child_by_field_name("name"))
+        .map(|n| node_text(n, src).to_owned())
+        .unwrap_or(exported.clone());
+    let scope = if type_only {
+        IMPORT_TYPE_ONLY.to_owned()
+    } else {
+        exported
+    };
+    push_import_leaf(specifier, Some(local), &scope, false, vis, line, out);
+}
+
+fn push_import_leaf(
+    specifier: &str,
+    alias: Option<String>,
+    exported_scope: &str,
+    glob: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
     out.imports.push(Import {
-        path: path.clone(),
-        alias: None,
+        path: specifier.to_owned(),
+        alias,
         glob,
-        visibility: Visibility::Public,
+        visibility: vis,
         start_line: line,
     });
-    out.import_scopes.push(String::new());
+    out.import_scopes.push(exported_scope.to_owned());
 }
 
 fn string_literal_text(node: Node<'_>, src: &[u8]) -> Option<String> {
@@ -202,14 +369,15 @@ fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Ext
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
-        out.imports.push(Import {
-            path,
-            alias: None,
-            glob: false,
-            visibility: Visibility::Private,
-            start_line: start_line(node),
-        });
-        out.import_scopes.push(String::new());
+        push_import_leaf(
+            &path,
+            None,
+            "",
+            false,
+            Visibility::Private,
+            start_line(node),
+            out,
+        );
     } else {
         push_call_ref_dynamic(node, "require", RefKind::Call, out);
     }
@@ -230,14 +398,15 @@ fn try_dynamic_import_literal(
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
-        out.imports.push(Import {
-            path,
-            alias: None,
-            glob: false,
-            visibility: Visibility::Public,
-            start_line: start_line(node),
-        });
-        out.import_scopes.push(String::new());
+        push_import_leaf(
+            &path,
+            None,
+            "",
+            false,
+            Visibility::Public,
+            start_line(node),
+            out,
+        );
     } else {
         push_call_ref_dynamic(node, "import", RefKind::Call, out);
     }
@@ -775,5 +944,17 @@ mod tests {
         let deep = "x();".repeat(5000);
         let ok = lang.extract_path("a.ts", &format!("function f() {{ {deep} }}"));
         assert!(ok.is_ok());
+    }
+
+    #[test]
+    fn named_import_binding() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import { runCheck } from \"./check.js\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1, "{:?}", out.imports);
+        assert_eq!(out.imports[0].path, "./check.js");
+        assert_eq!(out.imports[0].alias.as_deref(), Some("runCheck"));
+        assert_eq!(out.import_scopes[0], "runCheck");
     }
 }

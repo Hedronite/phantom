@@ -4,13 +4,16 @@ use phantom_fractal_lang::{
 
 use super::bans::{TS_BUILTINS, call_confidence, should_skip_call};
 use super::context::TsIndex;
+use super::imports::{ImportLookup, resolve_imported_callable, resolve_namespace_method};
+use super::module_ctx::TsModuleCtx;
 use super::{push_edge, unique_callable};
 
 pub(crate) fn resolve_calls(input: &ResolveInput, idx: &TsIndex<'_>) -> (Vec<Edge>, ResolveCounts) {
+    let mctx = TsModuleCtx::build(input, idx);
     let mut edges = Vec::new();
     let mut counts = ResolveCounts::default();
     for call_ref in &input.refs {
-        resolve_one(input, idx, call_ref, &mut edges, &mut counts);
+        resolve_one(input, idx, &mctx, call_ref, &mut edges, &mut counts);
     }
     (edges, counts)
 }
@@ -18,6 +21,7 @@ pub(crate) fn resolve_calls(input: &ResolveInput, idx: &TsIndex<'_>) -> (Vec<Edg
 fn resolve_one(
     input: &ResolveInput,
     idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
     call_ref: &CallRef,
     edges: &mut Vec<Edge>,
     counts: &mut ResolveCounts,
@@ -33,16 +37,17 @@ fn resolve_one(
     }
     let name = callee_name(call_ref);
     match source {
-        Some(source) => {
-            resolve_enclosed_call(input, idx, call_ref, source, module, &name, edges, counts)
-        }
-        None => resolve_module_scope_call(input, idx, call_ref, module, &name, edges, counts),
+        Some(source) => resolve_enclosed_call(
+            input, idx, mctx, call_ref, source, module, &name, edges, counts,
+        ),
+        None => resolve_module_scope_call(input, idx, mctx, call_ref, module, &name, edges, counts),
     }
 }
 
 fn resolve_enclosed_call(
     input: &ResolveInput,
     idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
     call_ref: &CallRef,
     source: Id,
     module: Id,
@@ -56,12 +61,15 @@ fn resolve_enclosed_call(
     if dispatch_class_ctor(call_ref, idx, module, source, name, edges, counts) {
         return;
     }
-    dispatch_callable(call_ref, idx, input, module, source, name, edges, counts);
+    dispatch_callable(
+        call_ref, idx, mctx, input, module, source, name, edges, counts,
+    );
 }
 
 fn resolve_module_scope_call(
     input: &ResolveInput,
     idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
     call_ref: &CallRef,
     module: Id,
     name: &str,
@@ -69,6 +77,19 @@ fn resolve_module_scope_call(
     counts: &mut ResolveCounts,
 ) {
     if dispatch_class_ctor(call_ref, idx, module, 0, name, edges, counts) {
+        return;
+    }
+    if try_import_edge(
+        input,
+        idx,
+        mctx,
+        call_ref,
+        0,
+        call_ref.file.as_str(),
+        name,
+        edges,
+        counts,
+    ) {
         return;
     }
     let Some(target) = unique_callable(idx, module, name) else {
@@ -84,7 +105,6 @@ fn resolve_module_scope_call(
         1.0,
         Reason::Local,
     );
-    let _ = (input, call_ref);
 }
 
 fn prefetch_skip(call_ref: &CallRef, counts: &mut ResolveCounts) -> bool {
@@ -177,6 +197,7 @@ fn dispatch_class_ctor(
 fn dispatch_callable(
     call_ref: &CallRef,
     idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
     input: &ResolveInput,
     module: Id,
     source: Id,
@@ -187,6 +208,38 @@ fn dispatch_callable(
     if call_ref.kind == RefKind::MethodCall && TS_BUILTINS.contains(&name) {
         counts.unresolved += 1;
         return;
+    }
+    if call_ref.kind == RefKind::Call && call_ref.receiver.is_none() {
+        if try_import_edge(
+            input,
+            idx,
+            mctx,
+            call_ref,
+            source,
+            &call_ref.file,
+            name,
+            edges,
+            counts,
+        ) {
+            return;
+        }
+    }
+    if call_ref.receiver.as_deref() == Some("this") {
+        if dispatch_self_method(input, idx, call_ref, source, name, edges, counts) {
+            return;
+        }
+    }
+    if call_ref.kind == RefKind::MethodCall {
+        if let Some(qual) = call_ref.receiver.as_deref() {
+            if try_namespace_edge(
+                input, idx, mctx, call_ref, source, qual, name, edges, counts,
+            ) {
+                return;
+            }
+        }
+        if dispatch_typed_method(input, idx, call_ref, source, name, edges, counts) {
+            return;
+        }
     }
     if ambiguous_method(input, module, name, call_ref) {
         counts.unresolved = counts.unresolved.saturating_add(1);
@@ -205,6 +258,157 @@ fn dispatch_callable(
         1.0,
         Reason::Local,
     );
+}
+
+fn try_import_edge(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
+    call_ref: &CallRef,
+    source: Id,
+    file: &str,
+    name: &str,
+    edges: &mut Vec<Edge>,
+    counts: &mut ResolveCounts,
+) -> bool {
+    match resolve_imported_callable(mctx, idx, input, file, name) {
+        ImportLookup::Callable(target) => {
+            push_edge(
+                edges,
+                counts,
+                call_ref.id,
+                source,
+                target.id,
+                1.0,
+                Reason::UseAlias,
+            );
+            true
+        }
+        ImportLookup::Ambiguous => {
+            counts.unresolved += 1;
+            true
+        }
+        ImportLookup::Missing => false,
+    }
+}
+
+fn try_namespace_edge(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
+    call_ref: &CallRef,
+    source: Id,
+    qual: &str,
+    name: &str,
+    edges: &mut Vec<Edge>,
+    counts: &mut ResolveCounts,
+) -> bool {
+    match resolve_namespace_method(mctx, idx, input, &call_ref.file, qual, name) {
+        ImportLookup::Callable(target) => {
+            push_edge(
+                edges,
+                counts,
+                call_ref.id,
+                source,
+                target.id,
+                1.0,
+                Reason::UseAlias,
+            );
+            true
+        }
+        ImportLookup::Ambiguous => {
+            counts.unresolved += 1;
+            true
+        }
+        ImportLookup::Missing => false,
+    }
+}
+
+fn owner_class_for_source(input: &ResolveInput, source: Id) -> Option<String> {
+    input
+        .symbols
+        .iter()
+        .find(|s| s.id == source)
+        .and_then(|s| s.owner.clone())
+}
+
+fn dispatch_self_method(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    call_ref: &CallRef,
+    source: Id,
+    name: &str,
+    edges: &mut Vec<Edge>,
+    counts: &mut ResolveCounts,
+) -> bool {
+    let Some(owner) = owner_class_for_source(input, source) else {
+        return false;
+    };
+    let owners_with_name = input
+        .symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::Method && s.name == name)
+        .filter_map(|s| s.owner.as_deref())
+        .collect::<std::collections::HashSet<_>>();
+    if owners_with_name.len() > 1 {
+        counts.unresolved += 1;
+        return true;
+    }
+    let Some(target) = input.symbols.iter().find(|s| {
+        s.kind == SymbolKind::Method && s.owner.as_deref() == Some(owner.as_str()) && s.name == name
+    }) else {
+        return false;
+    };
+    let _ = idx;
+    push_edge(
+        edges,
+        counts,
+        call_ref.id,
+        source,
+        target.id,
+        0.9,
+        Reason::SelfMethod,
+    );
+    true
+}
+
+fn dispatch_typed_method(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    call_ref: &CallRef,
+    source: Id,
+    name: &str,
+    edges: &mut Vec<Edge>,
+    counts: &mut ResolveCounts,
+) -> bool {
+    let Some(hint) = call_ref.receiver_type.as_deref() else {
+        return false;
+    };
+    let ty = hint
+        .strip_prefix("type:")
+        .or_else(|| hint.strip_prefix("new:"))
+        .unwrap_or(hint);
+    let hits: Vec<_> = input
+        .symbols
+        .iter()
+        .filter(|s| {
+            s.kind == SymbolKind::Method && s.name == name && s.owner.as_deref() == Some(ty)
+        })
+        .collect();
+    if hits.len() != 1 {
+        return false;
+    }
+    let _ = idx;
+    push_edge(
+        edges,
+        counts,
+        call_ref.id,
+        source,
+        hits[0].id,
+        0.8,
+        Reason::TypedMethod,
+    );
+    true
 }
 
 fn callee_name(call_ref: &CallRef) -> String {
@@ -591,11 +795,22 @@ mod call_tests {
             ..ResolveInput::default()
         };
         let idx = TsIndex::build(&input);
+        let mctx = TsModuleCtx::build(&input, &idx);
         let mut edges = Vec::new();
         let mut counts = ResolveCounts::default();
         let mut call = call_ref(1, Some(5), RefKind::MethodCall, "items.map");
         call.receiver_type = Some("Item[]".into());
-        dispatch_callable(&call, &idx, &input, 1, 5, "map", &mut edges, &mut counts);
+        dispatch_callable(
+            &call,
+            &idx,
+            &mctx,
+            &input,
+            1,
+            5,
+            "map",
+            &mut edges,
+            &mut counts,
+        );
         assert_eq!(counts.unresolved, 1);
         assert_eq!(counts.edges, 0);
     }
@@ -647,11 +862,22 @@ mod call_tests {
             ..ResolveInput::default()
         };
         let idx = TsIndex::build(&input);
+        let mctx = TsModuleCtx::build(&input, &idx);
         let mut edges = Vec::new();
         let mut counts = ResolveCounts::default();
         let mut call = call_ref(1, Some(6), RefKind::MethodCall, "this.m");
         call.receiver_type = Some("T".into());
-        dispatch_callable(&call, &idx, &input, 1, 6, "m", &mut edges, &mut counts);
+        dispatch_callable(
+            &call,
+            &idx,
+            &mctx,
+            &input,
+            1,
+            6,
+            "m",
+            &mut edges,
+            &mut counts,
+        );
         assert_eq!(counts.unresolved, 1);
         assert_eq!(counts.edges, 0);
         assert_eq!(counts.no_source, 0);

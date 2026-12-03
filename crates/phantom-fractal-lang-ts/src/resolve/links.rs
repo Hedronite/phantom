@@ -1,25 +1,41 @@
 use phantom_fractal_lang::{Link, LinkKind, LinkReason, Node, ResolveInput, UseBinding};
 
 use super::context::TsIndex;
+use super::module_ctx::{EXPORT_TYPE_ONLY, TsModuleCtx};
 
 pub(crate) fn collect_import_links(input: &ResolveInput, idx: &TsIndex<'_>, out: &mut Vec<Link>) {
+    let mctx = TsModuleCtx::build(input, idx);
     for u in &input.uses {
-        push_import_link(input, idx, u, out);
+        push_import_link(input, idx, &mctx, u, out);
     }
 }
 
-fn push_import_link(input: &ResolveInput, idx: &TsIndex<'_>, u: &UseBinding, out: &mut Vec<Link>) {
+fn push_import_link(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
+    u: &UseBinding,
+    out: &mut Vec<Link>,
+) {
     let Some(module) = u.module else {
         return;
     };
+    if u.scope == EXPORT_TYPE_ONLY {
+        return;
+    }
     let confidence = import_confidence(u);
-    let target = resolve_import_target(input, idx, u);
+    let target = resolve_import_target(input, idx, mctx, u, module);
+    let reason = if u.alias.is_some() {
+        LinkReason::UseAlias
+    } else {
+        LinkReason::PathExact
+    };
     out.push(Link {
         kind: LinkKind::Import,
         source: Node::Module(module),
         target,
         confidence,
-        reason: LinkReason::PathExact,
+        reason,
         ref_id: Some(u.id),
     });
 }
@@ -34,7 +50,13 @@ fn import_confidence(u: &UseBinding) -> f64 {
     1.0
 }
 
-fn resolve_import_target(input: &ResolveInput, idx: &TsIndex<'_>, u: &UseBinding) -> Node {
+fn resolve_import_target(
+    input: &ResolveInput,
+    idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
+    u: &UseBinding,
+    fallback_module: i64,
+) -> Node {
     if let Some(sym) = input
         .symbols
         .iter()
@@ -42,10 +64,15 @@ fn resolve_import_target(input: &ResolveInput, idx: &TsIndex<'_>, u: &UseBinding
     {
         return Node::Symbol(sym.id);
     }
+    if let Some(file) = mctx.resolve_specifier_file_input(&u.path, &u.file, input) {
+        if let Some(mod_id) = idx.module_for_file(&file) {
+            return Node::Module(mod_id);
+        }
+    }
     if let Some(mod_id) = idx.module_for_file(&u.path) {
         return Node::Module(mod_id);
     }
-    Node::Module(u.module.unwrap_or(0))
+    Node::Module(fallback_module)
 }
 
 #[cfg(test)]

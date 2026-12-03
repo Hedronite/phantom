@@ -3,7 +3,9 @@
 mod bans;
 mod calls;
 mod context;
+mod imports;
 mod links;
+mod module_ctx;
 
 use phantom_fractal_lang::{
     Edge, Graph, Id, Reason, ResolveCounts, ResolveInput, Resolver, Symbol,
