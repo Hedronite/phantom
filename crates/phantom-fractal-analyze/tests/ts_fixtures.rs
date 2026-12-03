@@ -39,5 +39,5 @@ fn ts_fixtures_have_expected_frontmatter_and_index() {
     let tmp = TempDir::new();
     let db = tmp.0.join("graph.db");
     let mut store = Store::open(&db).expect("open");
-    index(Path::new(FIXTURES_DIR).join("ts-basic"), &mut store).expect("index ts-basic");
+    index(&Path::new(FIXTURES_DIR).join("ts-basic"), &mut store).expect("index ts-basic");
 }

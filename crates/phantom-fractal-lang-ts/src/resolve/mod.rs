@@ -6,7 +6,7 @@ mod context;
 mod links;
 
 use phantom_fractal_lang::{
-    Edge, Graph, Id, Reason, ResolveCounts, ResolveInput, Resolver, Symbol, SymbolKind,
+    Edge, Graph, Id, Reason, ResolveCounts, ResolveInput, Resolver, Symbol,
 };
 
 use calls::resolve_calls;
@@ -79,7 +79,7 @@ pub(crate) fn push_edge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phantom_fractal_lang::{CallRef, Module, RefKind, Target, TargetKind};
+    use phantom_fractal_lang::{CallRef, Module, RefKind, SymbolKind, Target, TargetKind};
 
     fn minimal_input() -> ResolveInput {
         ResolveInput {

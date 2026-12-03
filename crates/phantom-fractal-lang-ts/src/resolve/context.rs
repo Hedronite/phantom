@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use phantom_fractal_lang::{Id, Module, ResolveInput, Symbol, SymbolKind, UseBinding};
+use phantom_fractal_lang::{Id, ResolveInput, Symbol, SymbolKind, UseBinding};
 
 pub(crate) struct TsIndex<'a> {
     modules_by_file: HashMap<&'a str, Id>,

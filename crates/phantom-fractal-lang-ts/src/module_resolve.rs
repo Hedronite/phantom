@@ -1,3 +1,4 @@
+#![allow(clippy::collapsible_match, clippy::collapsible_if)]
 //! TypeScript module path resolution (W18 G2b).
 
 use std::collections::{HashMap, HashSet};
