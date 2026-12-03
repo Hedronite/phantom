@@ -140,7 +140,9 @@ fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
         push_import_leaf(&specifier, None, "", false, vis, line, out);
         return;
     };
-    let type_only = clause_is_type_only(clause, src);
+    let stmt_text = node_text(node, src);
+    let type_only = stmt_text.contains("import type") || stmt_text.contains("export type");
+    let type_only = type_only || clause_is_type_only(clause, src);
     record_clause_imports(clause, src, &specifier, type_only, vis, line, out);
 }
 
@@ -235,10 +237,18 @@ fn record_namespace_import(
     line: u32,
     out: &mut Extract,
 ) {
-    let Some(name) = node.child_by_field_name("name") else {
+    let local = node
+        .child_by_field_name("name")
+        .or_else(|| {
+            let mut cursor = node.walk();
+            node.named_children(&mut cursor)
+                .find(|c| c.kind() == "identifier")
+        })
+        .map(|n| node_text(n, src).to_owned())
+        .unwrap_or_default();
+    if local.is_empty() {
         return;
-    };
-    let local = node_text(name, src).to_owned();
+    }
     let scope = if type_only {
         IMPORT_TYPE_ONLY.to_owned()
     } else {
@@ -956,5 +966,66 @@ mod tests {
         assert_eq!(out.imports[0].path, "./check.js");
         assert_eq!(out.imports[0].alias.as_deref(), Some("runCheck"));
         assert_eq!(out.import_scopes[0], "runCheck");
+    }
+
+    #[test]
+    fn namespace_import_scope() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import * as ns from \"./lib\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert_eq!(out.import_scopes[0], IMPORT_NAMESPACE);
+        assert_eq!(out.imports[0].alias.as_deref(), Some("ns"));
+    }
+
+    #[test]
+    fn aliased_and_type_only_imports() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "import { a as b } from \"./m\";\nimport type { T } from \"./t\";\n",
+            )
+            .unwrap();
+        let type_idx = out
+            .import_scopes
+            .iter()
+            .position(|s| s == IMPORT_TYPE_ONLY)
+            .expect("type import");
+        assert_eq!(out.imports[type_idx].alias.as_deref(), Some("T"));
+        let alias_idx = out
+            .imports
+            .iter()
+            .position(|i| i.path == "./m" && i.alias.as_deref() == Some("b"))
+            .expect("aliased");
+        assert_eq!(out.import_scopes[alias_idx], "a");
+    }
+
+    #[test]
+    fn default_import_and_export_from() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "import Foo from \"./foo\";\nexport { bar } from \"./bar\";\n",
+            )
+            .unwrap();
+        assert!(
+            out.import_scopes.iter().any(|s| s == IMPORT_DEFAULT),
+            "{:?}",
+            out.import_scopes
+        );
+        assert!(out.imports.iter().any(|i| i.path == "./bar"));
+    }
+
+    #[test]
+    fn export_statement_visibility_public() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export { x } from \"./x\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert_eq!(out.imports[0].visibility, Visibility::Public);
     }
 }

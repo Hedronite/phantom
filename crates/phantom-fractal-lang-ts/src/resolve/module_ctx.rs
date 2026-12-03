@@ -43,14 +43,15 @@ pub(crate) fn infer_repo_root(input: &ResolveInput) -> PathBuf {
     let mut end = first.len();
     for f in files.iter().skip(1) {
         let b = f.as_bytes();
-        let mut i = 0;
-        while i < end && i < b.len() && first[i] == b[i] {
-            i += 1;
-        }
-        end = i;
-        while end > 0 && first[end - 1] != b'/' {
-            end -= 1;
-        }
+        let shared = first[..end]
+            .iter()
+            .zip(b.iter())
+            .take_while(|(a, c)| a == c)
+            .count();
+        end = first[..shared]
+            .iter()
+            .rposition(|&c| c == b'/')
+            .unwrap_or(0);
     }
     if end == 0 {
         PathBuf::from(".")
@@ -275,6 +276,209 @@ impl<'a> TsModuleCtx<'a> {
             return u.scope.as_str();
         }
         u.alias.as_deref().unwrap_or("")
+    }
+}
+
+#[cfg(test)]
+mod module_ctx_tests {
+    use phantom_fractal_lang::{
+        Module, ResolveInput, Symbol, SymbolKind, Target, TargetKind, UseBinding,
+    };
+
+    use super::*;
+
+    fn lib() -> Target {
+        Target {
+            id: 1,
+            package: "p".into(),
+            name: "p".into(),
+            kind: TargetKind::Lib,
+            root: String::new(),
+        }
+    }
+
+    fn file_mod(id: i64, file: &str) -> Module {
+        Module {
+            id,
+            target: 1,
+            parent: None,
+            path: file.into(),
+            file: file.into(),
+            scope: String::new(),
+        }
+    }
+
+    #[test]
+    fn infer_repo_root_trims_to_directory_boundary() {
+        let input = ResolveInput {
+            modules: vec![
+                file_mod(1, "apps/foo/src/a.ts"),
+                file_mod(2, "apps/bar/src/b.ts"),
+            ],
+            ..ResolveInput::default()
+        };
+        let root = infer_repo_root(&input);
+        assert_eq!(root.to_string_lossy(), "apps");
+    }
+
+    #[test]
+    fn infer_repo_root_no_shared_directory_returns_dot() {
+        let input = ResolveInput {
+            modules: vec![file_mod(1, "foo/a.ts"), file_mod(2, "bar/b.ts")],
+            ..ResolveInput::default()
+        };
+        assert_eq!(infer_repo_root(&input), PathBuf::from("."));
+    }
+
+    #[test]
+    fn infer_repo_root_shared_package_prefix() {
+        let input = ResolveInput {
+            modules: vec![file_mod(1, "pkg/a.ts"), file_mod(2, "pkg/b.ts")],
+            ..ResolveInput::default()
+        };
+        assert_eq!(infer_repo_root(&input).to_string_lossy(), "pkg");
+    }
+
+    #[test]
+    fn exported_name_branches() {
+        assert_eq!(
+            TsModuleCtx::exported_name(&UseBinding {
+                id: 1,
+                module: None,
+                scope: EXPORT_NAMESPACE.into(),
+                file: String::new(),
+                path: String::new(),
+                alias: Some("ns".into()),
+                glob: false,
+            }),
+            EXPORT_NAMESPACE
+        );
+        assert_eq!(
+            TsModuleCtx::exported_name(&UseBinding {
+                id: 2,
+                module: None,
+                scope: "sym".into(),
+                file: String::new(),
+                path: String::new(),
+                alias: Some("local".into()),
+                glob: false,
+            }),
+            "sym"
+        );
+        assert_eq!(
+            TsModuleCtx::exported_name(&UseBinding {
+                id: 3,
+                module: None,
+                scope: String::new(),
+                file: String::new(),
+                path: String::new(),
+                alias: Some("only".into()),
+                glob: false,
+            }),
+            "only"
+        );
+    }
+
+    #[test]
+    fn fallback_resolve_strips_js_extension() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![file_mod(1, "src/cli.ts"), file_mod(2, "src/check.ts")],
+            ..ResolveInput::default()
+        };
+        let idx = super::super::context::TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        let resolved = ctx
+            .resolve_specifier_file_input("./check.js", "src/cli.ts", &input)
+            .expect("nodenext fallback");
+        assert_eq!(resolved, "src/check.ts");
+    }
+
+    #[test]
+    fn package_dir_for_nested_target_roots() {
+        let mut t1 = lib();
+        t1.root = "pkg".into();
+        let mut t2 = lib();
+        t2.id = 2;
+        t2.root = "pkg/nested".into();
+        let input = ResolveInput {
+            targets: vec![t1, t2],
+            modules: vec![file_mod(1, "pkg/nested/foo.ts")],
+            ..ResolveInput::default()
+        };
+        let idx = super::super::context::TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        let opts = ctx.options_for("pkg/nested/foo.ts", &input);
+        assert_eq!(
+            opts.module_resolution.as_deref(),
+            Some("classic"),
+            "nested package tsconfig or default"
+        );
+    }
+
+    #[test]
+    fn candidate_rel_paths_adds_ts_suffixes() {
+        let cands = candidate_rel_paths("dir/mod.js");
+        assert!(cands.iter().any(|p| p == "dir/mod.ts"));
+        assert!(cands.iter().any(|p| p == "dir/mod/index.ts"));
+    }
+
+    #[test]
+    fn build_ctx_loads_crate_package_manifest() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let input = ResolveInput {
+            targets: vec![lib()],
+            ..ResolveInput::default()
+        };
+        let layout = load_layout(&root, &input);
+        let manifest = root.join("package.json");
+        if manifest.is_file() {
+            assert!(
+                !layout.by_path.is_empty() || !layout.by_name.is_empty(),
+                "expected layout from {:?}",
+                manifest
+            );
+        }
+    }
+
+    #[test]
+    fn barrel_star_edges_resolve_export() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![
+                file_mod(1, "barrel.ts"),
+                file_mod(2, "impl.ts"),
+                file_mod(3, "other.ts"),
+            ],
+            symbols: vec![Symbol {
+                id: 10,
+                kind: SymbolKind::Function,
+                name: "fn".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "impl.ts".into(),
+                signature: None,
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: String::new(),
+                file: "barrel.ts".into(),
+                path: "./impl.ts".into(),
+                alias: None,
+                glob: true,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = super::super::context::TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert_eq!(
+            ctx.resolve_export_file("barrel.ts", "fn"),
+            Some("impl.ts".into())
+        );
     }
 }
 

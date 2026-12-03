@@ -5,6 +5,7 @@ use phantom_fractal_lang::{Id, ResolveInput, Symbol, SymbolKind, UseBinding};
 use super::context::TsIndex;
 use super::module_ctx::{EXPORT_DEFAULT, EXPORT_NAMESPACE, TsModuleCtx};
 
+#[derive(Debug)]
 pub(crate) enum ImportLookup<'a> {
     Callable(&'a Symbol),
     Ambiguous,
@@ -100,5 +101,105 @@ pub(crate) fn resolve_namespace_method<'a>(
         1 => ImportLookup::Callable(hits[0]),
         0 => ImportLookup::Missing,
         _ => ImportLookup::Ambiguous,
+    }
+}
+
+#[cfg(test)]
+mod import_lookup_tests {
+    use phantom_fractal_lang::{Module, ResolveInput, Symbol, SymbolKind, Target, TargetKind};
+
+    use super::*;
+
+    fn lib() -> Target {
+        Target {
+            id: 1,
+            package: "p".into(),
+            name: "p".into(),
+            kind: TargetKind::Lib,
+            root: String::new(),
+        }
+    }
+
+    fn mod_file(id: i64, file: &str) -> Module {
+        Module {
+            id,
+            target: 1,
+            parent: None,
+            path: file.into(),
+            file: file.into(),
+            scope: String::new(),
+        }
+    }
+
+    #[test]
+    fn default_export_maps_to_default_symbol_name() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts"), mod_file(2, "b.ts")],
+            symbols: vec![Symbol {
+                id: 20,
+                kind: SymbolKind::Function,
+                name: "default".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "b.ts".into(),
+                signature: None,
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: EXPORT_DEFAULT.into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("D".into()),
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        match resolve_imported_callable(&ctx, &idx, &input, "a.ts", "D") {
+            ImportLookup::Callable(s) => assert_eq!(s.id, 20),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn namespace_method_unique_resolves() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts"), mod_file(2, "lib.ts")],
+            symbols: vec![Symbol {
+                id: 30,
+                kind: SymbolKind::Function,
+                name: "run".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "lib.ts".into(),
+                signature: None,
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: EXPORT_NAMESPACE.into(),
+                file: "a.ts".into(),
+                path: "./lib.ts".into(),
+                alias: Some("ns".into()),
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        match resolve_namespace_method(&ctx, &idx, &input, "a.ts", "ns", "run") {
+            ImportLookup::Callable(s) => assert_eq!(s.id, 30),
+            other => panic!("{other:?}"),
+        }
     }
 }

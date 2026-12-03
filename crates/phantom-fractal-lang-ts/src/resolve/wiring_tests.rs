@@ -311,3 +311,173 @@ fn import_ambiguous_increments_unresolved() {
     let (_, counts) = TsResolver::new().resolve(&input);
     assert!(counts.unresolved >= 1);
 }
+
+#[test]
+fn self_method_colliding_names_unresolved() {
+    let input = ResolveInput {
+        targets: vec![lib_target(1)],
+        modules: vec![file_module(1, "a.ts")],
+        symbols: vec![
+            Symbol {
+                id: 10,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("A".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 11,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("B".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 12,
+                kind: SymbolKind::Function,
+                name: "caller".into(),
+                owner: Some("A".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ],
+        refs: vec![CallRef {
+            id: 1,
+            from: Some(12),
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            kind: RefKind::MethodCall,
+            text: "this.m".into(),
+            receiver: Some("this".into()),
+            receiver_type: None,
+            shadowed: false,
+        }],
+        ..ResolveInput::default()
+    };
+    let (edges, counts) = TsResolver::new().resolve(&input);
+    assert!(edges.is_empty());
+    assert_eq!(counts.unresolved, 1);
+}
+
+#[test]
+fn module_scope_imported_call_resolves_use_alias() {
+    let input = ResolveInput {
+        targets: vec![lib_target(1)],
+        modules: vec![file_module(1, "a.ts"), file_module(2, "b.ts")],
+        symbols: vec![Symbol {
+            id: 20,
+            kind: SymbolKind::Function,
+            name: "run".into(),
+            owner: None,
+            owner_path: None,
+            trait_name: None,
+            scope: String::new(),
+            module: Some(2),
+            file: "b.ts".into(),
+            signature: None,
+        }],
+        uses: vec![UseBinding {
+            id: 1,
+            module: Some(1),
+            scope: "run".into(),
+            file: "a.ts".into(),
+            path: "./b.ts".into(),
+            alias: Some("run".into()),
+            glob: false,
+        }],
+        refs: vec![CallRef {
+            id: 1,
+            from: None,
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            kind: RefKind::Call,
+            text: "run".into(),
+            receiver: None,
+            receiver_type: None,
+            shadowed: false,
+        }],
+        ..ResolveInput::default()
+    };
+    let (edges, _) = TsResolver::new().resolve(&input);
+    assert!(
+        edges
+            .iter()
+            .any(|e| e.reason == Reason::UseAlias && e.target == 20),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn duplicate_exported_callable_is_ambiguous() {
+    let input = ResolveInput {
+        targets: vec![lib_target(1)],
+        modules: vec![file_module(1, "a.ts"), file_module(2, "b.ts")],
+        symbols: vec![
+            Symbol {
+                id: 20,
+                kind: SymbolKind::Function,
+                name: "dup".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "b.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 21,
+                kind: SymbolKind::Var,
+                name: "dup".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "b.ts".into(),
+                signature: None,
+            },
+        ],
+        uses: vec![UseBinding {
+            id: 1,
+            module: Some(1),
+            scope: "dup".into(),
+            file: "a.ts".into(),
+            path: "./b.ts".into(),
+            alias: Some("dup".into()),
+            glob: false,
+        }],
+        refs: vec![CallRef {
+            id: 1,
+            from: None,
+            module: Some(1),
+            scope: String::new(),
+            file: "a.ts".into(),
+            kind: RefKind::Call,
+            text: "dup".into(),
+            receiver: None,
+            receiver_type: None,
+            shadowed: false,
+        }],
+        ..ResolveInput::default()
+    };
+    let (edges, counts) = TsResolver::new().resolve(&input);
+    assert!(edges.is_empty());
+    assert_eq!(counts.unresolved, 1);
+}
