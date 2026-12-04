@@ -63,6 +63,14 @@ fn resolve_enclosed_call(
     );
 }
 
+fn call_allows_value_import(call_ref: &CallRef) -> bool {
+    call_ref.kind == RefKind::Call && call_ref.receiver.is_none()
+}
+
+fn receiver_is_this(call_ref: &CallRef) -> bool {
+    call_ref.receiver.as_deref() == Some("this")
+}
+
 fn resolve_module_scope_call(
     input: &ResolveInput,
     idx: &TsIndex<'_>,
@@ -76,7 +84,7 @@ fn resolve_module_scope_call(
     if dispatch_class_ctor(call_ref, idx, module, 0, name, edges, counts) {
         return;
     }
-    if call_ref.kind == RefKind::Call && call_ref.receiver.is_none() {
+    if call_allows_value_import(call_ref) {
         if try_import_edge(
             input,
             idx,
@@ -92,7 +100,7 @@ fn resolve_module_scope_call(
         }
     }
     if call_ref.kind == RefKind::MethodCall {
-        if call_ref.receiver.as_deref() == Some("this") {
+        if receiver_is_this(call_ref) {
             if dispatch_self_method(input, idx, call_ref, 0, name, edges, counts) {
                 return;
             }
@@ -222,7 +230,7 @@ fn dispatch_callable(
     edges: &mut Vec<Edge>,
     counts: &mut ResolveCounts,
 ) {
-    if call_ref.kind == RefKind::Call && call_ref.receiver.is_none() {
+    if call_allows_value_import(call_ref) {
         if try_import_edge(
             input,
             idx,
@@ -237,7 +245,7 @@ fn dispatch_callable(
             return;
         }
     }
-    if call_ref.receiver.as_deref() == Some("this") {
+    if receiver_is_this(call_ref) {
         if dispatch_self_method(input, idx, call_ref, source, name, edges, counts) {
             return;
         }
@@ -1436,7 +1444,11 @@ mod call_tests {
             ..ResolveInput::default()
         };
         let (edges, _) = resolve_calls(&input, &TsIndex::build(&input));
-        assert!(!edges.iter().any(|e| e.reason == Reason::UseAlias && e.target == 20));
+        assert!(
+            !edges
+                .iter()
+                .any(|e| e.reason == Reason::UseAlias && e.target == 20)
+        );
     }
 
     #[test]
@@ -1553,7 +1565,11 @@ mod call_tests {
             ..ResolveInput::default()
         };
         let (edges, _) = resolve_calls(&input, &TsIndex::build(&input));
-        assert!(!edges.iter().any(|e| e.reason == Reason::UseAlias && e.target == 20));
+        assert!(
+            !edges
+                .iter()
+                .any(|e| e.reason == Reason::UseAlias && e.target == 20)
+        );
     }
 
     #[test]
@@ -1673,5 +1689,83 @@ mod call_tests {
         dispatch_self_method(&input, &idx, &call, 12, "m", &mut edges, &mut counts);
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].target, 10);
+        assert_ne!(edges[0].target, 11);
+    }
+
+    #[test]
+    fn enclosed_value_import_call_resolves_use_alias() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![
+                module_a(),
+                Module {
+                    id: 2,
+                    target: 1,
+                    parent: None,
+                    path: "b.ts".into(),
+                    file: "b.ts".into(),
+                    scope: String::new(),
+                },
+            ],
+            symbols: vec![
+                Symbol {
+                    id: 5,
+                    kind: SymbolKind::Function,
+                    name: "caller".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 20,
+                    kind: SymbolKind::Function,
+                    name: "run".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(2),
+                    file: "b.ts".into(),
+                    signature: None,
+                },
+            ],
+            uses: vec![phantom_fractal_lang::UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: "run".into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("run".into()),
+                glob: false,
+            }],
+            refs: vec![call_ref(1, Some(5), RefKind::Call, "run")],
+            ..ResolveInput::default()
+        };
+        let (edges, _) = resolve_calls(&input, &TsIndex::build(&input));
+        assert!(
+            edges
+                .iter()
+                .any(|e| e.reason == Reason::UseAlias && e.target == 20),
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn call_guard_helpers() {
+        let mut call = call_ref(1, Some(2), RefKind::Call, "f");
+        assert!(call_allows_value_import(&call));
+        call.receiver = Some("x".into());
+        assert!(!call_allows_value_import(&call));
+        call.kind = RefKind::MethodCall;
+        call.receiver = None;
+        assert!(!call_allows_value_import(&call));
+        call.receiver = Some("this".into());
+        assert!(receiver_is_this(&call));
+        call.receiver = Some("self".into());
+        assert!(!receiver_is_this(&call));
     }
 }
