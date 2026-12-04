@@ -1011,11 +1011,13 @@ mod tests {
         assert!(super::clause_is_type_only(clause, inline));
         let mixed = b"import { v, type T } from \"./m\";";
         let tree2 = parser.parse(mixed, None).unwrap();
-        let clause2 = super::import_or_export_clause(tree2.root_node().named_child(0).unwrap()).unwrap();
+        let clause2 =
+            super::import_or_export_clause(tree2.root_node().named_child(0).unwrap()).unwrap();
         assert!(super::clause_is_type_only(clause2, mixed));
         let value = b"import { v } from \"./v\";";
         let tree3 = parser.parse(value, None).unwrap();
-        let clause3 = super::import_or_export_clause(tree3.root_node().named_child(0).unwrap()).unwrap();
+        let clause3 =
+            super::import_or_export_clause(tree3.root_node().named_child(0).unwrap()).unwrap();
         assert!(!super::clause_is_type_only(clause3, value));
     }
 

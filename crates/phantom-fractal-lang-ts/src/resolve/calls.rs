@@ -1764,35 +1764,38 @@ mod call_tests {
 
     #[test]
     fn method_on_owner_helper_rejects_functions() {
-        let symbols = vec![
-            Symbol {
-                id: 10,
-                kind: SymbolKind::Method,
-                name: "m".into(),
-                owner: Some("C".into()),
-                owner_path: None,
-                trait_name: None,
-                scope: String::new(),
-                module: Some(1),
-                file: "a.ts".into(),
-                signature: None,
-            },
-            Symbol {
-                id: 11,
-                kind: SymbolKind::Function,
-                name: "m".into(),
-                owner: Some("C".into()),
-                owner_path: None,
-                trait_name: None,
-                scope: String::new(),
-                module: Some(1),
-                file: "a.ts".into(),
-                signature: None,
-            },
-        ];
-        let hit = method_on_owner(&symbols, "C", "m").expect("method");
-        assert_eq!(hit.id, 10);
-        assert_eq!(hit.kind, SymbolKind::Method);
+        let method = Symbol {
+            id: 10,
+            kind: SymbolKind::Method,
+            name: "m".into(),
+            owner: Some("C".into()),
+            owner_path: None,
+            trait_name: None,
+            scope: String::new(),
+            module: Some(1),
+            file: "a.ts".into(),
+            signature: None,
+        };
+        let function = Symbol {
+            id: 11,
+            kind: SymbolKind::Function,
+            name: "m".into(),
+            owner: Some("C".into()),
+            owner_path: None,
+            trait_name: None,
+            scope: String::new(),
+            module: Some(1),
+            file: "a.ts".into(),
+            signature: None,
+        };
+        for symbols in [
+            vec![method.clone(), function.clone()],
+            vec![function, method],
+        ] {
+            let hit = method_on_owner(&symbols, "C", "m").expect("method");
+            assert_eq!(hit.id, 10);
+            assert_eq!(hit.kind, SymbolKind::Method);
+        }
     }
 
     #[test]
