@@ -1265,4 +1265,48 @@ mod tests {
         assert_eq!(from.name, "m");
         assert_eq!(from.owner.as_deref(), Some("Box"));
     }
+
+    #[test]
+    fn function_body_records_caller_on_inner_call() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "export function run() { helper(); } function helper() {}\n",
+            )
+            .unwrap();
+        let call = out.refs.iter().find(|r| r.text == "helper").expect("call");
+        let from = call.from.as_ref().expect("caller");
+        assert_eq!(from.name, "run");
+        assert!(from.owner.is_none());
+    }
+
+    #[test]
+    fn method_receiver_type_hints_pascal_case_identifier() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export function f() { Registry.setup(); }\n")
+            .unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "Registry.setup")
+            .expect("method call");
+        assert_eq!(call.receiver_type.as_deref(), Some("type:Registry"));
+    }
+
+    #[test]
+    fn method_receiver_type_skips_this_and_chains() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "export function f() { this.m(); ns.x(); a?.b(); t[0].c(); }\n",
+            )
+            .unwrap();
+        for text in ["this.m", "ns.x", "a?.b", "t[0].c"] {
+            let call = out.refs.iter().find(|r| r.text == text).expect(text);
+            assert!(call.receiver_type.is_none(), "{text}");
+        }
+    }
 }
