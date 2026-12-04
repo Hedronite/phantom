@@ -1382,6 +1382,64 @@ mod call_tests {
     }
 
     #[test]
+    fn module_scope_this_dispatches_self_path_not_import() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![
+                Symbol {
+                    id: 10,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 20,
+                    kind: SymbolKind::Function,
+                    name: "m".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
+            uses: vec![phantom_fractal_lang::UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: "m".into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("m".into()),
+                glob: false,
+            }],
+            refs: vec![CallRef {
+                id: 1,
+                from: None,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                kind: RefKind::MethodCall,
+                text: "this.m".into(),
+                receiver: Some("this".into()),
+                receiver_type: None,
+                shadowed: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let (edges, _) = resolve_calls(&input, &TsIndex::build(&input));
+        assert!(!edges.iter().any(|e| e.reason == Reason::UseAlias && e.target == 20));
+    }
+
+    #[test]
     fn module_scope_skips_import_for_method_calls() {
         let input = ResolveInput {
             targets: vec![lib_target()],
@@ -1417,15 +1475,203 @@ mod call_tests {
                 alias: Some("map".into()),
                 glob: false,
             }],
-            refs: vec![{
-                let mut c = call_ref(1, None, RefKind::MethodCall, "xs.map");
-                c.receiver = Some("xs".into());
-                c
+            refs: vec![CallRef {
+                id: 1,
+                from: None,
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                kind: RefKind::MethodCall,
+                text: "map".into(),
+                receiver: None,
+                receiver_type: None,
+                shadowed: false,
             }],
             ..ResolveInput::default()
         };
         let (edges, counts) = resolve_calls(&input, &TsIndex::build(&input));
         assert!(edges.is_empty());
+        assert!(!edges.iter().any(|e| e.reason == Reason::UseAlias));
         assert!(counts.unresolved >= 1);
+    }
+
+    #[test]
+    fn enclosed_call_skips_import_for_indirect_call() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![
+                module_a(),
+                Module {
+                    id: 2,
+                    target: 1,
+                    parent: None,
+                    path: "b.ts".into(),
+                    file: "b.ts".into(),
+                    scope: String::new(),
+                },
+            ],
+            symbols: vec![
+                Symbol {
+                    id: 5,
+                    kind: SymbolKind::Var,
+                    name: "obj".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 20,
+                    kind: SymbolKind::Function,
+                    name: "run".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(2),
+                    file: "b.ts".into(),
+                    signature: None,
+                },
+            ],
+            uses: vec![phantom_fractal_lang::UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: "run".into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("run".into()),
+                glob: false,
+            }],
+            refs: vec![{
+                let mut c = call_ref(1, Some(5), RefKind::MethodCall, "obj.run");
+                c.receiver = Some("obj".into());
+                c
+            }],
+            ..ResolveInput::default()
+        };
+        let (edges, _) = resolve_calls(&input, &TsIndex::build(&input));
+        assert!(!edges.iter().any(|e| e.reason == Reason::UseAlias && e.target == 20));
+    }
+
+    #[test]
+    fn enclosed_this_self_method_requires_this_receiver() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![
+                Symbol {
+                    id: 10,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 12,
+                    kind: SymbolKind::Function,
+                    name: "f".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
+            refs: vec![CallRef {
+                id: 1,
+                from: Some(12),
+                module: Some(1),
+                scope: String::new(),
+                file: "a.ts".into(),
+                kind: RefKind::MethodCall,
+                text: "this.m".into(),
+                receiver: Some("this".into()),
+                receiver_type: None,
+                shadowed: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let (edges, _) = resolve_calls(&input, &TsIndex::build(&input));
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].reason, Reason::SelfMethod);
+        assert_eq!(edges[0].target, 10);
+    }
+
+    #[test]
+    fn self_method_picks_owner_method_not_foreign_same_name() {
+        let input = ResolveInput {
+            targets: vec![lib_target()],
+            modules: vec![module_a()],
+            symbols: vec![
+                Symbol {
+                    id: 10,
+                    kind: SymbolKind::Method,
+                    name: "m".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 11,
+                    kind: SymbolKind::Function,
+                    name: "m".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 13,
+                    kind: SymbolKind::Method,
+                    name: "other".into(),
+                    owner: Some("D".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 12,
+                    kind: SymbolKind::Function,
+                    name: "caller".into(),
+                    owner: Some("C".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let mctx = TsModuleCtx::build(&input, &idx);
+        let mut edges = Vec::new();
+        let mut counts = ResolveCounts::default();
+        let mut call = call_ref(1, Some(12), RefKind::MethodCall, "this.m");
+        call.receiver = Some("this".into());
+        dispatch_self_method(&input, &idx, &call, 12, "m", &mut edges, &mut counts);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].target, 10);
     }
 }

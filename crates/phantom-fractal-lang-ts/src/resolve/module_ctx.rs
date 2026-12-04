@@ -61,21 +61,17 @@ pub(crate) fn infer_repo_root(input: &ResolveInput) -> PathBuf {
 }
 
 fn package_dir_for_file(input: &ResolveInput, file: &str) -> Option<String> {
-    let mut best: Option<(usize, String)> = None;
-    for t in &input.targets {
-        let root = t.root.trim_end_matches('/');
-        if root.is_empty() {
-            continue;
-        }
-        let prefix = format!("{root}/");
-        if file == root || file.starts_with(&prefix) {
-            let len = root.len();
-            if best.as_ref().is_none_or(|(l, _)| len > *l) {
-                best = Some((len, root.to_owned()));
-            }
-        }
-    }
-    best.map(|(_, r)| r)
+    input
+        .targets
+        .iter()
+        .map(|t| t.root.trim_end_matches('/'))
+        .filter(|root| !root.is_empty())
+        .filter(|root| {
+            let prefix = format!("{root}/");
+            file == *root || file.starts_with(&prefix)
+        })
+        .max_by_key(|root| root.len())
+        .map(|s| s.to_owned())
 }
 
 fn load_layout(repo_root: &Path, input: &ResolveInput) -> PackageLayout {
@@ -269,8 +265,11 @@ impl<'a> TsModuleCtx<'a> {
     }
 
     pub fn exported_name(u: &UseBinding) -> &str {
-        if u.scope == EXPORT_NAMESPACE || u.scope == EXPORT_DEFAULT {
-            return u.scope.as_str();
+        if u.scope == EXPORT_NAMESPACE {
+            return EXPORT_NAMESPACE;
+        }
+        if u.scope == EXPORT_DEFAULT {
+            return EXPORT_DEFAULT;
         }
         if !u.scope.is_empty() {
             return u.scope.as_str();
@@ -337,6 +336,24 @@ mod module_ctx_tests {
             ..ResolveInput::default()
         };
         assert_eq!(infer_repo_root(&input).to_string_lossy(), "pkg");
+    }
+
+    #[test]
+    fn package_dir_max_root_wins_for_nested_paths() {
+        let mut outer = lib();
+        outer.root = "repo".into();
+        let mut inner = lib();
+        inner.id = 2;
+        inner.root = "repo/pkg".into();
+        let input = ResolveInput {
+            targets: vec![outer, inner],
+            modules: vec![file_mod(1, "repo/pkg/src/a.ts")],
+            ..ResolveInput::default()
+        };
+        assert_eq!(
+            super::package_dir_for_file(&input, "repo/pkg/src/a.ts").as_deref(),
+            Some("repo/pkg")
+        );
     }
 
     #[test]

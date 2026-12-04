@@ -160,7 +160,11 @@ fn import_or_export_clause(node: Node<'_>) -> Option<Node<'_>> {
 
 fn clause_is_type_only(clause: Node<'_>, src: &[u8]) -> bool {
     let text = node_text(clause, src);
-    text.starts_with("type ") || text.starts_with("type{") || text.contains("import type")
+    text.starts_with("type ")
+        || text.starts_with("type{")
+        || text.contains("import type")
+        || text.contains("{ type")
+        || text.contains(", type")
 }
 
 fn record_clause_imports(
@@ -180,9 +184,6 @@ fn record_clause_imports(
             }
             "namespace_import" => {
                 record_namespace_import(child, src, specifier, type_only, vis.clone(), line, out);
-            }
-            "import_specifier" => {
-                record_import_specifier(child, src, specifier, type_only, vis.clone(), line, out);
             }
             "export_specifier" => {
                 record_export_specifier(child, src, specifier, type_only, vis.clone(), line, out);
@@ -988,6 +989,31 @@ mod tests {
         assert_eq!(out.imports.len(), 1);
         assert_eq!(out.import_scopes[0], IMPORT_NAMESPACE);
         assert_eq!(out.imports[0].alias.as_deref(), Some("ns"));
+    }
+
+    #[test]
+    fn inline_type_modifier_import_scope() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import { type Inline } from \"./inline\";\n")
+            .unwrap();
+        let idx = out
+            .import_scopes
+            .iter()
+            .position(|s| s == IMPORT_TYPE_ONLY)
+            .expect("inline type import scope");
+        assert_eq!(out.imports[idx].alias.as_deref(), Some("Inline"));
+    }
+
+    #[test]
+    fn export_from_named_pair() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export { one, two } from \"./pair\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 2);
+        assert!(out.import_scopes.iter().any(|s| s == "one"));
+        assert!(out.import_scopes.iter().any(|s| s == "two"));
     }
 
     #[test]

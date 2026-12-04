@@ -47,8 +47,6 @@ fn lookup_exported_callable<'a>(
 ) -> ImportLookup<'a> {
     let name = if exported == EXPORT_DEFAULT {
         "default"
-    } else if exported == EXPORT_NAMESPACE {
-        local_name
     } else {
         exported
     };
@@ -178,6 +176,90 @@ mod import_lookup_tests {
         let ctx = TsModuleCtx::build(&input, &idx);
         assert!(matches!(
             resolve_imported_callable(&ctx, &idx, &input, "a.ts", "nope"),
+            ImportLookup::Missing
+        ));
+    }
+
+    #[test]
+    fn glob_binding_single_export_resolves() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts"), mod_file(2, "b.ts")],
+            symbols: vec![Symbol {
+                id: 22,
+                kind: SymbolKind::Function,
+                name: "only".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(2),
+                file: "b.ts".into(),
+                signature: None,
+            }],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: "only".into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("only".into()),
+                glob: true,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        match resolve_imported_callable(&ctx, &idx, &input, "a.ts", "only") {
+            ImportLookup::Callable(s) => assert_eq!(s.id, 22),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn bound_import_missing_export_returns_missing() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts"), mod_file(2, "b.ts")],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: "ghost".into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("ghost".into()),
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert!(matches!(
+            resolve_imported_callable(&ctx, &idx, &input, "a.ts", "ghost"),
+            ImportLookup::Missing
+        ));
+    }
+
+    #[test]
+    fn namespace_binding_rejects_value_import_lookup() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![mod_file(1, "a.ts"), mod_file(2, "b.ts")],
+            uses: vec![UseBinding {
+                id: 1,
+                module: Some(1),
+                scope: EXPORT_NAMESPACE.into(),
+                file: "a.ts".into(),
+                path: "./b.ts".into(),
+                alias: Some("ns".into()),
+                glob: false,
+            }],
+            ..ResolveInput::default()
+        };
+        let idx = TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert!(matches!(
+            resolve_imported_callable(&ctx, &idx, &input, "a.ts", "ns"),
             ImportLookup::Missing
         ));
     }
