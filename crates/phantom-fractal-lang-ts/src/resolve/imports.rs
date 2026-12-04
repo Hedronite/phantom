@@ -38,26 +38,24 @@ pub(crate) fn resolve_imported_callable<'a>(
     lookup_exported_callable(idx, mod_id, exported, binding)
 }
 
-fn lookup_exported_callable<'a>(
-    idx: &'a TsIndex<'a>,
-    mod_id: Id,
-    exported: &str,
-    binding: &UseBinding,
-) -> ImportLookup<'a> {
-    let name = if exported == EXPORT_DEFAULT {
+fn exported_callable_name(exported: &str) -> &str {
+    if exported == EXPORT_DEFAULT {
         "default"
     } else {
         exported
-    };
-    if binding.glob {
-        let hits: Vec<&Symbol> = idx.callable_in_mod(mod_id, name);
-        return match hits.len() {
-            1 => ImportLookup::Callable(hits[0]),
-            _ => ImportLookup::Ambiguous,
-        };
     }
-    let hits: Vec<&Symbol> = idx
-        .callable_in_mod(mod_id, name)
+}
+
+fn callable_lookup_from_hits<'a>(hits: Vec<&'a Symbol>) -> ImportLookup<'a> {
+    match hits.len() {
+        1 => ImportLookup::Callable(hits[0]),
+        0 => ImportLookup::Missing,
+        _ => ImportLookup::Ambiguous,
+    }
+}
+
+fn value_export_hits<'a>(idx: &'a TsIndex<'a>, mod_id: Id, name: &str) -> Vec<&'a Symbol> {
+    idx.callable_in_mod(mod_id, name)
         .into_iter()
         .filter(|s| {
             matches!(
@@ -65,12 +63,24 @@ fn lookup_exported_callable<'a>(
                 SymbolKind::Function | SymbolKind::Class | SymbolKind::Var
             )
         })
-        .collect();
-    match hits.len() {
-        1 => ImportLookup::Callable(hits[0]),
-        0 => ImportLookup::Missing,
-        _ => ImportLookup::Ambiguous,
+        .collect()
+}
+
+fn lookup_exported_callable<'a>(
+    idx: &'a TsIndex<'a>,
+    mod_id: Id,
+    exported: &str,
+    binding: &UseBinding,
+) -> ImportLookup<'a> {
+    let name = exported_callable_name(exported);
+    if binding.glob {
+        let hits = idx.callable_in_mod(mod_id, name);
+        return match hits.len() {
+            1 => ImportLookup::Callable(hits[0]),
+            _ => ImportLookup::Ambiguous,
+        };
     }
+    callable_lookup_from_hits(value_export_hits(idx, mod_id, name))
 }
 
 pub(crate) fn resolve_namespace_method<'a>(

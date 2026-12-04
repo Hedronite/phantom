@@ -74,63 +74,94 @@ fn package_dir_for_file(input: &ResolveInput, file: &str) -> Option<String> {
         .map(|s| s.to_owned())
 }
 
-fn load_layout(repo_root: &Path, input: &ResolveInput) -> PackageLayout {
-    let mut manifests: Vec<(String, PackageJson)> = Vec::new();
+fn canonical_repo_root(repo_root: &Path) -> Option<PathBuf> {
+    repo_root.canonicalize().ok()
+}
+
+fn confined_join(canon_root: &Path, rel: &str) -> Option<PathBuf> {
+    let joined = if rel.is_empty() || rel == "." {
+        canon_root.to_path_buf()
+    } else {
+        canon_root.join(rel)
+    };
+    let canon = joined.canonicalize().ok()?;
+    if !canon.starts_with(canon_root) {
+        return None;
+    }
+    Some(canon)
+}
+
+fn read_confined_file(canon_root: &Path, rel: &str) -> Option<String> {
+    let path = confined_join(canon_root, rel)?;
+    if !path.is_file() {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+fn default_compiler_options() -> CompilerOptions {
+    tsconfig::CompilerOptions {
+        module_resolution: Some("classic".to_owned()),
+        paths: Vec::new(),
+        allow_importing_ts_extensions: false,
+    }
+}
+
+fn manifest_rel_paths(input: &ResolveInput) -> Vec<String> {
     let mut seen = HashSet::new();
-    let candidates = std::iter::once(String::new())
-        .chain(input.targets.iter().map(|t| t.root.clone()))
-        .collect::<Vec<_>>();
-    for root in candidates {
+    let mut out = Vec::new();
+    for root in std::iter::once(String::new()).chain(input.targets.iter().map(|t| t.root.clone())) {
         let rel = if root.is_empty() {
             "package.json".to_owned()
         } else {
             format!("{root}/package.json")
         };
-        if !seen.insert(rel.clone()) {
-            continue;
-        }
-        let abs = repo_root.join(&rel);
-        if !abs.is_file() {
-            continue;
-        }
-        if let Ok(text) = std::fs::read_to_string(&abs) {
-            if let Ok(parsed) = parse_package_json(&text) {
-                manifests.push((rel, parsed));
-            }
+        if seen.insert(rel.clone()) {
+            out.push(rel);
         }
     }
+    out
+}
+
+fn parse_confined_manifest(canon_root: &Path, rel: &str) -> Option<(String, PackageJson)> {
+    let text = read_confined_file(canon_root, rel)?;
+    let parsed = parse_package_json(&text).ok()?;
+    Some((rel.to_owned(), parsed))
+}
+
+fn load_layout(canon_root: &Path, input: &ResolveInput) -> PackageLayout {
+    let manifests: Vec<(String, PackageJson)> = manifest_rel_paths(input)
+        .iter()
+        .filter_map(|rel| parse_confined_manifest(canon_root, rel))
+        .collect();
     package_layout_from_manifests(&manifests)
 }
 
-fn compiler_options(repo_root: &Path, pkg_dir: &str) -> CompilerOptions {
-    let dir = if pkg_dir.is_empty() {
-        repo_root.to_path_buf()
-    } else {
-        repo_root.join(pkg_dir)
+fn compiler_options(canon_root: &Path, pkg_dir: &str) -> CompilerOptions {
+    let rel = if pkg_dir.is_empty() { "." } else { pkg_dir };
+    let Some(dir) = confined_join(canon_root, rel) else {
+        return default_compiler_options();
     };
-    load_tsconfig_program(repo_root, &dir)
+    load_tsconfig_program(canon_root, &dir)
         .map(|p| p.compiler_options)
-        .unwrap_or_else(|_| tsconfig::CompilerOptions {
-            module_resolution: Some("classic".to_owned()),
-            paths: Vec::new(),
-            allow_importing_ts_extensions: false,
-        })
+        .unwrap_or_else(|_| default_compiler_options())
 }
 
 impl<'a> TsModuleCtx<'a> {
     pub fn build(input: &'a ResolveInput, idx: &'a TsIndex<'a>) -> Self {
         let repo_root = infer_repo_root(input);
-        let layout = load_layout(&repo_root, input);
+        let canon_root = canonical_repo_root(&repo_root).unwrap_or_else(|| repo_root.clone());
+        let layout = load_layout(&canon_root, input);
         let mut options_by_pkg = HashMap::new();
         for t in &input.targets {
             let key = t.root.clone();
             if options_by_pkg.contains_key(&key) {
                 continue;
             }
-            options_by_pkg.insert(key.clone(), compiler_options(&repo_root, &key));
+            options_by_pkg.insert(key.clone(), compiler_options(&canon_root, &key));
         }
         if !options_by_pkg.contains_key("") {
-            options_by_pkg.insert(String::new(), compiler_options(&repo_root, ""));
+            options_by_pkg.insert(String::new(), compiler_options(&canon_root, ""));
         }
         let mut ctx = Self {
             idx,
@@ -145,32 +176,8 @@ impl<'a> TsModuleCtx<'a> {
     }
 
     fn refresh_barrel_maps(&mut self, input: &ResolveInput) {
-        let mut local_exports: HashMap<String, HashSet<String>> = HashMap::new();
-        for sym in &input.symbols {
-            if sym.file.is_empty() {
-                continue;
-            }
-            if matches!(
-                sym.kind,
-                SymbolKind::Function | SymbolKind::Class | SymbolKind::Var | SymbolKind::Method
-            ) {
-                local_exports
-                    .entry(sym.file.clone())
-                    .or_default()
-                    .insert(sym.name.clone());
-            }
-        }
-        let mut star_edges: HashMap<String, Vec<String>> = HashMap::new();
-        for u in &input.uses {
-            if !u.glob || u.alias.is_some() || u.scope == EXPORT_TYPE_ONLY {
-                continue;
-            }
-            if let Some(resolved) = self.resolve_specifier_file_input(&u.path, &u.file, input) {
-                star_edges.entry(u.file.clone()).or_default().push(resolved);
-            }
-        }
-        self.local_exports = local_exports;
-        self.star_edges = star_edges;
+        self.local_exports = collect_local_exports(input);
+        self.star_edges = collect_star_edges(input, self);
     }
 
     fn options_for<'i>(&'i self, from_file: &str, input: &ResolveInput) -> &'i CompilerOptions {
@@ -210,20 +217,20 @@ impl<'a> TsModuleCtx<'a> {
             let rewritten = rewrite_js_specifier(spec, resolve_mode);
             let joined = from_dir.join(&rewritten);
             let rel = joined.to_string_lossy().replace('\\', "/");
-            if let Some(hit) = self.match_indexed_file(&rel) {
+            if let Some(hit) = self.match_indexed_rel(&rel) {
                 return Some(hit);
             }
-            for cand in candidate_rel_paths(&rel) {
-                if let Some(hit) = self.match_indexed_file(&cand) {
-                    return Some(hit);
-                }
-            }
         }
-        if let Some(hit) = self.match_indexed_file(spec) {
+        self.match_indexed_rel(spec)
+    }
+
+    fn match_indexed_rel(&self, rel: &str) -> Option<String> {
+        if let Some(hit) = self.match_indexed_file(rel) {
             return Some(hit);
         }
-        let _ = opts;
-        None
+        candidate_rel_paths(rel)
+            .into_iter()
+            .find_map(|cand| self.match_indexed_file(&cand))
     }
 
     fn match_indexed_file(&self, path: &str) -> Option<String> {
@@ -276,6 +283,44 @@ impl<'a> TsModuleCtx<'a> {
         }
         u.alias.as_deref().unwrap_or("")
     }
+}
+
+fn symbol_exports_to_file(sym: &phantom_fractal_lang::Symbol) -> bool {
+    !sym.file.is_empty()
+        && matches!(
+            sym.kind,
+            SymbolKind::Function | SymbolKind::Class | SymbolKind::Var | SymbolKind::Method
+        )
+}
+
+fn collect_local_exports(input: &ResolveInput) -> HashMap<String, HashSet<String>> {
+    let mut local_exports: HashMap<String, HashSet<String>> = HashMap::new();
+    for sym in &input.symbols {
+        if symbol_exports_to_file(sym) {
+            local_exports
+                .entry(sym.file.clone())
+                .or_default()
+                .insert(sym.name.clone());
+        }
+    }
+    local_exports
+}
+
+fn use_is_star_export(u: &UseBinding) -> bool {
+    u.glob && u.alias.is_none() && u.scope != EXPORT_TYPE_ONLY
+}
+
+fn collect_star_edges(input: &ResolveInput, ctx: &TsModuleCtx<'_>) -> HashMap<String, Vec<String>> {
+    let mut star_edges: HashMap<String, Vec<String>> = HashMap::new();
+    for u in &input.uses {
+        if !use_is_star_export(u) {
+            continue;
+        }
+        if let Some(resolved) = ctx.resolve_specifier_file_input(&u.path, &u.file, input) {
+            star_edges.entry(u.file.clone()).or_default().push(resolved);
+        }
+    }
+    star_edges
 }
 
 fn candidate_rel_paths(rel: &str) -> Vec<String> {
@@ -474,10 +519,33 @@ mod module_ctx_tests {
             r#"{"name":"phantom-pf1-tmp","version":"0.0.0"}"#,
         )
         .unwrap();
+        let canon = dir.canonicalize().unwrap();
         let input = ResolveInput::default();
-        let layout = load_layout(&dir, &input);
+        let layout = load_layout(&canon, &input);
         assert!(layout.by_name.contains_key("phantom-pf1-tmp"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_confined_file_rejects_symlink_outside_repo() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let repo =
+                std::env::temp_dir().join(format!("phantom-pf1-confine-{}", std::process::id()));
+            let outside =
+                std::env::temp_dir().join(format!("phantom-pf1-outside-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&repo);
+            let _ = std::fs::remove_dir_all(&outside);
+            std::fs::create_dir_all(&repo).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join("secret.json"), r#"{"name":"x"}"#).unwrap();
+            symlink(outside.join("secret.json"), repo.join("escape.json")).unwrap();
+            let canon = repo.canonicalize().unwrap();
+            assert!(read_confined_file(&canon, "escape.json").is_none());
+            let _ = std::fs::remove_dir_all(&repo);
+            let _ = std::fs::remove_dir_all(&outside);
+        }
     }
 
     #[test]

@@ -196,19 +196,30 @@ const IMPORT_DEFAULT: &str = "__default__";
 const IMPORT_NAMESPACE: &str = "__namespace__";
 const IMPORT_TYPE_ONLY: &str = "__type__";
 
-/// Records import/export-from bindings for module resolution.
-fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
-    let Some(source) = node.child_by_field_name("source") else {
-        return;
-    };
-    let Some(specifier) = string_literal_text(source, src) else {
-        return;
-    };
-    let line = start_line(node);
-    let vis = if node.kind() == "export_statement" {
+fn import_visibility(node: Node<'_>) -> Visibility {
+    if node.kind() == "export_statement" {
         Visibility::Public
     } else {
         Visibility::Private
+    }
+}
+
+fn clause_type_only(stmt: Node<'_>, clause: Node<'_>, src: &[u8]) -> bool {
+    let stmt_text = node_text(stmt, src);
+    let header = stmt_text.contains("import type") || stmt_text.contains("export type");
+    header || clause_is_type_only(clause, src)
+}
+
+fn import_specifier_header(node: Node<'_>, src: &[u8]) -> Option<(String, u32, Visibility)> {
+    let source = node.child_by_field_name("source")?;
+    let specifier = string_literal_text(source, src)?;
+    Some((specifier, start_line(node), import_visibility(node)))
+}
+
+/// Records import/export-from bindings for module resolution.
+fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
+    let Some((specifier, line, vis)) = import_specifier_header(node, src) else {
+        return;
     };
     if node_text(node, src).contains("export *") {
         push_import_leaf(&specifier, None, "", true, vis, line, out);
@@ -218,9 +229,7 @@ fn record_source_import(node: Node<'_>, src: &[u8], out: &mut Extract) {
         push_import_leaf(&specifier, None, "", false, vis, line, out);
         return;
     };
-    let stmt_text = node_text(node, src);
-    let type_only = stmt_text.contains("import type") || stmt_text.contains("export type");
-    let type_only = type_only || clause_is_type_only(clause, src);
+    let type_only = clause_type_only(node, clause, src);
     record_clause_imports(clause, src, &specifier, type_only, vis, line, out);
 }
 
@@ -249,6 +258,71 @@ fn clause_is_type_only(clause: Node<'_>, src: &[u8]) -> bool {
     .any(|hit| hit)
 }
 
+fn default_import_scope(type_only: bool) -> String {
+    if type_only {
+        IMPORT_TYPE_ONLY.to_owned()
+    } else {
+        IMPORT_DEFAULT.to_owned()
+    }
+}
+
+fn record_default_binding_clause(
+    child: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    let local = node_text(child, src).to_owned();
+    let scope = default_import_scope(type_only);
+    push_import_leaf(specifier, Some(local), &scope, false, vis, line, out);
+}
+
+fn dispatch_clause_import_group(
+    child: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    match child.kind() {
+        "named_imports" => {
+            record_named_imports(child, src, specifier, type_only, vis.clone(), line, out)
+        }
+        "namespace_import" => {
+            record_namespace_import(child, src, specifier, type_only, vis.clone(), line, out);
+        }
+        "export_specifier" => {
+            record_export_specifier(child, src, specifier, type_only, vis.clone(), line, out)
+        }
+        _ => {}
+    }
+}
+
+fn dispatch_clause_child(
+    child: Node<'_>,
+    src: &[u8],
+    specifier: &str,
+    type_only: bool,
+    vis: Visibility,
+    line: u32,
+    out: &mut Extract,
+) {
+    match child.kind() {
+        "named_imports" | "namespace_import" | "export_specifier" => {
+            dispatch_clause_import_group(child, src, specifier, type_only, vis, line, out);
+        }
+        "identifier" | "jsx_name" => {
+            record_default_binding_clause(child, src, specifier, type_only, vis, line, out);
+        }
+        _ => {}
+    }
+}
+
 fn record_clause_imports(
     clause: Node<'_>,
     src: &[u8],
@@ -260,35 +334,7 @@ fn record_clause_imports(
 ) {
     let mut cursor = clause.walk();
     for child in clause.named_children(&mut cursor) {
-        match child.kind() {
-            "named_imports" => {
-                record_named_imports(child, src, specifier, type_only, vis.clone(), line, out);
-            }
-            "namespace_import" => {
-                record_namespace_import(child, src, specifier, type_only, vis.clone(), line, out);
-            }
-            "export_specifier" => {
-                record_export_specifier(child, src, specifier, type_only, vis.clone(), line, out);
-            }
-            "identifier" | "jsx_name" => {
-                let local = node_text(child, src).to_owned();
-                let scope = if type_only {
-                    IMPORT_TYPE_ONLY.to_owned()
-                } else {
-                    IMPORT_DEFAULT.to_owned()
-                };
-                push_import_leaf(
-                    specifier,
-                    Some(local),
-                    &scope,
-                    false,
-                    vis.clone(),
-                    line,
-                    out,
-                );
-            }
-            _ => {}
-        }
+        dispatch_clause_child(child, src, specifier, type_only, vis.clone(), line, out);
     }
 }
 
@@ -586,27 +632,30 @@ fn push_call_ref(
     push_call_ref_with_segment(node, text, kind, &last_segment(text), caller, out);
 }
 
-fn method_receiver_type(text: &str, kind: RefKind) -> Option<String> {
+fn method_receiver_segment(text: &str, kind: RefKind) -> Option<&str> {
     if kind != RefKind::MethodCall {
         return None;
     }
-    let recv = text.rsplit_once('.')?.0;
-    if recv == "this" {
-        return None;
-    }
-    if recv.contains('.') {
-        return None;
-    }
-    if recv.contains('?') {
-        return None;
-    }
-    if recv.contains('[') {
-        return None;
-    }
+    Some(text.rsplit_once('.')?.0)
+}
+
+fn receiver_skips_type_hint(recv: &str) -> bool {
+    recv == "this" || recv.contains('.') || recv.contains('?') || recv.contains('[')
+}
+
+fn pascal_receiver_type(recv: &str) -> Option<String> {
     recv.chars()
         .next()
         .filter(|c| c.is_ascii_uppercase())
         .map(|_| format!("type:{recv}"))
+}
+
+fn method_receiver_type(text: &str, kind: RefKind) -> Option<String> {
+    let recv = method_receiver_segment(text, kind)?;
+    if receiver_skips_type_hint(recv) {
+        return None;
+    }
+    pascal_receiver_type(recv)
 }
 
 fn push_call_ref_with_segment(
@@ -1155,6 +1204,67 @@ mod tests {
         assert!(super::is_named_binding_child("import_specifier"));
         assert!(super::is_named_binding_child("export_specifier"));
         assert!(!super::is_named_binding_child("identifier"));
+    }
+
+    #[test]
+    fn import_specifier_header_rejects_non_string_source() {
+        use tree_sitter::Parser;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let src = b"import { x } from pkg;\n";
+        let tree = parser.parse(src, None).unwrap();
+        let stmt = tree.root_node().named_child(0).expect("import");
+        assert!(super::import_specifier_header(stmt, src).is_none());
+    }
+
+    #[test]
+    fn record_source_import_returns_without_export_from_source() {
+        use tree_sitter::Parser;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let src = b"export { local };\n";
+        let tree = parser.parse(src, None).unwrap();
+        let stmt = tree.root_node().named_child(0).expect("export");
+        let mut out = Extract::default();
+        super::record_source_import(stmt, src, &mut out);
+        assert!(out.imports.is_empty());
+    }
+
+    #[test]
+    fn side_effect_import_without_clause() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import \"./polyfill\";\n")
+            .unwrap();
+        assert_eq!(out.imports.len(), 1);
+        assert_eq!(out.imports[0].path, "./polyfill");
+        assert!(out.imports[0].alias.is_none());
+    }
+
+    #[test]
+    fn import_statement_visibility_private() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import { x } from \"./x\";\n")
+            .unwrap();
+        assert_eq!(out.imports[0].visibility, Visibility::Private);
+    }
+
+    #[test]
+    fn clause_type_only_header_on_statement() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "import type { Only } from \"./only\";\n")
+            .unwrap();
+        assert!(
+            out.import_scopes.iter().any(|s| s == IMPORT_TYPE_ONLY),
+            "{:?}",
+            out.import_scopes
+        );
     }
 
     #[test]
