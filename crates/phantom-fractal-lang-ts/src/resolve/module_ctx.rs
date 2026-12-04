@@ -278,6 +278,30 @@ impl<'a> TsModuleCtx<'a> {
     }
 }
 
+fn candidate_rel_paths(rel: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let p = Path::new(rel);
+    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+        let parent = p.parent().unwrap_or(Path::new(""));
+        for ext in ["ts", "tsx", "mts", "cts"] {
+            out.push(
+                parent
+                    .join(format!("{stem}.{ext}"))
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+        out.push(
+            parent
+                .join(stem)
+                .join("index.ts")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        );
+    }
+    out
+}
+
 #[cfg(test)]
 mod module_ctx_tests {
     use phantom_fractal_lang::{
@@ -579,28 +603,4 @@ mod module_ctx_tests {
             Some("impl.ts".into())
         );
     }
-}
-
-fn candidate_rel_paths(rel: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let p = Path::new(rel);
-    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-        let parent = p.parent().unwrap_or(Path::new(""));
-        for ext in ["ts", "tsx", "mts", "cts"] {
-            out.push(
-                parent
-                    .join(format!("{stem}.{ext}"))
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
-        }
-        out.push(
-            parent
-                .join(stem)
-                .join("index.ts")
-                .to_string_lossy()
-                .replace('\\', "/"),
-        );
-    }
-    out
 }

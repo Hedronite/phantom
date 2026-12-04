@@ -35,14 +35,13 @@ pub(crate) fn resolve_imported_callable<'a>(
     let Some(mod_id) = idx.module_for_file(&resolved_file) else {
         return ImportLookup::Missing;
     };
-    lookup_exported_callable(idx, mod_id, exported, local_name, binding)
+    lookup_exported_callable(idx, mod_id, exported, binding)
 }
 
 fn lookup_exported_callable<'a>(
     idx: &'a TsIndex<'a>,
     mod_id: Id,
     exported: &str,
-    local_name: &str,
     binding: &UseBinding,
 ) -> ImportLookup<'a> {
     let name = if exported == EXPORT_DEFAULT {

@@ -1386,7 +1386,6 @@ mod call_tests {
             ..ResolveInput::default()
         };
         let idx = TsIndex::build(&input);
-        let mctx = TsModuleCtx::build(&input, &idx);
         let mut edges = Vec::new();
         let mut counts = ResolveCounts::default();
         let mut call = call_ref(1, Some(12), RefKind::MethodCall, "this.m");
@@ -1689,7 +1688,6 @@ mod call_tests {
             ..ResolveInput::default()
         };
         let idx = TsIndex::build(&input);
-        let mctx = TsModuleCtx::build(&input, &idx);
         let mut edges = Vec::new();
         let mut counts = ResolveCounts::default();
         let mut call = call_ref(1, Some(12), RefKind::MethodCall, "this.m");
