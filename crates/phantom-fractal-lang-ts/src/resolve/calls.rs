@@ -71,6 +71,16 @@ fn receiver_is_this(call_ref: &CallRef) -> bool {
     call_ref.receiver.as_deref() == Some("this")
 }
 
+fn method_on_owner<'a>(
+    symbols: &'a [phantom_fractal_lang::Symbol],
+    owner: &str,
+    name: &str,
+) -> Option<&'a phantom_fractal_lang::Symbol> {
+    symbols.iter().find(|s| {
+        s.kind == SymbolKind::Method && s.owner.as_deref() == Some(owner) && s.name == name
+    })
+}
+
 fn resolve_module_scope_call(
     input: &ResolveInput,
     idx: &TsIndex<'_>,
@@ -378,9 +388,7 @@ fn dispatch_self_method(
         counts.unresolved += 1;
         return true;
     }
-    let Some(target) = input.symbols.iter().find(|s| {
-        s.kind == SymbolKind::Method && s.owner.as_deref() == Some(owner.as_str()) && s.name == name
-    }) else {
+    let Some(target) = method_on_owner(&input.symbols, owner.as_str(), name) else {
         return false;
     };
     let _ = idx;
@@ -1752,6 +1760,39 @@ mod call_tests {
                 .any(|e| e.reason == Reason::UseAlias && e.target == 20),
             "{edges:?}"
         );
+    }
+
+    #[test]
+    fn method_on_owner_helper_rejects_functions() {
+        let symbols = vec![
+            Symbol {
+                id: 10,
+                kind: SymbolKind::Method,
+                name: "m".into(),
+                owner: Some("C".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
+                id: 11,
+                kind: SymbolKind::Function,
+                name: "m".into(),
+                owner: Some("C".into()),
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+        ];
+        let hit = method_on_owner(&symbols, "C", "m").expect("method");
+        assert_eq!(hit.id, 10);
+        assert_eq!(hit.kind, SymbolKind::Method);
     }
 
     #[test]

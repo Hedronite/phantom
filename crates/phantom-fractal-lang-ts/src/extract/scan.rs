@@ -160,11 +160,15 @@ fn import_or_export_clause(node: Node<'_>) -> Option<Node<'_>> {
 
 fn clause_is_type_only(clause: Node<'_>, src: &[u8]) -> bool {
     let text = node_text(clause, src);
-    text.starts_with("type ")
-        || text.starts_with("type{")
-        || text.contains("import type")
-        || text.contains("{ type")
-        || text.contains(", type")
+    [
+        text.starts_with("type "),
+        text.starts_with("type{"),
+        text.contains("import type"),
+        text.contains("{ type"),
+        text.contains(", type"),
+    ]
+    .into_iter()
+    .any(|hit| hit)
 }
 
 fn record_clause_imports(
@@ -210,6 +214,10 @@ fn record_clause_imports(
     }
 }
 
+fn is_named_binding_child(kind: &str) -> bool {
+    kind == "import_specifier" || kind == "export_specifier"
+}
+
 fn record_named_imports(
     node: Node<'_>,
     src: &[u8],
@@ -221,10 +229,8 @@ fn record_named_imports(
 ) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        if child.kind() == "import_specifier" {
+        if is_named_binding_child(child.kind()) {
             record_import_specifier(child, src, specifier, type_only, vis.clone(), line, out);
-        } else if child.kind() == "export_specifier" {
-            record_export_specifier(child, src, specifier, type_only, vis.clone(), line, out);
         }
     }
 }
@@ -1005,14 +1011,32 @@ mod tests {
         assert!(super::clause_is_type_only(clause, inline));
         let mixed = b"import { v, type T } from \"./m\";";
         let tree2 = parser.parse(mixed, None).unwrap();
-        let clause2 =
-            super::import_or_export_clause(tree2.root_node().named_child(0).unwrap()).unwrap();
+        let clause2 = super::import_or_export_clause(tree2.root_node().named_child(0).unwrap()).unwrap();
         assert!(super::clause_is_type_only(clause2, mixed));
         let value = b"import { v } from \"./v\";";
         let tree3 = parser.parse(value, None).unwrap();
-        let clause3 =
-            super::import_or_export_clause(tree3.root_node().named_child(0).unwrap()).unwrap();
+        let clause3 = super::import_or_export_clause(tree3.root_node().named_child(0).unwrap()).unwrap();
         assert!(!super::clause_is_type_only(clause3, value));
+    }
+
+    #[test]
+    fn is_named_binding_child_helper() {
+        assert!(super::is_named_binding_child("import_specifier"));
+        assert!(super::is_named_binding_child("export_specifier"));
+        assert!(!super::is_named_binding_child("identifier"));
+    }
+
+    #[test]
+    fn export_type_statement_marks_type_only_import_row() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export type { X } from \"./x\";\n")
+            .unwrap();
+        assert!(
+            out.import_scopes.iter().any(|s| s == IMPORT_TYPE_ONLY),
+            "{:?}",
+            out.import_scopes
+        );
     }
 
     #[test]
