@@ -8,7 +8,7 @@ const BINS: [&str; 2] = [
     env!("CARGO_BIN_EXE_fract"),
 ];
 
-const VERSION_LINE: &str = "phantom-fractal 0.0.0\n";
+const VERSION_LINE: &str = "phantom-fractal 0.1.0\n";
 
 fn run(bin: &str, args: &[&str]) -> Output {
     Command::new(bin)

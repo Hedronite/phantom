@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+readme = "../../README.md"
+keywords = ["code-graph", "tree-sitter", "mcp", "static-analysis", "impact-analysis"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "phantom-fractal"
@@ -19,13 +22,13 @@ path = "src/main.rs"
 [dependencies]
 blake3 = "1"
 clap = { version = "4.6", features = ["derive"] }
-phantom-fractal-analyze = { path = "../phantom-fractal-analyze", version = "0.0.0" }
-phantom-fractal-extract = { path = "../phantom-fractal-extract", version = "0.0.0" }
-phantom-fractal-git = { path = "../phantom-fractal-git", version = "0.0.0" }
+phantom-fractal-analyze = { path = "../phantom-fractal-analyze", version = "0.1.0" }
+phantom-fractal-extract = { path = "../phantom-fractal-extract", version = "0.1.0" }
+phantom-fractal-git = { path = "../phantom-fractal-git", version = "0.1.0" }
 phantom-fractal-lang.workspace = true
-phantom-fractal-lang-rust = { path = "../phantom-fractal-lang-rust", version = "0.0.0" }
-phantom-fractal-proto = { path = "../phantom-fractal-proto", version = "0.0.0" }
-phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.0.0" }
+phantom-fractal-lang-rust = { path = "../phantom-fractal-lang-rust", version = "0.1.0" }
+phantom-fractal-proto = { path = "../phantom-fractal-proto", version = "0.1.0" }
+phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.1.0" }
 # The graph snapshot contract, shared with Lapis. Leaf: serde only.
 lapis-graph = "=0.1.0"
 serde = { version = "1.0", features = ["derive"] }
