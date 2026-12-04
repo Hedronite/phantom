@@ -66,39 +66,111 @@ impl Runner {
     }
 }
 
+fn decl_name(node: Node<'_>, src: &[u8]) -> Option<String> {
+    let name = node.child_by_field_name("name")?;
+    let text = node_text(name, src).trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn caller_for_body(
+    parent: Node<'_>,
+    child: Node<'_>,
+    src: &[u8],
+    class_name: Option<&str>,
+) -> Option<Caller> {
+    let body = parent.child_by_field_name("body");
+    if body != Some(child) && child.kind() != "class_body" {
+        return None;
+    }
+    match parent.kind() {
+        "method_definition" => {
+            let name = parent
+                .child_by_field_name("name")
+                .map(|n| node_text(n, src).to_owned())
+                .unwrap_or_else(|| "ctor".to_owned());
+            Some(Caller {
+                name,
+                owner: class_name.map(|s| s.to_owned()),
+                start_line: start_line(parent),
+            })
+        }
+        "function_declaration" | "function_expression" | "generator_function" => {
+            let name = decl_name(parent, src)?;
+            Some(Caller {
+                name,
+                owner: None,
+                start_line: start_line(parent),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn next_scan_context(
+    parent: Node<'_>,
+    child: Node<'_>,
+    src: &[u8],
+    caller: &Option<Caller>,
+    class_name: &Option<String>,
+) -> (Option<Caller>, Option<String>) {
+    let mut next_class = class_name.clone();
+    if parent.kind() == "class_declaration" {
+        if let Some(name) = decl_name(parent, src) {
+            next_class = Some(name);
+        }
+    }
+    if let Some(body_caller) = caller_for_body(parent, child, src, next_class.as_deref()) {
+        return (Some(body_caller), next_class);
+    }
+    (caller.clone(), next_class)
+}
+
 pub(crate) fn scan_tree(root: Node<'_>, src: &[u8], path: &str, out: &mut Extract) -> bool {
     let is_tsx = path.ends_with(".tsx");
     let mut runner = Runner {
         visits: 0,
         limits: default_limits(),
     };
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
+    let mut stack = vec![(root, None, None::<String>)];
+    while let Some((node, caller, class_name)) = stack.pop() {
         if runner.over_budget(stack.len()) {
             return true;
         }
-        record_node(node, src, is_tsx, out);
+        record_node(node, src, is_tsx, caller.as_ref(), out);
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            stack.push(child);
+            let (next_caller, next_class) =
+                next_scan_context(node, child, src, &caller, &class_name);
+            stack.push((child, next_caller, next_class));
         }
     }
     false
 }
 
-fn record_node(node: Node<'_>, src: &[u8], is_tsx: bool, out: &mut Extract) {
-    if record_common_node(node, src, out) {
+fn record_node(
+    node: Node<'_>,
+    src: &[u8],
+    is_tsx: bool,
+    caller: Option<&Caller>,
+    out: &mut Extract,
+) {
+    if record_common_node(node, src, caller, out) {
         return;
     }
     if is_tsx {
-        record_tsx_node(node, src, out);
+        record_tsx_node(node, src, caller, out);
     }
 }
 
-fn record_common_node(node: Node<'_>, src: &[u8], out: &mut Extract) -> bool {
+fn record_common_node(
+    node: Node<'_>,
+    src: &[u8],
+    caller: Option<&Caller>,
+    out: &mut Extract,
+) -> bool {
     match node.kind() {
-        "call_expression" => record_call(node, src, out),
-        "new_expression" => record_new(node, src, out),
+        "call_expression" => record_call(node, src, caller, out),
+        "new_expression" => record_new(node, src, caller, out),
         "import_statement" | "export_statement" => record_source_import(node, src, out),
         "member_expression" => record_member_value(node, src, out),
         _ => return false,
@@ -106,10 +178,10 @@ fn record_common_node(node: Node<'_>, src: &[u8], out: &mut Extract) -> bool {
     true
 }
 
-fn record_tsx_node(node: Node<'_>, src: &[u8], out: &mut Extract) {
+fn record_tsx_node(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Extract) {
     match node.kind() {
-        "jsx_self_closing_element" => record_jsx(node, src, out),
-        "jsx_opening_element" => record_jsx_opening(node, src, out),
+        "jsx_self_closing_element" => record_jsx(node, src, caller, out),
+        "jsx_opening_element" => record_jsx_opening(node, src, caller, out),
         _ => {}
     }
 }
@@ -339,7 +411,7 @@ fn is_stringish(kind: &str) -> bool {
 
 pub(crate) const TS_DYNAMIC_CALLEE: &str = "__ts_dynamic__";
 
-fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
+fn record_call(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Extract) {
     let Some(func) = node.child_by_field_name("function") else {
         return;
     };
@@ -353,16 +425,16 @@ fn record_call(node: Node<'_>, src: &[u8], out: &mut Extract) {
         (true, _, _) | (_, true, _) | (_, _, true)
     );
     if short_circuit {
-        push_call_ref_dynamic(node, node_text(func, src), call_ref_kind(func), out);
+        push_call_ref_dynamic(node, node_text(func, src), call_ref_kind(func), caller, out);
         return;
     }
-    if try_require_literal(node, func, src, out) {
+    if try_require_literal(node, func, src, caller, out) {
         return;
     }
-    if try_dynamic_import_literal(node, func, src, out) {
+    if try_dynamic_import_literal(node, func, src, caller, out) {
         return;
     }
-    push_call_ref(node, node_text(func, src), call_ref_kind(func), out);
+    push_call_ref(node, node_text(func, src), call_ref_kind(func), caller, out);
 }
 
 fn optional_chain_in_call(text: &str) -> bool {
@@ -377,12 +449,18 @@ fn call_ref_kind(func: Node<'_>) -> RefKind {
     }
 }
 
-fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Extract) -> bool {
+fn try_require_literal(
+    node: Node<'_>,
+    func: Node<'_>,
+    src: &[u8],
+    caller: Option<&Caller>,
+    out: &mut Extract,
+) -> bool {
     if node_text(func, src) != "require" {
         return false;
     }
     let Some(arg) = first_call_argument(node) else {
-        push_call_ref_dynamic(node, "require", RefKind::Call, out);
+        push_call_ref_dynamic(node, "require", RefKind::Call, caller, out);
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
@@ -396,7 +474,7 @@ fn try_require_literal(node: Node<'_>, func: Node<'_>, src: &[u8], out: &mut Ext
             out,
         );
     } else {
-        push_call_ref_dynamic(node, "require", RefKind::Call, out);
+        push_call_ref_dynamic(node, "require", RefKind::Call, caller, out);
     }
     true
 }
@@ -405,13 +483,14 @@ fn try_dynamic_import_literal(
     node: Node<'_>,
     func: Node<'_>,
     src: &[u8],
+    caller: Option<&Caller>,
     out: &mut Extract,
 ) -> bool {
     if node_text(func, src) != "import" {
         return false;
     }
     let Some(arg) = first_call_argument(node) else {
-        push_call_ref_dynamic(node, "import", RefKind::Call, out);
+        push_call_ref_dynamic(node, "import", RefKind::Call, caller, out);
         return true;
     };
     if let Some(path) = string_literal_text(arg, src) {
@@ -425,7 +504,7 @@ fn try_dynamic_import_literal(
             out,
         );
     } else {
-        push_call_ref_dynamic(node, "import", RefKind::Call, out);
+        push_call_ref_dynamic(node, "import", RefKind::Call, caller, out);
     }
     true
 }
@@ -436,7 +515,7 @@ fn first_call_argument(node: Node<'_>) -> Option<Node<'_>> {
     args.named_children(&mut cursor).next()
 }
 
-fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
+fn record_new(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Extract) {
     let Some(ctor) = node.child_by_field_name("constructor") else {
         return;
     };
@@ -445,10 +524,10 @@ fn record_new(node: Node<'_>, src: &[u8], out: &mut Extract) {
         (is_computed_access(ctor.kind()), is_banned_call_text(text)),
         (true, _) | (_, true)
     ) {
-        push_call_ref_dynamic(node, text, RefKind::Call, out);
+        push_call_ref_dynamic(node, text, RefKind::Call, caller, out);
         return;
     }
-    push_call_ref(node, text, RefKind::Call, out);
+    push_call_ref(node, text, RefKind::Call, caller, out);
 }
 
 fn is_banned_call_text(text: &str) -> bool {
@@ -481,12 +560,38 @@ fn is_function_constructor(text: &str) -> bool {
     text == "Function" || text.contains("new Function")
 }
 
-fn push_call_ref_dynamic(node: Node<'_>, text: &str, kind: RefKind, out: &mut Extract) {
-    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_CALLEE, out);
+fn push_call_ref_dynamic(
+    node: Node<'_>,
+    text: &str,
+    kind: RefKind,
+    caller: Option<&Caller>,
+    out: &mut Extract,
+) {
+    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_CALLEE, caller, out);
 }
 
-fn push_call_ref(node: Node<'_>, text: &str, kind: RefKind, out: &mut Extract) {
-    push_call_ref_with_segment(node, text, kind, &last_segment(text), out);
+fn push_call_ref(
+    node: Node<'_>,
+    text: &str,
+    kind: RefKind,
+    caller: Option<&Caller>,
+    out: &mut Extract,
+) {
+    push_call_ref_with_segment(node, text, kind, &last_segment(text), caller, out);
+}
+
+fn method_receiver_type(text: &str, kind: RefKind) -> Option<String> {
+    if kind != RefKind::MethodCall {
+        return None;
+    }
+    let recv = text.rsplit_once('.')?.0;
+    if recv == "this" || recv.contains('.') || recv.contains('?') || recv.contains('[') {
+        return None;
+    }
+    recv.chars()
+        .next()
+        .filter(|c| c.is_ascii_uppercase())
+        .map(|_| format!("type:{recv}"))
 }
 
 fn push_call_ref_with_segment(
@@ -494,6 +599,7 @@ fn push_call_ref_with_segment(
     text: &str,
     kind: RefKind,
     segment: &str,
+    caller: Option<&Caller>,
     out: &mut Extract,
 ) {
     out.refs.push(Reference {
@@ -503,9 +609,9 @@ fn push_call_ref_with_segment(
         line: start_line(node),
         col: start_col(node),
         scope: String::new(),
-        from: None,
+        from: caller.cloned(),
         receiver: call_receiver(text, kind),
-        receiver_type: None,
+        receiver_type: method_receiver_type(text, kind),
         shadowed: false,
     });
 }
@@ -556,21 +662,27 @@ fn member_is_call_callee(node: Node<'_>) -> bool {
     parent.child_by_field_name("function") == Some(node)
 }
 
-fn record_jsx(node: Node<'_>, src: &[u8], out: &mut Extract) {
+fn record_jsx(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Extract) {
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
-    push_jsx_component(name, start_line(node), src, out);
+    push_jsx_component(name, start_line(node), src, caller, out);
 }
 
-fn record_jsx_opening(node: Node<'_>, src: &[u8], out: &mut Extract) {
+fn record_jsx_opening(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Extract) {
     let Some(name) = node.child_by_field_name("name") else {
         return;
     };
-    push_jsx_component(name, start_line(node), src, out);
+    push_jsx_component(name, start_line(node), src, caller, out);
 }
 
-fn push_jsx_component(name: Node<'_>, line: u32, src: &[u8], out: &mut Extract) {
+fn push_jsx_component(
+    name: Node<'_>,
+    line: u32,
+    src: &[u8],
+    caller: Option<&Caller>,
+    out: &mut Extract,
+) {
     if name.kind() == "ERROR" {
         out.refs.push(Reference {
             kind: RefKind::Call,
@@ -600,10 +712,12 @@ fn push_jsx_component(name: Node<'_>, line: u32, src: &[u8], out: &mut Extract) 
         line,
         col: start_col(name),
         scope: String::new(),
-        from: Some(Caller {
-            name: "jsx".to_owned(),
-            owner: None,
-            start_line: line,
+        from: caller.cloned().or_else(|| {
+            Some(Caller {
+                name: "jsx".to_owned(),
+                owner: None,
+                start_line: line,
+            })
         }),
         receiver: None,
         receiver_type: None,
@@ -1135,5 +1249,20 @@ mod tests {
             .unwrap();
         assert_eq!(out.imports.len(), 1);
         assert_eq!(out.imports[0].visibility, Visibility::Public);
+    }
+
+    #[test]
+    fn method_call_records_enclosing_caller() {
+        let lang = TsLanguage::new();
+        let src = "class Box { m() { this.n(); } n() {} }";
+        let out = lang.extract_path("a.ts", src).unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "this.n")
+            .expect("this.n call");
+        let from = call.from.as_ref().expect("caller");
+        assert_eq!(from.name, "m");
+        assert_eq!(from.owner.as_deref(), Some("Box"));
     }
 }
