@@ -72,14 +72,20 @@ fn decl_name(node: Node<'_>, src: &[u8]) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+fn callable_body_child(parent: Node<'_>, child: Node<'_>) -> bool {
+    if parent.child_by_field_name("body") == Some(child) {
+        return true;
+    }
+    child.kind() == "class_body"
+}
+
 fn caller_for_body(
     parent: Node<'_>,
     child: Node<'_>,
     src: &[u8],
     class_name: Option<&str>,
 ) -> Option<Caller> {
-    let body = parent.child_by_field_name("body");
-    if body != Some(child) && child.kind() != "class_body" {
+    if !callable_body_child(parent, child) {
         return None;
     }
     match parent.kind() {
@@ -585,7 +591,16 @@ fn method_receiver_type(text: &str, kind: RefKind) -> Option<String> {
         return None;
     }
     let recv = text.rsplit_once('.')?.0;
-    if recv == "this" || recv.contains('.') || recv.contains('?') || recv.contains('[') {
+    if recv == "this" {
+        return None;
+    }
+    if recv.contains('.') {
+        return None;
+    }
+    if recv.contains('?') {
+        return None;
+    }
+    if recv.contains('[') {
         return None;
     }
     recv.chars()
@@ -1301,12 +1316,31 @@ mod tests {
         let out = lang
             .extract_path(
                 "a.ts",
-                "export function f() { this.m(); ns.x(); a?.b(); t[0].c(); }\n",
+                "export function f() { this.m(); outer.inner.m(); x?.y(); t[0].c(); }\n",
             )
             .unwrap();
-        for text in ["this.m", "ns.x", "a?.b", "t[0].c"] {
+        for text in ["this.m", "outer.inner.m", "x?.y", "t[0].c"] {
             let call = out.refs.iter().find(|r| r.text == text).expect(text);
             assert!(call.receiver_type.is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn callable_body_child_matches_method_body_only() {
+        use tree_sitter::Parser;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let src = b"class C { m() { work(); } }";
+        let tree = parser.parse(src, None).unwrap();
+        let class = tree.root_node().named_child(0).expect("class");
+        let class_body = class.child_by_field_name("body").expect("class body");
+        assert!(super::callable_body_child(class, class_body));
+        let method = class_body.named_child(0).expect("method");
+        let name = method.child_by_field_name("name").expect("name");
+        assert!(!super::callable_body_child(method, name));
+        let stmts = method.child_by_field_name("body").expect("stmt body");
+        assert!(super::callable_body_child(method, stmts));
     }
 }
