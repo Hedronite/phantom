@@ -527,6 +527,57 @@ mod module_ctx_tests {
     }
 
     #[test]
+    fn canonical_repo_root_resolves_existing_directory() {
+        let dir = std::env::temp_dir().join(format!("phantom-pf1-canon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let canon = super::canonical_repo_root(&dir).expect("canonical root");
+        assert_eq!(canon, dir.canonicalize().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn confined_join_accepts_dot_and_empty_rel() {
+        let dir = std::env::temp_dir().join(format!("phantom-pf1-join-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let canon = dir.canonicalize().unwrap();
+        assert_eq!(
+            super::confined_join(&canon, ".").as_deref(),
+            Some(canon.as_path())
+        );
+        assert_eq!(
+            super::confined_join(&canon, "").as_deref(),
+            Some(canon.as_path())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn symbol_exports_to_file_filters_kinds() {
+        use phantom_fractal_lang::Symbol;
+        let exported = Symbol {
+            id: 1,
+            kind: SymbolKind::Function,
+            name: "f".into(),
+            owner: None,
+            owner_path: None,
+            trait_name: None,
+            scope: String::new(),
+            module: None,
+            file: "a.ts".into(),
+            signature: None,
+        };
+        assert!(super::symbol_exports_to_file(&exported));
+        let mut empty_file = exported.clone();
+        empty_file.file.clear();
+        assert!(!super::symbol_exports_to_file(&empty_file));
+        let mut iface = exported;
+        iface.kind = SymbolKind::Interface;
+        assert!(!super::symbol_exports_to_file(&iface));
+    }
+
+    #[test]
     fn read_confined_file_rejects_symlink_outside_repo() {
         #[cfg(unix)]
         {

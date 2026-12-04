@@ -100,6 +100,10 @@ fn try_value_import_call(
     )
 }
 
+fn self_method_kind_allowed(only_method_kind: bool, kind: RefKind) -> bool {
+    !only_method_kind || kind == RefKind::MethodCall
+}
+
 fn try_self_method_call(
     input: &ResolveInput,
     idx: &TsIndex<'_>,
@@ -110,7 +114,7 @@ fn try_self_method_call(
     counts: &mut ResolveCounts,
     only_method_kind: bool,
 ) -> bool {
-    if only_method_kind && call_ref.kind != RefKind::MethodCall {
+    if !self_method_kind_allowed(only_method_kind, call_ref.kind) {
         return false;
     }
     if !receiver_is_this(call_ref) {
@@ -644,6 +648,34 @@ mod call_tests {
         let (_, counts) = resolve_calls(&input, &idx);
         assert_eq!(counts.no_source, 0);
         assert_eq!(counts.unresolved, 2);
+    }
+
+    #[test]
+    fn self_method_kind_gate() {
+        assert!(!super::self_method_kind_allowed(true, RefKind::Call));
+        assert!(super::self_method_kind_allowed(true, RefKind::MethodCall));
+        assert!(super::self_method_kind_allowed(false, RefKind::Call));
+    }
+
+    #[test]
+    fn try_self_method_call_respects_kind_gate() {
+        let input = ResolveInput::default();
+        let idx = TsIndex::build(&input);
+        let mut edges = Vec::new();
+        let mut counts = ResolveCounts::default();
+        let mut call = call_ref(1, None, RefKind::Call, "this.m");
+        call.receiver = Some("this".into());
+        assert!(!super::try_self_method_call(
+            &input,
+            &idx,
+            &call,
+            0,
+            "m",
+            &mut edges,
+            &mut counts,
+            true
+        ));
+        assert!(edges.is_empty());
     }
 
     #[test]
