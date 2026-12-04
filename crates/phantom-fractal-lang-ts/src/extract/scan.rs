@@ -1421,6 +1421,15 @@ mod tests {
     }
 
     #[test]
+    fn receiver_skips_type_hint_cases() {
+        assert!(super::receiver_skips_type_hint("this"));
+        assert!(super::receiver_skips_type_hint("a.b"));
+        assert!(super::receiver_skips_type_hint("a?"));
+        assert!(super::receiver_skips_type_hint("a[0]"));
+        assert!(!super::receiver_skips_type_hint("Svc"));
+    }
+
+    #[test]
     fn method_receiver_type_skips_this_and_chains() {
         let lang = TsLanguage::new();
         let out = lang

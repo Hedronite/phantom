@@ -78,8 +78,12 @@ fn canonical_repo_root(repo_root: &Path) -> Option<PathBuf> {
     repo_root.canonicalize().ok()
 }
 
+fn is_repo_rel_root(rel: &str) -> bool {
+    rel.is_empty() || rel == "."
+}
+
 fn confined_join(canon_root: &Path, rel: &str) -> Option<PathBuf> {
-    let joined = if rel.is_empty() || rel == "." {
+    let joined = if is_repo_rel_root(rel) {
         canon_root.to_path_buf()
     } else {
         canon_root.join(rel)
@@ -534,6 +538,13 @@ mod module_ctx_tests {
         let canon = super::canonical_repo_root(&dir).expect("canonical root");
         assert_eq!(canon, dir.canonicalize().unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn is_repo_rel_root_helper() {
+        assert!(super::is_repo_rel_root(""));
+        assert!(super::is_repo_rel_root("."));
+        assert!(!super::is_repo_rel_root("pkg"));
     }
 
     #[test]
