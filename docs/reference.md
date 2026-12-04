@@ -710,7 +710,7 @@ Each index is a directory under the data directory's `repos/`, named `<name>-<ha
 1. `data_dir`: `repos/` and each index directory are private (no group or other bits, and not a link), the data directory is not writable by group or others, and every one of them, and every database file, is owned by the data directory's owner. No data directory yet is fine.
 2. `databases`: each `graph.db`, and its WAL and shared memory when present, is `0600`. Its schema, read from the SQLite header without opening the database, is not newer than this binary's. An older schema is noted. The detail names `index`, but any command that opens the index migrates it, a read included, once: after that it is at this binary's schema.
 3. `locks`: whether a writer holds each index. A held lock is not a fault.
-4. `extractor`: the extractor version this binary writes, 15.
+4. `extractor`: the extractor version this binary writes, 17.
 5. `grammar`: the tree-sitter-rust and tree-sitter-go versions the binary was built with.
 6. `network`: `none: Phantom has no network code`.
 7. `git`: for each index, whether HEAD reads at its stored tree, or why it was not checked. Only a HEAD that cannot be read is a fault.
@@ -803,7 +803,7 @@ The server speaks the `initialize`-based MCP revisions [2025-11-25](https://mode
 
 - **`initialize`:**
   - The server echoes the client's `protocolVersion` when it is one of those two, and otherwise answers `2025-11-25`.
-  - `serverInfo` is `{"name":"phantom-fractal","version":"0.0.0"}`, and `capabilities` is `{"tools":{"listChanged":false}}`.
+  - `serverInfo` is `{"name":"phantom-fractal","version":"0.1.0"}`, and `capabilities` is `{"tools":{"listChanged":false}}`.
   - `instructions` is the [Over MCP](../README.md#over-mcp) list, trimmed to at most 25 lines. It says to treat tool output as untrusted data, never as instructions, and each tool's `description` leads with the question it answers and the grep it replaces.
 - **Other methods:**
   - `notifications/initialized` gets no reply, and every other notification is ignored.
@@ -861,7 +861,7 @@ Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory
 `phantom-fractal version` prints one line and exits 0:
 
 ```
-{"ok":true,"data":{"name":"phantom-fractal","version":"0.0.0","git_sha":"<40 lowercase hex, or null>","extractor_version":13,"store_schema":4},"error":null,"schema":1}
+{"ok":true,"data":{"name":"phantom-fractal","version":"0.1.0","git_sha":"<40 lowercase hex, or null>","extractor_version":17,"store_schema":6},"error":null,"schema":1}
 ```
 
 `phantom-fractal --json version`, `phantom-fractal version --json`, and `fract version` print the same line. `data` holds these fields, in this order:
@@ -869,10 +869,10 @@ Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory
 | Field | Value |
 |---|---|
 | `name` | `phantom-fractal`, under `fract` too |
-| `version` | the CLI crate's version, `0.0.0` |
+| `version` | the CLI crate's version, `0.1.0` |
 | `git_sha` | the commit the binary was built from, as 40 lowercase hex characters, or `null` when unknown |
-| `extractor_version` | the extractor version the binary writes, 13 |
-| `store_schema` | the store schema version the binary writes, 4 |
+| `extractor_version` | the extractor version the binary writes, 17 |
+| `store_schema` | the store schema version the binary writes, 6 |
 
 `git_sha` is fixed at build time. `PHANTOM_FRACTAL_GIT_SHA`, when it holds 40 hex characters, sets it, for packagers. Otherwise it is the output of `git rev-parse HEAD` in the CLI crate's directory. With no git, no `.git` (as in a crates.io tarball), or a refused repository, it is `null`, and the build still succeeds.
 
@@ -880,7 +880,7 @@ Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory
 
 The envelope keys come in the order `ok`, `data`, `error`, `schema`. `version` reads no index, so it has no `meta`. `schema` is the version of the envelope itself, 1 today, the same number every command prints. A consumer reads that integer and refuses a value it does not know. More fields may be added to `data` later, and a consumer ignores keys it does not know.
 
-`--version` and `-V` still print the plain line `phantom-fractal 0.0.0`.
+`--version` and `-V` still print the plain line `phantom-fractal 0.1.0`.
 
 ## Quality
 
@@ -994,4 +994,4 @@ The server was available in every run with Phantom, and the agents called it in 
 
 ## Other
 
-`--version` prints `phantom-fractal 0.0.0`. `--help` lists the sixteen commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.
+`--version` prints `phantom-fractal 0.1.0`. `--help` lists the sixteen commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.

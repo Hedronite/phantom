@@ -236,7 +236,7 @@ fn initialize_echoes_a_supported_version_and_otherwise_answers_the_newest() {
         let result = &reply["result"];
         assert_eq!(
             result["serverInfo"],
-            json!({ "name": "phantom-fractal", "version": "0.0.0" })
+            json!({ "name": "phantom-fractal", "version": "0.1.0" })
         );
         assert_eq!(
             result["capabilities"],
