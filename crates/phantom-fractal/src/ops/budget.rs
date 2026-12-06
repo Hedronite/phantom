@@ -30,6 +30,13 @@ pub(crate) struct Tokens {
     omitted: u64,
 }
 
+#[cfg(test)]
+impl Tokens {
+    pub(crate) fn fixed(max: u64, used: u64, omitted: u64) -> Self {
+        Self { max, used, omitted }
+    }
+}
+
 /// A reply that can drop entries to fit a budget.
 pub(crate) trait Shed: Serialize + Clone {
     /// How many entries can be dropped.

@@ -66,7 +66,7 @@ pub(crate) struct DiffResult {
 
 /// The commit the work tree was compared with.
 #[derive(Clone, Serialize)]
-struct BaseOut {
+pub(crate) struct BaseOut {
     /// `head`, or `ref` for `--against`.
     kind: &'static str,
     /// The name `--against` gave, or null for HEAD.
@@ -77,12 +77,12 @@ struct BaseOut {
 
 /// One changed symbol, and whether the index holds its key.
 #[derive(Clone, Serialize)]
-struct ChangedOut {
-    path: String,
-    key: String,
-    name: String,
-    change: &'static str,
-    in_index: bool,
+pub(crate) struct ChangedOut {
+    pub(crate) path: String,
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) change: &'static str,
+    pub(crate) in_index: bool,
 }
 
 /// A changed file with no changed symbol: not `.rs`, or a `.rs` change
@@ -167,7 +167,7 @@ pub(crate) fn impact_diff_with(
     Ok(Reply::with_meta(result, meta))
 }
 
-fn open_diff_context(
+pub(crate) fn open_diff_context(
     request: &DiffRequest,
 ) -> Result<(phantom_fractal_store::Store, super::lookup::Names, PathBuf), Failure> {
     check_diff_request(request)?;
@@ -176,13 +176,20 @@ fn open_diff_context(
     Ok((store, names, root))
 }
 
-fn compute_diff_impact(
+/// Shared diff walk for `impact --diff` and `order --diff`.
+pub(crate) struct DiffWalk {
+    pub changes: phantom_fractal_extract::Diff,
+    pub changed: Vec<ChangedOut>,
+    pub answer: phantom_fractal_analyze::ManyImpact,
+    pub meta: phantom_fractal_proto::Meta,
+}
+
+pub(crate) fn diff_walk(
     store: &phantom_fractal_store::Store,
-    names: &super::lookup::Names,
     root: &std::path::Path,
     request: &DiffRequest,
     registry: &Registry<'_>,
-) -> Result<(DiffResult, phantom_fractal_proto::Meta), Failure> {
+) -> Result<DiffWalk, Failure> {
     let changes = compute_diff(root, request.against.as_deref(), registry)?;
     let (changed, sources) = map_changed_symbols(store, &changes.changed)?;
     let meta = fresh::meta(root, store)?;
@@ -195,10 +202,40 @@ fn compute_diff_impact(
         registry,
     );
     let answer = impact_many(store, &sources, &request.options, &state)?;
-    Ok((
-        assemble_diff_result(request, changes, changed, answer, names),
+    Ok(DiffWalk {
+        changes,
+        changed,
+        answer,
         meta,
+    })
+}
+
+fn compute_diff_impact(
+    store: &phantom_fractal_store::Store,
+    names: &super::lookup::Names,
+    root: &std::path::Path,
+    request: &DiffRequest,
+    registry: &Registry<'_>,
+) -> Result<(DiffResult, phantom_fractal_proto::Meta), Failure> {
+    let walked = diff_walk(store, root, request, registry)?;
+    Ok((
+        assemble_diff_result(
+            request,
+            walked.changes,
+            walked.changed,
+            walked.answer,
+            names,
+        ),
+        walked.meta,
     ))
+}
+
+pub(crate) fn diff_base(against: &Option<String>, oid: String) -> BaseOut {
+    BaseOut {
+        kind: if against.is_some() { "ref" } else { "head" },
+        name: against.clone(),
+        oid,
+    }
 }
 
 fn check_diff_request(request: &DiffRequest) -> Result<(), Failure> {

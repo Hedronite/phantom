@@ -15,6 +15,7 @@
 
 mod estimate;
 mod map;
+mod order;
 mod path;
 mod rank;
 mod risk;
@@ -27,6 +28,7 @@ pub use map::{
     ALSO_CHANGES_MIN_LIFT, ALSO_CHANGES_PARTNERS, Detail, Map, MapError, MapRequest, MapSource,
     packing_budget, render,
 };
+pub use order::{compare_tests, reason_tier, sort_tests};
 pub use path::{
     HAS_MEMBER_CONFIDENCE, Hop, PATH_DEFAULT_DEPTH, PATH_MAX_DEPTH, PATH_MIN_DEPTH, PathEdge,
     PathEdgeKind, PathNode, PathSource, SymbolPath, path,
