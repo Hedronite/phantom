@@ -10,7 +10,7 @@ use support::{HEAD, Repo, Script, TempDir, copy_fixture, history};
 
 const BIN: &str = env!("CARGO_BIN_EXE_phantom-fractal");
 
-const NOT_GIT_IMPACT: &str = "{\"ok\":false,\"data\":null,\"error\":{\"kind\":\"usage\",\"message\":\"impact --diff needs a git root: the indexed tree is not the top of a git work tree\",\"exit\":1},\"schema\":1}";
+const NOT_GIT_ORDER: &str = "{\"ok\":false,\"data\":null,\"error\":{\"kind\":\"usage\",\"message\":\"order --diff needs a git root: the indexed tree is not the top of a git work tree\",\"exit\":1},\"schema\":1}";
 
 struct World {
     repo: Repo,
@@ -91,7 +91,7 @@ fn s1_not_git_exits_non_zero_without_ordered_lists() {
         .expect("order");
     assert_ne!(output.status.code(), Some(0));
     let line = String::from_utf8(output.stdout).expect("utf-8");
-    assert_eq!(line.trim_end_matches('\n'), NOT_GIT_IMPACT);
+    assert_eq!(line.trim_end_matches('\n'), NOT_GIT_ORDER);
 }
 
 #[test]
@@ -151,10 +151,22 @@ fn s1_nonsymbol_changed_files_without_mutants() {
     world.repo.git(&["add", "docs/note.md"], None);
     world.repo.git(&["commit", "-qm", "add note"], None);
     fs::write(&note, "# note edited\n").expect("write");
-    let (code, _) = world.line(&["order", "--diff"]);
-    assert_ne!(code, Some(0));
+    let (code, stale_line) = world.line(&["order", "--diff"]);
+    assert_ne!(code, Some(0), "{stale_line}");
+    let blocked = world.parse(&stale_line)["data"].clone();
+    locks(&blocked);
+    assert_eq!(blocked["exact"], false);
+    assert!(blocked.get("tests").is_none());
+    assert!(blocked.get("packages").is_none());
+    assert!(blocked.get("affected_files").is_none());
     let data = world.ok_data(&["order", "--diff", "--allow-stale"]);
     locks(&data);
+    assert_eq!(data["exact"], false);
+    assert!(
+        data["reasons"]
+            .as_array()
+            .is_some_and(|rs| rs.iter().any(|r| r["reason"] == "unindexed_changes"))
+    );
     let paths: Vec<_> = data["changed_files"]
         .as_array()
         .expect("changed_files")
@@ -251,7 +263,7 @@ fn s1_limit_cap_records_meta_and_truncated() {
     assert_eq!(envelope["ok"], true);
     assert_eq!(envelope["meta"]["limit"]["asked"], 2000);
     assert_eq!(envelope["meta"]["limit"]["used"], 1000);
-    assert_eq!(envelope["data"]["truncated"], true);
+    assert!(envelope["data"].get("truncated").is_none());
 }
 
 #[test]

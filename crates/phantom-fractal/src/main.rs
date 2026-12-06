@@ -443,6 +443,49 @@ impl Command {
     }
 }
 
+struct ImpactCommand {
+    symbol: Option<String>,
+    diff: bool,
+    against: Option<String>,
+    staged: bool,
+    unstaged: bool,
+    repo: PathBuf,
+    depth: u8,
+    min_confidence: f64,
+    no_tests: bool,
+    summary: bool,
+    limit: Option<u64>,
+    max_tokens: Option<u64>,
+}
+
+fn impact_command(args: ImpactCommand) -> ExitCode {
+    let options = ImpactOptions {
+        max_depth: args.depth,
+        min_confidence: args.min_confidence,
+        include_tests: !args.no_tests,
+    };
+    if args.staged || args.unstaged {
+        emit::<()>(Err(ops::diff::staged_refusal()))
+    } else if args.diff {
+        emit(ops::impact_diff(&DiffRequest {
+            against: args.against,
+            repo: args.repo,
+            options,
+            summary: args.summary,
+            max_tokens: args.max_tokens,
+        }))
+    } else {
+        emit(ops::impact(&ImpactRequest {
+            symbol: args.symbol.unwrap_or_default(),
+            repo: args.repo,
+            options,
+            summary: args.summary,
+            limit: args.limit,
+            max_tokens: args.max_tokens,
+        }))
+    }
+}
+
 /// `cochange`, or with `--count` its raw counts, for the same file, limit,
 /// tree and budget.
 fn cochange_command(request: CochangeRequest, count: bool) -> ExitCode {
@@ -523,34 +566,20 @@ fn main() -> ExitCode {
             summary,
             limit,
             max_tokens,
-        } => {
-            let options = ImpactOptions {
-                max_depth: depth,
-                min_confidence,
-                include_tests: !no_tests,
-            };
-            if staged || unstaged {
-                emit::<()>(Err(ops::diff::staged_refusal()))
-            } else if diff {
-                emit(ops::impact_diff(&DiffRequest {
-                    against,
-                    repo,
-                    options,
-                    summary,
-                    max_tokens,
-                }))
-            } else {
-                // clap admits exactly one of SYMBOL and --diff.
-                emit(ops::impact(&ImpactRequest {
-                    symbol: symbol.unwrap_or_default(),
-                    repo,
-                    options,
-                    summary,
-                    limit,
-                    max_tokens,
-                }))
-            }
-        }
+        } => impact_command(ImpactCommand {
+            symbol,
+            diff,
+            against,
+            staged,
+            unstaged,
+            repo,
+            depth,
+            min_confidence,
+            no_tests,
+            summary,
+            limit,
+            max_tokens,
+        }),
         Command::Order {
             diff,
             against,
@@ -560,27 +589,21 @@ fn main() -> ExitCode {
             min_confidence,
             limit,
             max_tokens,
-        } => {
-            if !diff {
-                emit::<()>(Err(Failure::new(
-                    phantom_fractal_proto::ErrorKind::Usage,
-                    "order needs --diff",
-                )))
-            } else {
-                emit_order(ops::order_diff(&OrderRequest {
-                    against,
-                    repo,
-                    options: ImpactOptions {
-                        max_depth: depth,
-                        min_confidence,
-                        include_tests: true,
-                    },
-                    allow_stale,
-                    limit,
-                    max_tokens,
-                }))
-            }
-        }
+        } => emit_order(ops::dispatch_order(
+            diff,
+            OrderRequest {
+                against,
+                repo,
+                options: ImpactOptions {
+                    max_depth: depth,
+                    min_confidence,
+                    include_tests: true,
+                },
+                allow_stale,
+                limit,
+                max_tokens,
+            },
+        )),
         Command::Show {
             symbol,
             id,

@@ -49,7 +49,7 @@ pub(crate) use graph::{GraphKind, GraphRequest, graph};
 pub(crate) use impact::{ImpactRequest, impact};
 pub(crate) use index::{IndexRequest, index};
 pub(crate) use map::{MapRequest, map};
-pub(crate) use order::{OrderRequest, order_diff};
+pub(crate) use order::{OrderRequest, dispatch_order};
 pub(crate) use path::{PathRequest, symbol_path};
 pub(crate) use rank::{RankKind, RankRequest, rank};
 pub(crate) use show::{ShowRequest, Target, show};

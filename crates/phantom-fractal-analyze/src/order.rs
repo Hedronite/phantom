@@ -4,16 +4,20 @@ use std::cmp::Ordering;
 
 use crate::Hit;
 
+const REASON_TIERS: [(&str, u8); 5] = [
+    ("local", 0),
+    ("crate-path", 1),
+    ("use-alias", 2),
+    ("self-method", 3),
+    ("typed-method", 4),
+];
+
 /// Stable rank for an edge reason; lower sorts first.
 pub fn reason_tier(reason: &str) -> u8 {
-    match reason {
-        "local" => 0,
-        "crate-path" => 1,
-        "use-alias" => 2,
-        "self-method" => 3,
-        "typed-method" => 4,
-        _ => 5,
-    }
+    REASON_TIERS
+        .iter()
+        .find_map(|(name, tier)| (*name == reason).then_some(*tier))
+        .unwrap_or(5)
 }
 
 /// Total order for reached tests: `(depth, reason_tier, path, line, name, id)`.
@@ -28,11 +32,9 @@ pub fn compare_tests(a: &Hit, b: &Hit) -> Ordering {
 }
 
 fn line_cmp(left: Option<i64>, right: Option<i64>) -> Ordering {
-    match (left, right) {
-        (Some(a), Some(b)) => a.cmp(&b),
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (None, None) => Ordering::Equal,
+    match left {
+        None => right.map_or(Ordering::Equal, |_| Ordering::Greater),
+        Some(a) => right.map_or(Ordering::Less, |b| a.cmp(&b)),
     }
 }
 
@@ -107,5 +109,13 @@ mod tests {
         let a = hit(2, 2, "local", "b.rs", 1, "t");
         let b = hit(1, 2, "local", "a.rs", 1, "t");
         assert_eq!(compare_tests(&a, &b), Ordering::Greater);
+    }
+
+    #[test]
+    fn compare_tests_orders_lines_with_none_last() {
+        let with = hit(1, 1, "local", "a.rs", 5, "t");
+        let mut none = hit(2, 1, "local", "a.rs", 0, "u");
+        none.symbol.line = None;
+        assert_eq!(compare_tests(&with, &none), Ordering::Less);
     }
 }

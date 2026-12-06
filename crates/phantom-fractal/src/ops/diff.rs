@@ -28,8 +28,12 @@ use super::{Failure, Reply, canonical_repo, fresh};
 const STAGED: &str = "staged and unstaged diffs need the git index, which this build does not read";
 
 /// The one message for a tree that is not the top of a git work tree.
-const NOT_GIT: &str =
+pub(crate) const NOT_GIT: &str =
     "impact --diff needs a git root: the indexed tree is not the top of a git work tree";
+
+/// The same refusal for `order --diff` (SPEC-w19 G2 security nit 3).
+pub(crate) const NOT_GIT_ORDER: &str =
+    "order --diff needs a git root: the indexed tree is not the top of a git work tree";
 
 /// The one message for a history that could not be read; the error's own
 /// text may hold a path.
@@ -190,7 +194,27 @@ pub(crate) fn diff_walk(
     request: &DiffRequest,
     registry: &Registry<'_>,
 ) -> Result<DiffWalk, Failure> {
-    let changes = compute_diff(root, request.against.as_deref(), registry)?;
+    diff_walk_with(root, request, registry, store, NOT_GIT)
+}
+
+/// Like [`diff_walk`], but uses the `order --diff` not-git message.
+pub(crate) fn diff_walk_order(
+    store: &phantom_fractal_store::Store,
+    root: &std::path::Path,
+    request: &DiffRequest,
+    registry: &Registry<'_>,
+) -> Result<DiffWalk, Failure> {
+    diff_walk_with(root, request, registry, store, NOT_GIT_ORDER)
+}
+
+fn diff_walk_with(
+    root: &std::path::Path,
+    request: &DiffRequest,
+    registry: &Registry<'_>,
+    store: &phantom_fractal_store::Store,
+    not_git: &'static str,
+) -> Result<DiffWalk, Failure> {
+    let changes = compute_diff(root, request.against.as_deref(), registry, not_git)?;
     let (changed, sources) = map_changed_symbols(store, &changes.changed)?;
     let meta = fresh::meta(root, store)?;
     let state = build_diff_state(
@@ -252,6 +276,7 @@ fn compute_diff(
     root: &std::path::Path,
     against: Option<&str>,
     registry: &Registry<'_>,
+    not_git: &'static str,
 ) -> Result<phantom_fractal_extract::Diff, Failure> {
     let base = match against {
         None => Base::Head,
@@ -259,7 +284,7 @@ fn compute_diff(
     };
     diff_with(root, &base, registry)
         .map_err(diff_failure)?
-        .ok_or_else(|| Failure::new(ErrorKind::Usage, NOT_GIT))
+        .ok_or_else(|| Failure::new(ErrorKind::Usage, not_git))
 }
 
 fn map_changed_symbols(
