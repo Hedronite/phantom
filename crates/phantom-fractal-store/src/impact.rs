@@ -30,6 +30,18 @@ pub struct SymbolFacts {
     pub package_workspace_private: Option<bool>,
 }
 
+/// Package, target, and module paths for one symbol (SPEC-w19 G2a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolScope {
+    pub package_name: Option<String>,
+    pub manifest_path: Option<String>,
+    pub target_name: Option<String>,
+    pub target_kind: Option<String>,
+    pub root_file: Option<String>,
+    pub module_path: Option<String>,
+    pub file_lang: Option<String>,
+}
+
 /// The name counts of `refs`, for the names in `names`, given the refs an
 /// edge places.
 fn tally(
@@ -358,6 +370,38 @@ impl crate::Store {
             });
         }
         Ok(out)
+    }
+
+    /// Package, target, and module join for symbol `id`, or none when the
+    /// symbol row is missing. Orphans keep `module_id` null and answer null
+    /// target and package fields.
+    pub fn symbol_scope(&self, id: i64) -> Result<Option<SymbolScope>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT p.name, p.manifest_path, t.name, t.kind, t.root_file,
+                    m.path, f.lang
+             FROM symbols s
+             JOIN files f ON f.id = s.file_id
+             LEFT JOIN modules m ON m.id = s.module_id
+             LEFT JOIN targets t ON t.id = m.target_id
+             LEFT JOIN packages p ON p.id = t.package_id
+             WHERE s.id = ?1",
+        )?;
+        let queried = statement.query_row([id], |row| {
+            Ok(SymbolScope {
+                package_name: row.get(0)?,
+                manifest_path: row.get(1)?,
+                target_name: row.get(2)?,
+                target_kind: row.get(3)?,
+                root_file: row.get(4)?,
+                module_path: row.get(5)?,
+                file_lang: row.get(6)?,
+            })
+        });
+        #[cfg(not(test))]
+        let queried = queried.optional().map_err(StoreError::from);
+        #[cfg(test)]
+        let queried = crate::fault::tick(queried.optional());
+        queried
     }
 
     /// True when the `modules` table carries a row for `file_id` —

@@ -30,7 +30,7 @@ mod rows;
 mod schema;
 mod scoring;
 
-pub use crate::impact::{SymbolCallRef, SymbolFacts, SymbolSpan};
+pub use crate::impact::{SymbolCallRef, SymbolFacts, SymbolScope, SymbolSpan};
 
 use std::path::Path;
 

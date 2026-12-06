@@ -1022,6 +1022,11 @@ fn workspace_private_round_trips_in_symbol_facts() {
         .expect("alpha symbol");
     let facts = store.symbol_facts(alpha.id).expect("facts").expect("row");
     assert_eq!(facts.package_workspace_private, Some(true));
+    let scope = store.symbol_scope(alpha.id).expect("scope").expect("row");
+    assert_eq!(scope.package_name.as_deref(), Some("sample"));
+    assert_eq!(scope.manifest_path.as_deref(), Some("Cargo.toml"));
+    assert_eq!(scope.target_kind.as_deref(), Some("lib"));
+    assert_eq!(scope.target_name.as_deref(), Some("sample"));
     let all = store.symbol_facts_all().expect("all");
     assert_eq!(all[0].package_workspace_private, Some(true));
 }

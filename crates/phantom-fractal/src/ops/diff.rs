@@ -28,8 +28,12 @@ use super::{Failure, Reply, canonical_repo, fresh};
 const STAGED: &str = "staged and unstaged diffs need the git index, which this build does not read";
 
 /// The one message for a tree that is not the top of a git work tree.
-const NOT_GIT: &str =
+pub(crate) const NOT_GIT: &str =
     "impact --diff needs a git root: the indexed tree is not the top of a git work tree";
+
+/// The same refusal for `order --diff` (SPEC-w19 G2 security nit 3).
+pub(crate) const NOT_GIT_ORDER: &str =
+    "order --diff needs a git root: the indexed tree is not the top of a git work tree";
 
 /// The one message for a history that could not be read; the error's own
 /// text may hold a path.
@@ -66,7 +70,7 @@ pub(crate) struct DiffResult {
 
 /// The commit the work tree was compared with.
 #[derive(Clone, Serialize)]
-struct BaseOut {
+pub(crate) struct BaseOut {
     /// `head`, or `ref` for `--against`.
     kind: &'static str,
     /// The name `--against` gave, or null for HEAD.
@@ -77,12 +81,12 @@ struct BaseOut {
 
 /// One changed symbol, and whether the index holds its key.
 #[derive(Clone, Serialize)]
-struct ChangedOut {
-    path: String,
-    key: String,
-    name: String,
-    change: &'static str,
-    in_index: bool,
+pub(crate) struct ChangedOut {
+    pub(crate) path: String,
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) change: &'static str,
+    pub(crate) in_index: bool,
 }
 
 /// A changed file with no changed symbol: not `.rs`, or a `.rs` change
@@ -167,7 +171,7 @@ pub(crate) fn impact_diff_with(
     Ok(Reply::with_meta(result, meta))
 }
 
-fn open_diff_context(
+pub(crate) fn open_diff_context(
     request: &DiffRequest,
 ) -> Result<(phantom_fractal_store::Store, super::lookup::Names, PathBuf), Failure> {
     check_diff_request(request)?;
@@ -176,14 +180,41 @@ fn open_diff_context(
     Ok((store, names, root))
 }
 
-fn compute_diff_impact(
+/// Shared diff walk for `impact --diff` and `order --diff`.
+pub(crate) struct DiffWalk {
+    pub changes: phantom_fractal_extract::Diff,
+    pub changed: Vec<ChangedOut>,
+    pub answer: phantom_fractal_analyze::ManyImpact,
+    pub meta: phantom_fractal_proto::Meta,
+}
+
+pub(crate) fn diff_walk(
     store: &phantom_fractal_store::Store,
-    names: &super::lookup::Names,
     root: &std::path::Path,
     request: &DiffRequest,
     registry: &Registry<'_>,
-) -> Result<(DiffResult, phantom_fractal_proto::Meta), Failure> {
-    let changes = compute_diff(root, request.against.as_deref(), registry)?;
+) -> Result<DiffWalk, Failure> {
+    diff_walk_with(root, request, registry, store, NOT_GIT)
+}
+
+/// Like [`diff_walk`], but uses the `order --diff` not-git message.
+pub(crate) fn diff_walk_order(
+    store: &phantom_fractal_store::Store,
+    root: &std::path::Path,
+    request: &DiffRequest,
+    registry: &Registry<'_>,
+) -> Result<DiffWalk, Failure> {
+    diff_walk_with(root, request, registry, store, NOT_GIT_ORDER)
+}
+
+fn diff_walk_with(
+    root: &std::path::Path,
+    request: &DiffRequest,
+    registry: &Registry<'_>,
+    store: &phantom_fractal_store::Store,
+    not_git: &'static str,
+) -> Result<DiffWalk, Failure> {
+    let changes = compute_diff(root, request.against.as_deref(), registry, not_git)?;
     let (changed, sources) = map_changed_symbols(store, &changes.changed)?;
     let meta = fresh::meta(root, store)?;
     let state = build_diff_state(
@@ -195,10 +226,40 @@ fn compute_diff_impact(
         registry,
     );
     let answer = impact_many(store, &sources, &request.options, &state)?;
-    Ok((
-        assemble_diff_result(request, changes, changed, answer, names),
+    Ok(DiffWalk {
+        changes,
+        changed,
+        answer,
         meta,
+    })
+}
+
+fn compute_diff_impact(
+    store: &phantom_fractal_store::Store,
+    names: &super::lookup::Names,
+    root: &std::path::Path,
+    request: &DiffRequest,
+    registry: &Registry<'_>,
+) -> Result<(DiffResult, phantom_fractal_proto::Meta), Failure> {
+    let walked = diff_walk(store, root, request, registry)?;
+    Ok((
+        assemble_diff_result(
+            request,
+            walked.changes,
+            walked.changed,
+            walked.answer,
+            names,
+        ),
+        walked.meta,
     ))
+}
+
+pub(crate) fn diff_base(against: &Option<String>, oid: String) -> BaseOut {
+    BaseOut {
+        kind: if against.is_some() { "ref" } else { "head" },
+        name: against.clone(),
+        oid,
+    }
 }
 
 fn check_diff_request(request: &DiffRequest) -> Result<(), Failure> {
@@ -215,6 +276,7 @@ fn compute_diff(
     root: &std::path::Path,
     against: Option<&str>,
     registry: &Registry<'_>,
+    not_git: &'static str,
 ) -> Result<phantom_fractal_extract::Diff, Failure> {
     let base = match against {
         None => Base::Head,
@@ -222,7 +284,7 @@ fn compute_diff(
     };
     diff_with(root, &base, registry)
         .map_err(diff_failure)?
-        .ok_or_else(|| Failure::new(ErrorKind::Usage, NOT_GIT))
+        .ok_or_else(|| Failure::new(ErrorKind::Usage, not_git))
 }
 
 fn map_changed_symbols(

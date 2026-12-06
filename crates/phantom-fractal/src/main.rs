@@ -47,8 +47,8 @@ use serde::Serialize;
 
 use crate::ops::{
     CallsRequest, CochangeRequest, CountRequest, DiffRequest, DoctorRequest, Failure, FindRequest,
-    GraphKind, GraphRequest, ImpactRequest, IndexRequest, MapRequest, PathRequest, RankKind,
-    RankRequest, Reply, ShowRequest, StatusRequest, Target, VersionRequest,
+    GraphKind, GraphRequest, ImpactRequest, IndexRequest, MapRequest, OrderRequest, PathRequest,
+    RankKind, RankRequest, Reply, ShowRequest, StatusRequest, Target, VersionRequest,
 };
 
 /// Canon exit 1: usage or internal error.
@@ -177,6 +177,38 @@ enum Command {
         /// Most estimated tokens the reply may cost, 1 to 100000. List
         /// entries are dropped in a fixed order to fit, and `data.tokens`
         /// says how many.
+        #[arg(long, value_parser = max_tokens_range())]
+        max_tokens: Option<u64>,
+    },
+    /// Deterministic advisory ordering for the work-tree diff (TOPS seam 1).
+    Order {
+        /// Walk ordering from the work-tree diff against HEAD, or `--against`.
+        #[arg(long)]
+        diff: bool,
+        /// The work tree against a branch, a tag, or a commit id of at least
+        /// 7 hex digits.
+        #[arg(long, value_name = "REF")]
+        against: Option<String>,
+        /// Return ordered lists even when the index is stale or the diff is
+        /// incomplete.
+        #[arg(long)]
+        allow_stale: bool,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Deepest level reported, 1 to 5.
+        #[arg(long, default_value_t = ImpactOptions::default().max_depth,
+              value_parser = clap::value_parser!(u8).range(1..=i64::from(ImpactOptions::MAX_DEPTH)))]
+        depth: u8,
+        /// Lowest path confidence reported, above 0 and at most 1.
+        #[arg(long, default_value_t = ImpactOptions::default().min_confidence,
+              value_parser = min_confidence)]
+        min_confidence: f64,
+        /// Most tests listed, 1 to 1000, default 200. Above 1000 is used as
+        /// 1000 and `meta.limit` says so.
+        #[arg(long, value_parser = order_limit_range())]
+        limit: Option<u64>,
+        /// Most estimated tokens the reply may cost, 1 to 100000.
         #[arg(long, value_parser = max_tokens_range())]
         max_tokens: Option<u64>,
     },
@@ -393,6 +425,7 @@ impl Command {
             | Self::Callers { repo, .. }
             | Self::Callees { repo, .. }
             | Self::Impact { repo, .. }
+            | Self::Order { repo, .. }
             | Self::Show { repo, .. }
             | Self::Rank { repo, .. }
             | Self::Cochange { repo, .. }
@@ -407,6 +440,49 @@ impl Command {
             | Self::Version
             | Self::Mcp { .. } => None,
         }
+    }
+}
+
+struct ImpactCommand {
+    symbol: Option<String>,
+    diff: bool,
+    against: Option<String>,
+    staged: bool,
+    unstaged: bool,
+    repo: PathBuf,
+    depth: u8,
+    min_confidence: f64,
+    no_tests: bool,
+    summary: bool,
+    limit: Option<u64>,
+    max_tokens: Option<u64>,
+}
+
+fn impact_command(args: ImpactCommand) -> ExitCode {
+    let options = ImpactOptions {
+        max_depth: args.depth,
+        min_confidence: args.min_confidence,
+        include_tests: !args.no_tests,
+    };
+    if args.staged || args.unstaged {
+        emit::<()>(Err(ops::diff::staged_refusal()))
+    } else if args.diff {
+        emit(ops::impact_diff(&DiffRequest {
+            against: args.against,
+            repo: args.repo,
+            options,
+            summary: args.summary,
+            max_tokens: args.max_tokens,
+        }))
+    } else {
+        emit(ops::impact(&ImpactRequest {
+            symbol: args.symbol.unwrap_or_default(),
+            repo: args.repo,
+            options,
+            summary: args.summary,
+            limit: args.limit,
+            max_tokens: args.max_tokens,
+        }))
     }
 }
 
@@ -490,34 +566,44 @@ fn main() -> ExitCode {
             summary,
             limit,
             max_tokens,
-        } => {
-            let options = ImpactOptions {
-                max_depth: depth,
-                min_confidence,
-                include_tests: !no_tests,
-            };
-            if staged || unstaged {
-                emit::<()>(Err(ops::diff::staged_refusal()))
-            } else if diff {
-                emit(ops::impact_diff(&DiffRequest {
-                    against,
-                    repo,
-                    options,
-                    summary,
-                    max_tokens,
-                }))
-            } else {
-                // clap admits exactly one of SYMBOL and --diff.
-                emit(ops::impact(&ImpactRequest {
-                    symbol: symbol.unwrap_or_default(),
-                    repo,
-                    options,
-                    summary,
-                    limit,
-                    max_tokens,
-                }))
-            }
-        }
+        } => impact_command(ImpactCommand {
+            symbol,
+            diff,
+            against,
+            staged,
+            unstaged,
+            repo,
+            depth,
+            min_confidence,
+            no_tests,
+            summary,
+            limit,
+            max_tokens,
+        }),
+        Command::Order {
+            diff,
+            against,
+            allow_stale,
+            repo,
+            depth,
+            min_confidence,
+            limit,
+            max_tokens,
+        } => emit_order(ops::dispatch_order(
+            diff,
+            OrderRequest {
+                against,
+                repo,
+                options: ImpactOptions {
+                    max_depth: depth,
+                    min_confidence,
+                    include_tests: true,
+                },
+                allow_stale,
+                limit,
+                max_tokens,
+            },
+        )),
         Command::Show {
             symbol,
             id,
@@ -635,6 +721,10 @@ fn main() -> ExitCode {
 
 /// `--limit`: an integer of at least 1. The operation cuts one above the
 /// cap to the cap.
+fn order_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
+    clap::value_parser!(u64).range(ops::order::ORDER_LIMIT_MIN..)
+}
+
 fn limit_range() -> clap::builder::RangedU64ValueParser<u64> {
     clap::value_parser!(u64).range(ops::limit::LIMIT_MIN..)
 }
@@ -670,6 +760,22 @@ fn min_confidence(text: &str) -> Result<f64, String> {
     } else {
         Err(format!("{text} is not above 0 and at most 1"))
     }
+}
+
+/// `order --diff` with a fail-closed exit when lists are withheld.
+fn emit_order(outcome: ops::order::OrderEmitted) -> ExitCode {
+    let exit = outcome.exit;
+    let (json, code) = ops::envelope(outcome.reply);
+    let Ok(json) = json else {
+        return ExitCode::from(EXIT_ERROR);
+    };
+    if writeln!(std::io::stdout().lock(), "{json}").is_err() {
+        return ExitCode::from(EXIT_ERROR);
+    }
+    if exit != 0 {
+        return ExitCode::from(exit);
+    }
+    ExitCode::from(u8::try_from(code).unwrap_or(EXIT_ERROR))
 }
 
 /// Prints the envelope for `result` and exits with its kind's code.
