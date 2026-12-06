@@ -18,6 +18,30 @@ pub(crate) fn end_line(node: Node<'_>) -> u32 {
     node.end_position().row as u32 + 1
 }
 
+/// The callable a binding's value holds: an arrow, a function expression or
+/// a generator, seen through parentheses and `as`, `satisfies` and `<T>`
+/// type wrappers. Anything else is not callable.
+pub(crate) fn callable_value_node(node: Node<'_>) -> Option<Node<'_>> {
+    match node.kind() {
+        "arrow_function" | "function_expression" | "generator_function" => Some(node),
+        "parenthesized_expression"
+        | "as_expression"
+        | "satisfies_expression"
+        | "type_assertion" => wrapped_expression(node).and_then(callable_value_node),
+        _ => None,
+    }
+}
+
+/// The expression a wrapper holds. `<T>expr` puts the type first, so the
+/// expression is its last named child; the other wrappers put it first.
+fn wrapped_expression(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind() == "type_assertion" {
+        let last = node.named_child_count().checked_sub(1)?;
+        return node.named_child(last as _);
+    }
+    node.named_child(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

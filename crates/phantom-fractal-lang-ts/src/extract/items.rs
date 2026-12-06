@@ -1,7 +1,7 @@
 use phantom_fractal_lang::{Extract, Item, ItemKind, Method, ModDecl, Visibility};
 use tree_sitter::Node;
 
-use super::detail::{end_line, node_text, start_line};
+use super::detail::{callable_value_node, end_line, node_text, start_line};
 
 type DeclStack<'t> = Vec<(Node<'t>, String)>;
 
@@ -266,13 +266,6 @@ fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: 
 
 fn is_identifier_binding(node: Node<'_>) -> bool {
     node.kind() == "identifier"
-}
-
-fn callable_value_node(node: Node<'_>) -> Option<Node<'_>> {
-    match node.kind() {
-        "arrow_function" | "function_expression" | "generator_function" => Some(node),
-        _ => None,
-    }
 }
 
 fn field_identifier_name(member: Node<'_>, src: &[u8]) -> Option<String> {
@@ -802,5 +795,127 @@ mod tests {
                 .iter()
                 .any(|i| i.kind == ItemKind::Interface && i.name == "Row")
         );
+    }
+
+    fn items_of(src: &str) -> Vec<(ItemKind, String, u32)> {
+        let out = TsLanguage::new().extract_path("a.ts", src).unwrap();
+        out.items
+            .iter()
+            .map(|i| (i.kind, i.name.clone(), i.start_line))
+            .collect()
+    }
+
+    fn has_item(items: &[(ItemKind, String, u32)], kind: ItemKind, name: &str, line: u32) -> bool {
+        items
+            .iter()
+            .any(|(k, n, l)| *k == kind && n == name && *l == line)
+    }
+
+    #[test]
+    fn const_arrow_is_function_at_its_line() {
+        let src = "import x from './x';\n\nexport const mergeHeaders = (a: string) => {\n  return a;\n};\n";
+        let items = items_of(src);
+        assert!(
+            has_item(&items, ItemKind::Function, "mergeHeaders", 3),
+            "{items:?}"
+        );
+        assert!(!items.iter().any(|(_, n, _)| n == "default"), "{items:?}");
+    }
+
+    #[test]
+    fn typed_async_const_arrow_is_function() {
+        let src = "type FnType = (a: string, b: string) => Promise<boolean>;\n\
+                   export const timingSafeEqual: FnType = async (\n  a,\n  b,\n) => a === b;\n";
+        let items = items_of(src);
+        assert!(
+            has_item(&items, ItemKind::Function, "timingSafeEqual", 2),
+            "{items:?}"
+        );
+    }
+
+    #[test]
+    fn const_literal_is_var_at_its_line() {
+        let items = items_of("\nexport const SUBSCRIPTION_ID = \"abc\";\n");
+        assert!(
+            has_item(&items, ItemKind::Var, "SUBSCRIPTION_ID", 2),
+            "{items:?}"
+        );
+    }
+
+    #[test]
+    fn destructuring_declarations_emit_no_item() {
+        let items = items_of("const { a, b } = obj;\nlet [c, d] = pair;\nvar { e } = obj;\n");
+        assert!(items.is_empty(), "{items:?}");
+    }
+
+    #[test]
+    fn every_declarator_of_one_declaration_is_an_item() {
+        let items = items_of("const a = () => 1, b = 2;\nvar c = function () {}, d;\nlet e = 3;\n");
+        assert!(has_item(&items, ItemKind::Function, "a", 1), "{items:?}");
+        assert!(has_item(&items, ItemKind::Var, "b", 1), "{items:?}");
+        assert!(has_item(&items, ItemKind::Function, "c", 2), "{items:?}");
+        assert!(has_item(&items, ItemKind::Var, "e", 3), "{items:?}");
+        assert!(
+            !items.iter().any(|(_, n, _)| n == "d"),
+            "no value, no item: {items:?}"
+        );
+    }
+
+    #[test]
+    fn wrapped_arrows_are_functions() {
+        let src = "export const f = ((x: number) => x) as Fn;\n\
+                   export const g = ((x: number) => x) satisfies Fn;\n\
+                   export const h = <Fn>((x: number) => x);\n\
+                   export const k = (function* () {}) as Gen;\n\
+                   export const n = (1) as number;\n";
+        let items = items_of(src);
+        assert!(has_item(&items, ItemKind::Function, "f", 1), "{items:?}");
+        assert!(has_item(&items, ItemKind::Function, "g", 2), "{items:?}");
+        assert!(has_item(&items, ItemKind::Function, "h", 3), "{items:?}");
+        assert!(has_item(&items, ItemKind::Function, "k", 4), "{items:?}");
+        assert!(has_item(&items, ItemKind::Var, "n", 5), "{items:?}");
+    }
+
+    #[test]
+    fn wrapped_class_field_arrow_is_method() {
+        let out = TsLanguage::new()
+            .extract_path("a.ts", "class Box { run = ((x: number) => x) as Fn; }")
+            .unwrap();
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.owner == "Box" && m.name == "run"),
+            "{:?}",
+            out.methods
+        );
+    }
+
+    #[test]
+    fn interface_member_and_const_arrow_of_one_name_both_extract() {
+        let src = "export interface RetryMarker {\n  isRetryMarker: true;\n}\n\n\
+                   export const isRetryMarker = (v: unknown): v is RetryMarker => v !== null;\n";
+        let out = TsLanguage::new().extract_path("a.ts", src).unwrap();
+        let items: Vec<_> = out
+            .items
+            .iter()
+            .map(|i| (i.kind, i.name.clone(), i.start_line))
+            .collect();
+        assert!(
+            has_item(&items, ItemKind::Interface, "RetryMarker", 1),
+            "{items:?}"
+        );
+        assert!(
+            has_item(&items, ItemKind::Function, "isRetryMarker", 5),
+            "{items:?}"
+        );
+        assert_eq!(
+            items
+                .iter()
+                .filter(|(_, n, _)| n == "isRetryMarker")
+                .count(),
+            1,
+            "{items:?}"
+        );
+        assert!(out.methods.is_empty(), "a plain property is no method");
     }
 }

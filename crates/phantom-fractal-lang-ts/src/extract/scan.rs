@@ -3,7 +3,7 @@
 use phantom_fractal_lang::{Caller, Extract, Import, RefKind, Reference, Visibility};
 use tree_sitter::Node;
 
-use super::detail::{node_text, start_col, start_line};
+use super::detail::{callable_value_node, node_text, start_col, start_line};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScanLimits {
@@ -74,13 +74,6 @@ fn decl_name(node: Node<'_>, src: &[u8]) -> Option<String> {
 
 fn is_identifier_binding(node: Node<'_>) -> bool {
     node.kind() == "identifier"
-}
-
-fn callable_value_node(node: Node<'_>) -> Option<Node<'_>> {
-    match node.kind() {
-        "arrow_function" | "function_expression" | "generator_function" => Some(node),
-        _ => None,
-    }
 }
 
 fn field_identifier_name(member: Node<'_>, src: &[u8]) -> Option<String> {
@@ -1094,6 +1087,36 @@ mod tests {
     #[test]
     fn w19_generator_places_mark() {
         mark_caller("function* gen() { mark(); }", "gen", None);
+    }
+
+    #[test]
+    fn wrapped_const_arrows_place_mark_on_the_binding() {
+        for src in [
+            "export const f = (() => mark()) as Fn;",
+            "export const f = (() => { mark(); }) satisfies Fn;",
+            "export const f = <Fn>(() => mark());",
+            "export const f = ((() => mark()));",
+        ] {
+            let from = mark_caller(src, "f", None);
+            assert_eq!(from.start_line, 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn typed_async_const_arrow_places_mark_at_callable_line() {
+        let src = "export const timingSafeEqual: Fn = async (\n  a,\n) => {\n  mark();\n};";
+        let from = mark_caller(src, "timingSafeEqual", None);
+        assert_eq!(from.start_line, 1);
+    }
+
+    #[test]
+    fn wrapped_non_callable_value_leaves_mark_unplaced() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export const n = (mark()) as number;")
+            .unwrap();
+        let call = out.refs.iter().find(|r| r.text == "mark").unwrap();
+        assert!(call.from.is_none(), "{:?}", call.from);
     }
 
     #[test]
