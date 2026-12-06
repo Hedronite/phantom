@@ -1,0 +1,1 @@
+{"ok":true,"data":{"kind":"imports","source_skipped":0,"build_excluded":null,"absence_not_proved":false,"imports":[{"id":1,"path":"src/lib.rs","line":6,"text":"std::collections::HashMap","glob":false,"visibility":"private","scope":""}]},"meta":{"stale":false,"head":null,"index_head":null,"rank_epoch":1},"error":null,"schema":1}

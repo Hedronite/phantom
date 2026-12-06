@@ -14,13 +14,15 @@ Phantom is built and tested on macOS and on Linux, x86_64 and aarch64.
 
 The `phantom-fractal` package builds two binaries from one `main.rs`: `phantom-fractal` and `fract`. Scripts should call `phantom-fractal`, since another program named `fract` may come first on `PATH`.
 
-They have sixteen commands:
+They have seventeen commands:
 
 - `index PATH` walks the Rust, Go, and TypeScript files under PATH, extracts their items, imports (`use` paths in Rust, ES imports in TypeScript), and calls, and stores them in a SQLite database in the Phantom data directory. It then builds each package's module tree and resolves calls to edges, as [Calls](#calls) describes, adds `import` and `impl` edges, and stores the rank of the graph, as [Rank](#rank) describes. On a git root it also reads the history and stores which files change together, as [Co-change](#co-change) describes. PATH itself is only read. It holds the database's writer lock while it runs, as [Freshness](#freshness) describes. A second run over an unchanged tree and an unmoved HEAD writes nothing.
 - `find NAME` returns the indexed symbols named exactly NAME as `hits`, each with its kind, visibility, path, and line, ordered by path and then line. Methods are included: a function, struct, enum, trait or module hit gives its bare name, and a method hit gives its qualified name, such as `crate::meta::Meta::page`, since the bare name does not say whose method it is. It returns at most 100; `truncated` is true when more matched. A name that was not indexed returns no hits.
 - `callers SYMBOL` returns the resolved calls to SYMBOL.
 - `callees SYMBOL` returns the resolved calls SYMBOL makes, and `unresolved_calls`: how many calls, method calls, and macros inside SYMBOL have no edge.
 - `impact SYMBOL` walks the calls into SYMBOL backwards and says what a change to it reaches, as [Impact](#impact) describes. `impact --diff` does the same from every symbol the work tree changed against HEAD or a named commit, as [Diff impact](#diff-impact) describes.
+- `order --diff` lists advisory test and package ordering for the work-tree diff (TOPS seam 1), as [Order](#order) describes.
+- `facts` returns SQL-capped structural facts for TOPS seam 1b, as [Facts](#facts) describes.
 - `show SYMBOL` or `show --id KEY` gives one symbol's detail, members, and a capped look at its callers and callees, and its source lines only when asked, as [Show](#show) describes.
 - `rank` lists the best-ranked symbols or files of the index, as [Rank](#rank) describes.
 - `map --budget N` packs a ranked map of the repo into N estimated tokens, as [Map](#map) describes.
@@ -33,7 +35,7 @@ They have sixteen commands:
 - `mcp` serves the same operations to an MCP client over stdin and stdout, for the trees it is started with, as [MCP](#mcp) describes.
 - `version` prints the binary's name, version, and commit, as [Version](#version) describes. It needs no index.
 
-Run `find`, `callers`, `callees`, `impact`, `show`, `rank`, `map`, `cochange`, `status`, `path`, and `watch` from the directory you indexed, or pass `--repo PATH`, or `--repo KEY` with a key `repos` lists. `find`, `callers`, `callees`, `impact`, `show`, `rank`, `cochange`, and `path` also take `--max-tokens N`, which fits the reply into N estimated tokens, as [Budgets](#budgets) describes.
+Run `find`, `callers`, `callees`, `impact`, `order`, `facts`, `show`, `rank`, `map`, `cochange`, `status`, `path`, and `watch` from the directory you indexed, or pass `--repo PATH`, or `--repo KEY` with a key `repos` lists. `find`, `callers`, `callees`, `impact`, `facts`, `show`, `rank`, `cochange`, and `path` also take `--max-tokens N`, which fits the reply into N estimated tokens, as [Budgets](#budgets) describes.
 
 Each command but `mcp` prints one JSON envelope: `{"ok": …, "data": …, "meta": …, "error": …, "schema": 1}`. `meta` is on every success of a command that reads an index, `index` included, and says whether that index is stale, as [Freshness](#freshness) describes; a failure and `version` have none. An error exits with its canon code, for example 2 when the tree has no index yet, 3 when PATH does not exist, and 4 when another writer holds the index. Every command also accepts `--json`, before or after the command name. It changes nothing, since the output is always the envelope.
 
@@ -992,6 +994,34 @@ The edit is made in a copy of the tree under a temp directory, never in the tree
 
 The server was available in every run with Phantom, and the agents called it in 7 of those 24. Getting agents to use it well is the next work.
 
+## Order
+
+`order --diff [--against REF] [--allow-stale] [--depth N] [--min-confidence X] [--limit N] [--max-tokens N] [--repo PATH]` is TOPS seam 1. It walks the same changed symbols as `impact --diff`, but returns advisory ordering for tests and packages instead of impact hits.
+
+On a stale index, a manifest-only change, or unindexed changes, the default path exits non-zero and omits ordered lists. With `--allow-stale`, the payload is returned and reasons are preserved. Every success carries `advisory_only: true`, `tests_are: "lower_bound"`, and `mutants: "not_selected"`.
+
+`--limit` is `1` to `1000`, default `200`. Above `1000` is used as `1000` and `meta.limit` records `{asked, used}`.
+
+## Facts
+
+`facts [--kind summary|items|imports|calls|import-edges] [--lang rust|go|ts] [--path PREFIX] [--visibility VIS]... [--limit N] [--max-tokens N] [--repo PATH]` is TOPS seam 1b on schema 6.
+
+Every success carries `source_skipped` and `build_excluded`. `items` and `imports` set `absence_not_proved: true` when `source_skipped` is missing or greater than zero, or when `build_excluded` is greater than zero. `calls` and `import-edges` always set `absence_not_proved: true` and never emit `caller_count`. A call edge with `src_id: 0` is labeled `src_unplaced: true` (the caller was not placed).
+
+Syntax-exact imports read `refs.kind = 'use'`, not `'import'`. Default or unstored columns are omitted: no `is_entry`, `parse_status`, or `generated`. TypeScript items use `text_prefix` (240 characters) and omit `visibility`, `doc_summary`, and `is_test`; `--visibility` with `--lang ts` is a usage error.
+
+Rows are fetched in SQL with `ORDER BY` then `LIMIT` (default `200`, at most `1000`, fetch one extra row to detect truncation). `truncated: true` when the SQL cap or `--max-tokens` sheds rows. There is no `OFFSET`.
+
+| `--kind` | Rows from | SQL order |
+|---|---|---|
+| `summary` | counts | n/a |
+| `items` | `symbols` where `kind <> method` | `path`, `start_line`, `id` |
+| `imports` | `refs` where `kind = use` | `path`, `line`, `id` |
+| `calls` | `edges` where `kind = call` | `path`, `line`, `id` |
+| `import-edges` | `edges` where `kind = import` | `path`, `src_kind`, `src_id`, `dst_kind`, `dst_id`, `id` |
+
+`--path PREFIX` matches `PREFIX` or `PREFIX/...` only (`src` does not match `src-evil`). Absolute paths and `..` are refused.
+
 ## Other
 
-`--version` prints `phantom-fractal 0.1.0`. `--help` lists the sixteen commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.
+`--version` prints `phantom-fractal 0.1.0`. `--help` lists the seventeen commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.

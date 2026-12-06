@@ -46,9 +46,10 @@ use phantom_fractal_git::Window;
 use serde::Serialize;
 
 use crate::ops::{
-    CallsRequest, CochangeRequest, CountRequest, DiffRequest, DoctorRequest, Failure, FindRequest,
-    GraphKind, GraphRequest, ImpactRequest, IndexRequest, MapRequest, OrderRequest, PathRequest,
-    RankKind, RankRequest, Reply, ShowRequest, StatusRequest, Target, VersionRequest,
+    CallsRequest, CochangeRequest, CountRequest, DiffRequest, DoctorRequest, FactsRequest, Failure,
+    FindRequest, GraphKind, GraphRequest, ImpactRequest, IndexRequest, MapRequest, OrderRequest,
+    PathRequest, RankKind, RankRequest, Reply, ShowRequest, StatusRequest, Target, VersionRequest,
+    dispatch_facts, parse_facts_kind,
 };
 
 /// Canon exit 1: usage or internal error.
@@ -177,6 +178,31 @@ enum Command {
         /// Most estimated tokens the reply may cost, 1 to 100000. List
         /// entries are dropped in a fixed order to fit, and `data.tokens`
         /// says how many.
+        #[arg(long, value_parser = max_tokens_range())]
+        max_tokens: Option<u64>,
+    },
+
+    /// SQL-capped structural facts for TOPS (seam 1b).
+    Facts {
+        /// What to return: summary counts or one row stream.
+        #[arg(long, default_value = "summary")]
+        kind: String,
+        /// Limit to one language: rust, go, or ts.
+        #[arg(long)]
+        lang: Option<String>,
+        /// Relative path prefix (boundary-safe; no absolute paths or ..).
+        #[arg(long, value_name = "PREFIX")]
+        path: Option<String>,
+        /// Filter by visibility (Rust and Go only).
+        #[arg(long = "visibility", value_name = "VIS")]
+        visibility: Vec<String>,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Most rows listed, 1 to 1000, default 200. Above 1000 is used as 1000.
+        #[arg(long, value_parser = facts_limit_range())]
+        limit: Option<u64>,
+        /// Most estimated tokens the reply may cost, 1 to 100000.
         #[arg(long, value_parser = max_tokens_range())]
         max_tokens: Option<u64>,
     },
@@ -425,6 +451,7 @@ impl Command {
             | Self::Callers { repo, .. }
             | Self::Callees { repo, .. }
             | Self::Impact { repo, .. }
+            | Self::Facts { repo, .. }
             | Self::Order { repo, .. }
             | Self::Show { repo, .. }
             | Self::Rank { repo, .. }
@@ -580,6 +607,18 @@ fn main() -> ExitCode {
             limit,
             max_tokens,
         }),
+
+        Command::Facts {
+            kind,
+            lang,
+            path,
+            visibility,
+            repo,
+            limit,
+            max_tokens,
+        } => emit(dispatch_facts_command(
+            kind, lang, path, visibility, repo, limit, max_tokens,
+        )),
         Command::Order {
             diff,
             against,
@@ -719,8 +758,30 @@ fn main() -> ExitCode {
     }
 }
 
-/// `--limit`: an integer of at least 1. The operation cuts one above the
-/// cap to the cap.
+fn facts_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
+    clap::value_parser!(u64).range(ops::facts::FACTS_LIMIT_MIN..)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_facts_command(
+    kind: String,
+    lang: Option<String>,
+    path: Option<String>,
+    visibility: Vec<String>,
+    repo: PathBuf,
+    limit: Option<u64>,
+    max_tokens: Option<u64>,
+) -> Result<Reply<ops::facts::FactsResult>, Failure> {
+    dispatch_facts(FactsRequest {
+        kind: parse_facts_kind(&kind)?,
+        lang,
+        path_prefix: path,
+        visibility,
+        repo,
+        limit,
+        max_tokens,
+    })
+}
 fn order_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
     clap::value_parser!(u64).range(ops::order::ORDER_LIMIT_MIN..)
 }

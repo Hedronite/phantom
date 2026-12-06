@@ -1,0 +1,1 @@
+{"ok":true,"data":{"kind":"items","source_skipped":0,"build_excluded":null,"absence_not_proved":false,"items":[{"id":1,"kind":"function","name":"helper","path":"src/lib.rs","line":4,"visibility":"pub","signature":"pub fn helper()","doc_summary":"Summary line."}]},"meta":{"stale":false,"head":null,"index_head":null,"rank_epoch":1},"error":null,"schema":1}

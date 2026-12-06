@@ -1,0 +1,4 @@
+[package]
+name = "w19-facts-rust"
+version = "0.1.0"
+edition = "2021"

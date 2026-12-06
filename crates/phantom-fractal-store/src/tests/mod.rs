@@ -16,6 +16,7 @@ mod defects;
 mod detail;
 mod dirs;
 mod dump;
+mod facts;
 mod faults;
 mod find;
 mod graph;
