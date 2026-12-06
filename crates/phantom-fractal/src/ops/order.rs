@@ -197,18 +197,39 @@ struct OrderGate {
     exit: u8,
 }
 
+fn order_nonsymbol_changed(walked: &DiffWalk) -> bool {
+    !walked.changes.files_only.is_empty()
+}
+
+fn order_graph_exact(walked: &DiffWalk, nonsymbol: bool) -> bool {
+    walked.answer.exact && !nonsymbol
+}
+
+fn order_index_current(walked: &DiffWalk) -> bool {
+    !walked.meta.stale && !walked.changes.manifest_changed
+}
+
+fn order_fresh(graph_exact: bool, index_current: bool) -> bool {
+    graph_exact && index_current
+}
+
+fn order_gate_exit(allow_stale: bool, fresh: bool) -> u8 {
+    if allow_stale || fresh {
+        0
+    } else {
+        EXIT_NOT_FRESH
+    }
+}
+
 fn order_gate(walked: &DiffWalk, allow_stale: bool) -> OrderGate {
-    let nonsymbol = !walked.changes.files_only.is_empty();
-    let graph_exact = walked.answer.exact && !nonsymbol;
-    let fresh = graph_exact && !walked.meta.stale && !walked.changes.manifest_changed;
+    let nonsymbol = order_nonsymbol_changed(walked);
+    let graph_exact = order_graph_exact(walked, nonsymbol);
+    let index_current = order_index_current(walked);
+    let fresh = order_fresh(graph_exact, index_current);
     OrderGate {
-        exact: graph_exact && !walked.meta.stale && !walked.changes.manifest_changed,
+        exact: fresh,
         block_lists: !allow_stale && !fresh,
-        exit: if allow_stale || fresh {
-            0
-        } else {
-            EXIT_NOT_FRESH
-        },
+        exit: order_gate_exit(allow_stale, fresh),
     }
 }
 
