@@ -200,6 +200,67 @@ fn s1b_path_rejects_absolute_and_dotdot() {
 }
 
 #[test]
+fn s1b_max_tokens_sheds_items() {
+    let data = TempDir::new("facts-tokens-data");
+    let tree = Plain::fixture("graph", "facts-tokens-tree");
+    index_dir(&tree.root, &data);
+    for kind_args in [
+        &[
+            "facts",
+            "--kind",
+            "items",
+            "--lang",
+            "rust",
+            "--max-tokens",
+            "200",
+        ][..],
+        &[
+            "facts",
+            "--kind",
+            "imports",
+            "--lang",
+            "rust",
+            "--max-tokens",
+            "200",
+        ][..],
+    ] {
+        let (_, line) = run_dir(&tree.root, &data, kind_args);
+        let value: Value = serde_json::from_str(&line).expect("json");
+        assert_eq!(value["data"]["truncated"], true);
+        assert!(value["data"]["tokens"]["omitted"].as_u64().unwrap_or(0) > 0);
+    }
+}
+
+#[test]
+fn s1b_path_like_percent_does_not_match_evil_prefix() {
+    let data = TempDir::new("facts-like-data");
+    let tree = Plain::fixture("facts/w19-ts", "facts-like-tree");
+    let percent_dir = tree.root.join("src%");
+    fs::create_dir_all(&percent_dir).expect("mkdir percent dir");
+    fs::write(percent_dir.join("ok.ts"), "export function matched() {}\n")
+        .expect("write percent path");
+    index_dir(&tree.root, &data);
+    let (_, line) = run_dir(
+        &tree.root,
+        &data,
+        &["facts", "--kind", "items", "--lang", "ts", "--path", "src%"],
+    );
+    assert!(!line.contains("src-evil"));
+    let value: Value = serde_json::from_str(&line).expect("json");
+    let paths: Vec<_> = value["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert!(
+        paths
+            .iter()
+            .all(|path| *path == "src%/ok.ts" || path.starts_with("src%/"))
+    );
+}
+
+#[test]
 fn s1b_cap_meta_limit_and_truncated() {
     let data = TempDir::new("facts-cap-data");
     let tree = Plain::fixture("graph", "facts-cap-tree");
@@ -214,6 +275,16 @@ fn s1b_cap_meta_limit_and_truncated() {
     let value: Value = serde_json::from_str(&line).expect("json");
     assert_eq!(value["meta"]["limit"]["asked"], 100_000);
     assert_eq!(value["meta"]["limit"]["used"], 1000);
+    let (_, boundary) = run_dir(
+        &tree.root,
+        &data,
+        &[
+            "facts", "--kind", "items", "--lang", "rust", "--limit", "1001",
+        ],
+    );
+    let boundary_v: Value = serde_json::from_str(&boundary).expect("json");
+    assert_eq!(boundary_v["meta"]["limit"]["asked"], 1001);
+    assert_eq!(boundary_v["meta"]["limit"]["used"], 1000);
     let (_, small) = run_dir(
         &tree.root,
         &data,

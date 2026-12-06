@@ -84,7 +84,34 @@ struct FilterSql {
     params: Vec<rusqlite::types::Value>,
 }
 
+/// Escape `%`, `_`, and `\` for a SQLite `LIKE` pattern with `ESCAPE '\\'`.
+fn escape_sql_like_literal(prefix: &str) -> String {
+    let mut escaped = String::with_capacity(prefix.len() + 4);
+    for ch in prefix.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+fn path_prefix_like_pattern(prefix: &str) -> String {
+    format!("{}/%", escape_sql_like_literal(prefix))
+}
+
 impl FactsFilter {
+    fn push_path_prefix(&self, alias: &str, out: &mut FilterSql) {
+        let Some(prefix) = &self.path_prefix else {
+            return;
+        };
+        out.clause.push_str(&format!(
+            " AND ({alias}.path = ? OR {alias}.path LIKE ? ESCAPE '\\')"
+        ));
+        out.params.push(prefix.clone().into());
+        out.params.push(path_prefix_like_pattern(prefix).into());
+    }
+
     fn for_files(&self, alias: &str) -> FilterSql {
         let mut out = FilterSql {
             clause: String::new(),
@@ -94,12 +121,7 @@ impl FactsFilter {
             out.clause.push_str(&format!(" AND {alias}.lang = ?"));
             out.params.push(lang.clone().into());
         }
-        if let Some(prefix) = &self.path_prefix {
-            out.clause
-                .push_str(&format!(" AND ({alias}.path = ? OR {alias}.path LIKE ?)"));
-            out.params.push(prefix.clone().into());
-            out.params.push(format!("{prefix}/%").into());
-        }
+        self.push_path_prefix(alias, &mut out);
         out
     }
 
@@ -376,4 +398,16 @@ fn page<T>(mut rows: Vec<T>, fetch: u64) -> FactsPage<T> {
         rows.truncate(used as usize);
     }
     FactsPage { rows, truncated }
+}
+
+#[cfg(test)]
+mod like_escape {
+    use super::*;
+
+    #[test]
+    fn like_pattern_escapes_metacharacters() {
+        assert_eq!(escape_sql_like_literal("src%"), "src\\%");
+        assert_eq!(escape_sql_like_literal("a_b"), "a\\_b");
+        assert_eq!(path_prefix_like_pattern("src%"), "src\\%/%");
+    }
 }

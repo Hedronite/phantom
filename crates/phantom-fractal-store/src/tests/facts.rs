@@ -116,3 +116,25 @@ fn imports_visibility_filter() {
         .rows;
     assert_eq!(public_only.len(), 1);
 }
+
+#[test]
+fn path_prefix_does_not_treat_percent_as_like_wildcard() {
+    let db = TempDb::new("facts-like-path");
+    assert_outside_workspace(db.path());
+    let mut store = Store::open(db.path()).expect("open");
+    let rust = language();
+    store
+        .put_source("src%/ok.rs", "pub fn matched() {}\n", 0, &rust)
+        .expect("percent path");
+    store
+        .put_source("src-evil/hidden.rs", "pub fn evil() {}\n", 0, &rust)
+        .expect("evil path");
+    let filter = FactsFilter {
+        path_prefix: Some("src%".to_owned()),
+        ..FactsFilter::default()
+    };
+    let rows = store.facts_items(&filter, 10).expect("items").rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].path, "src%/ok.rs");
+    assert_eq!(rows[0].name, "matched");
+}
