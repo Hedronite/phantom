@@ -147,6 +147,40 @@ fn callable_body_child(parent: Node<'_>, child: Node<'_>) -> bool {
     child.kind() == "class_body"
 }
 
+fn method_definition_caller(
+    parent: Node<'_>,
+    src: &[u8],
+    class_name: Option<&str>,
+) -> Option<Caller> {
+    let name = parent
+        .child_by_field_name("name")
+        .map(|n| node_text(n, src).to_owned())
+        .unwrap_or_else(|| "ctor".to_owned());
+    Some(Caller {
+        name,
+        owner: class_name.map(|s| s.to_owned()),
+        start_line: start_line(parent),
+    })
+}
+
+fn named_function_body_caller(parent: Node<'_>, src: &[u8]) -> Option<Caller> {
+    let name = function_declaration_name(parent, src)?;
+    Some(Caller {
+        name,
+        owner: None,
+        start_line: start_line(parent),
+    })
+}
+
+fn expression_body_caller(parent: Node<'_>, src: &[u8]) -> Option<Caller> {
+    let name = decl_name(parent, src)?;
+    Some(Caller {
+        name,
+        owner: None,
+        start_line: start_line(parent),
+    })
+}
+
 fn caller_for_body(
     parent: Node<'_>,
     child: Node<'_>,
@@ -157,33 +191,11 @@ fn caller_for_body(
         return None;
     }
     match parent.kind() {
-        "method_definition" => {
-            let name = parent
-                .child_by_field_name("name")
-                .map(|n| node_text(n, src).to_owned())
-                .unwrap_or_else(|| "ctor".to_owned());
-            Some(Caller {
-                name,
-                owner: class_name.map(|s| s.to_owned()),
-                start_line: start_line(parent),
-            })
-        }
+        "method_definition" => method_definition_caller(parent, src, class_name),
         "function_declaration" | "generator_function_declaration" => {
-            let name = function_declaration_name(parent, src)?;
-            Some(Caller {
-                name,
-                owner: None,
-                start_line: start_line(parent),
-            })
+            named_function_body_caller(parent, src)
         }
-        "function_expression" | "generator_function" => {
-            let name = decl_name(parent, src)?;
-            Some(Caller {
-                name,
-                owner: None,
-                start_line: start_line(parent),
-            })
-        }
+        "function_expression" | "generator_function" => expression_body_caller(parent, src),
         _ => None,
     }
 }

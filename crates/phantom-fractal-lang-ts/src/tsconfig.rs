@@ -124,12 +124,16 @@ fn load_uncycled(
     Ok(program)
 }
 
-fn read_raw_tsconfig(repo_root: &Path, path: &Path) -> Result<RawTsConfig, TsConfigError> {
+fn read_confined_utf8(repo_root: &Path, path: &Path) -> Result<String, TsConfigError> {
     let confined = confine_under_repo(repo_root, path)?;
     if !confined.is_file() {
         return Err(TsConfigError::Json);
     }
-    let text = std::fs::read_to_string(&confined).map_err(|_| TsConfigError::Json)?;
+    std::fs::read_to_string(&confined).map_err(|_| TsConfigError::Json)
+}
+
+fn read_raw_tsconfig(repo_root: &Path, path: &Path) -> Result<RawTsConfig, TsConfigError> {
+    let text = read_confined_utf8(repo_root, path)?;
     let json = strip_jsonc(&text).map_err(TsConfigError::Jsonc)?;
     serde_json::from_str(&json).map_err(|_| TsConfigError::Json)
 }
@@ -177,7 +181,7 @@ fn resolve_extends(repo_root: &Path, from: &Path, spec: &str) -> Result<PathBuf,
     normalize_under_repo(repo_root, &joined)
 }
 
-fn normalize_under_repo(repo_root: &Path, path: &Path) -> Result<PathBuf, TsConfigError> {
+fn fold_path_under_repo(path: &Path) -> Result<PathBuf, TsConfigError> {
     let mut out = PathBuf::new();
     for component in path.components() {
         match fold_component(&mut out, component) {
@@ -185,17 +189,26 @@ fn normalize_under_repo(repo_root: &Path, path: &Path) -> Result<PathBuf, TsConf
             other => other?,
         }
     }
-    let abs = canonical_repo(repo_root)?.join(out);
+    Ok(out)
+}
+
+fn normalize_under_repo(repo_root: &Path, path: &Path) -> Result<PathBuf, TsConfigError> {
+    let folded = fold_path_under_repo(path)?;
+    let abs = canonical_repo(repo_root)?.join(folded);
     contained_in_repo(repo_root, abs)
+}
+
+fn resolved_inside_repo(repo: &Path, path: &Path) -> Result<PathBuf, TsConfigError> {
+    let resolved = path.canonicalize().map_err(|_| TsConfigError::PathEscape)?;
+    if !resolved.starts_with(repo) {
+        return Err(TsConfigError::ExtendsEscape);
+    }
+    Ok(resolved)
 }
 
 fn contained_in_repo(repo_root: &Path, path: PathBuf) -> Result<PathBuf, TsConfigError> {
     let repo = canonical_repo(repo_root)?;
-    let resolved = path.canonicalize().map_err(|_| TsConfigError::PathEscape)?;
-    if !resolved.starts_with(&repo) {
-        return Err(TsConfigError::ExtendsEscape);
-    }
-    Ok(resolved)
+    resolved_inside_repo(&repo, &path)
 }
 
 fn fold_component(out: &mut PathBuf, component: Component<'_>) -> Result<(), TsConfigError> {
@@ -341,6 +354,32 @@ mod tests {
         assert_eq!(nested, PathBuf::from("a"));
     }
 
+    #[test]
+    fn read_confined_utf8_reads_leaf_config() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("leaf.json"), r#"{"compilerOptions":{}}"#).unwrap();
+        let text = read_confined_utf8(root, &root.join("leaf.json")).unwrap();
+        assert!(text.contains("compilerOptions"));
+    }
+
+    #[test]
+    fn read_confined_utf8_directory_is_json_error() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("dir-only")).unwrap();
+        assert_eq!(
+            read_confined_utf8(root, &root.join("dir-only")),
+            Err(TsConfigError::Json)
+        );
+    }
+
+    #[test]
+    fn fold_path_under_repo_skips_cur_dir() {
+        let folded = fold_path_under_repo(Path::new("./nested/./file.json")).unwrap();
+        assert_eq!(folded, PathBuf::from("nested/file.json"));
+    }
+
     fn outside_repo() -> tempfile::TempDir {
         tempdir().unwrap()
     }
@@ -422,6 +461,8 @@ mod tests {
 
     #[test]
     fn g0_w19_package_json_symlink_stays_outside_repo_reads() {
+        use crate::resolve::module_ctx::read_confined_file;
+
         let repo = tempdir().unwrap();
         let outside = outside_repo();
         fs::write(
@@ -435,8 +476,6 @@ mod tests {
         )
         .unwrap();
         let canon_root = canonical_repo(repo.path()).unwrap();
-        let joined = canon_root.join("package.json");
-        let canon = joined.canonicalize().unwrap();
-        assert!(!canon.starts_with(&canon_root));
+        assert!(read_confined_file(&canon_root, "package.json").is_none());
     }
 }

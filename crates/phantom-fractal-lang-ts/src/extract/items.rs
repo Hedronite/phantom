@@ -12,6 +12,31 @@ pub(crate) fn collect_declarations<'t>(root: Node<'t>, src: &[u8], _path: &str, 
     }
 }
 
+fn visit_variable_declarator_decl<'t>(
+    node: Node<'t>,
+    src: &[u8],
+    scope: &str,
+    out: &mut Extract,
+    stack: &mut DeclStack<'t>,
+) {
+    try_emit_identifier_declarator(node, src, scope, out);
+    push_named_children(node, scope, stack);
+}
+
+fn visit_item_or_descend<'t>(
+    node: Node<'t>,
+    src: &[u8],
+    scope: &str,
+    out: &mut Extract,
+    stack: &mut DeclStack<'t>,
+) {
+    if let Some(item) = item_from_node(node, src) {
+        push_item(item, node, src, scope, out);
+    } else if should_descend(node) {
+        push_named_children(node, scope, stack);
+    }
+}
+
 fn visit_decl_node<'t>(
     node: Node<'t>,
     src: &[u8],
@@ -25,18 +50,13 @@ fn visit_decl_node<'t>(
         return;
     }
     if node.kind() == "variable_declarator" {
-        try_emit_identifier_declarator(node, src, scope, out);
-        push_named_children(node, scope, stack);
+        visit_variable_declarator_decl(node, src, scope, out, stack);
         return;
     }
     if node.kind() == "export_statement" {
         try_emit_export_default_declaration(node, src, scope, out);
     }
-    if let Some(item) = item_from_node(node, src) {
-        push_item(item, node, src, scope, out);
-    } else if should_descend(node) {
-        push_named_children(node, scope, stack);
-    }
+    visit_item_or_descend(node, src, scope, out, stack);
 }
 
 fn record_namespace(node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) {
