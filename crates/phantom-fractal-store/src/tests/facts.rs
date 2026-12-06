@@ -3,8 +3,8 @@
 use phantom_fractal_lang_rust::RustLanguage;
 
 use super::{TempDb, assert_outside_workspace};
-use crate::facts::{FactsFilter, FactsSummaryCounts};
 use crate::Store;
+use crate::facts::{FactsFilter, FactsSummaryCounts};
 
 fn language() -> RustLanguage {
     RustLanguage::new().expect("grammar")

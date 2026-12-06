@@ -268,8 +268,7 @@ fn visibility_stored(cli: &str) -> Result<String, Failure> {
 }
 
 fn absence_for_items(source_skipped: Option<u64>, build_excluded: Option<u64>) -> bool {
-    source_skipped.map(|n| n > 0).unwrap_or(true)
-        || build_excluded.map(|n| n > 0).unwrap_or(false)
+    source_skipped.map(|n| n > 0).unwrap_or(true) || build_excluded.map(|n| n > 0).unwrap_or(false)
 }
 
 fn capped_text(text: &str, max: usize) -> (String, bool) {
@@ -516,13 +515,7 @@ pub(crate) fn facts(request: &FactsRequest) -> Result<Reply<FactsResult>, Failur
     if sql_truncated {
         data.truncated = Some(true);
     }
-    answer_limited(
-        data,
-        &store,
-        &repo,
-        request.max_tokens,
-        limit.note(),
-    )
+    answer_limited(data, &store, &repo, request.max_tokens, limit.note())
 }
 
 fn summary_out(counts: FactsSummaryCounts) -> SummaryOut {
