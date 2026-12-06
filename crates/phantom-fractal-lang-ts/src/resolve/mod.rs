@@ -5,7 +5,7 @@ mod calls;
 mod context;
 mod imports;
 mod links;
-mod module_ctx;
+pub(crate) mod module_ctx;
 
 #[cfg(test)]
 mod wiring_tests;

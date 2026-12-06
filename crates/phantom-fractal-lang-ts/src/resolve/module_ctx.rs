@@ -95,7 +95,7 @@ fn confined_join(canon_root: &Path, rel: &str) -> Option<PathBuf> {
     Some(canon)
 }
 
-fn read_confined_file(canon_root: &Path, rel: &str) -> Option<String> {
+pub(crate) fn read_confined_file(canon_root: &Path, rel: &str) -> Option<String> {
     let path = confined_join(canon_root, rel)?;
     if !path.is_file() {
         return None;

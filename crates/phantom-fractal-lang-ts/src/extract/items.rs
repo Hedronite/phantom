@@ -12,6 +12,31 @@ pub(crate) fn collect_declarations<'t>(root: Node<'t>, src: &[u8], _path: &str, 
     }
 }
 
+fn visit_variable_declarator_decl<'t>(
+    node: Node<'t>,
+    src: &[u8],
+    scope: &str,
+    out: &mut Extract,
+    stack: &mut DeclStack<'t>,
+) {
+    try_emit_identifier_declarator(node, src, scope, out);
+    push_named_children(node, scope, stack);
+}
+
+fn visit_item_or_descend<'t>(
+    node: Node<'t>,
+    src: &[u8],
+    scope: &str,
+    out: &mut Extract,
+    stack: &mut DeclStack<'t>,
+) {
+    if let Some(item) = item_from_node(node, src) {
+        push_item(item, node, src, scope, out);
+    } else if should_descend(node) {
+        push_named_children(node, scope, stack);
+    }
+}
+
 fn visit_decl_node<'t>(
     node: Node<'t>,
     src: &[u8],
@@ -24,11 +49,14 @@ fn visit_decl_node<'t>(
         push_namespace_children(node, &next_scope, stack);
         return;
     }
-    if let Some(item) = item_from_node(node, src) {
-        push_item(item, node, src, scope, out);
-    } else if should_descend(node) {
-        push_named_children(node, scope, stack);
+    if node.kind() == "variable_declarator" {
+        visit_variable_declarator_decl(node, src, scope, out, stack);
+        return;
     }
+    if node.kind() == "export_statement" {
+        try_emit_export_default_declaration(node, src, scope, out);
+    }
+    visit_item_or_descend(node, src, scope, out, stack);
 }
 
 fn record_namespace(node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) {
@@ -95,6 +123,8 @@ fn should_descend(node: Node<'_>) -> bool {
             | "export_declaration"
             | "ambient_declaration"
             | "class_body"
+            | "lexical_declaration"
+            | "variable_declaration"
     )
 }
 
@@ -116,15 +146,11 @@ fn item_kind_for(kind: &str) -> Option<ItemKind> {
         "function_signature",
     ];
     const CLASS: &[&str] = &["class_declaration", "abstract_class_declaration"];
-    const VAR: &[&str] = &["lexical_declaration", "variable_declaration"];
     if FUNCTION.contains(&kind) {
         return Some(ItemKind::Function);
     }
     if CLASS.contains(&kind) {
         return Some(ItemKind::Class);
-    }
-    if VAR.contains(&kind) {
-        return Some(ItemKind::Var);
     }
     single_item_kind(kind)
 }
@@ -210,8 +236,15 @@ fn member_has_callable_type(member: Node<'_>) -> bool {
     false
 }
 
+fn class_body_node(class: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = class.walk();
+    class
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "class_body")
+}
+
 fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: &str, scope: &str) {
-    let Some(body) = class.child_by_field_name("body") else {
+    let Some(body) = class_body_node(class) else {
         return;
     };
     let mut cursor = body.walk();
@@ -219,14 +252,165 @@ fn collect_class_members(class: Node<'_>, src: &[u8], out: &mut Extract, owner: 
         if !is_class_member(member) {
             continue;
         }
+        if member.kind() == "public_field_definition" {
+            try_emit_field_callable(member, owner, scope, src, out);
+            continue;
+        }
         let name = member
             .child_by_field_name("name")
             .map(|n| node_text(n, src).to_owned())
             .unwrap_or_else(|| "ctor".to_owned());
-        if member.kind() != "public_field_definition" {
-            push_owned_method(member, name, owner, scope, src, out);
+        push_owned_method(member, name, owner, scope, src, out);
+    }
+}
+
+fn is_identifier_binding(node: Node<'_>) -> bool {
+    node.kind() == "identifier"
+}
+
+fn callable_value_node(node: Node<'_>) -> Option<Node<'_>> {
+    match node.kind() {
+        "arrow_function" | "function_expression" | "generator_function" => Some(node),
+        _ => None,
+    }
+}
+
+fn field_identifier_name(member: Node<'_>, src: &[u8]) -> Option<String> {
+    let name = member.child_by_field_name("name")?;
+    if !matches!(
+        name.kind(),
+        "property_identifier" | "private_property_identifier"
+    ) {
+        return None;
+    }
+    let text = node_text(name, src).trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn try_emit_export_default_declaration(
+    export: Node<'_>,
+    src: &[u8],
+    scope: &str,
+    out: &mut Extract,
+) {
+    let mut cursor = export.walk();
+    for child in export.named_children(&mut cursor) {
+        match child.kind() {
+            "function_expression" | "generator_function" => {
+                let name = decl_name(child, src).unwrap_or_else(|| "default".to_owned());
+                push_callable_function(child, name, scope, src, out);
+            }
+            "class" => {
+                let seed = ItemSeed {
+                    kind: ItemKind::Class,
+                    name: "default".to_owned(),
+                };
+                push_item(seed, child, src, scope, out);
+                collect_class_members(child, src, out, "default", scope);
+            }
+            _ => {}
         }
     }
+}
+
+fn try_emit_identifier_declarator(
+    declarator: Node<'_>,
+    src: &[u8],
+    scope: &str,
+    out: &mut Extract,
+) {
+    let Some(name_node) = declarator.child_by_field_name("name") else {
+        return;
+    };
+    if !is_identifier_binding(name_node) {
+        return;
+    }
+    let Some(value) = declarator.child_by_field_name("value") else {
+        return;
+    };
+    let name = node_text(name_node, src).to_owned();
+    if let Some(callable) = callable_value_node(value) {
+        push_callable_function(callable, name, scope, src, out);
+        return;
+    }
+    let line = start_line(declarator);
+    out.items.push(Item {
+        kind: ItemKind::Var,
+        name,
+        visibility: Visibility::Public,
+        start_line: line,
+        end_line: end_line(declarator),
+        signature: node_text(declarator, src).chars().take(240).collect(),
+        doc_summary: None,
+        is_test: false,
+    });
+    out.item_scopes.push(scope.to_owned());
+    out.item_owners.push(None);
+}
+
+fn try_emit_field_callable(
+    member: Node<'_>,
+    owner: &str,
+    scope: &str,
+    src: &[u8],
+    out: &mut Extract,
+) {
+    let Some(name) = field_identifier_name(member, src) else {
+        return;
+    };
+    let Some(value) = member.child_by_field_name("value") else {
+        return;
+    };
+    let Some(callable) = callable_value_node(value) else {
+        return;
+    };
+    push_owned_callable(callable, name, owner, scope, src, out);
+}
+
+fn push_callable_function(
+    callable: Node<'_>,
+    name: String,
+    scope: &str,
+    src: &[u8],
+    out: &mut Extract,
+) {
+    let line = start_line(callable);
+    out.items.push(Item {
+        kind: ItemKind::Function,
+        name: name.clone(),
+        visibility: Visibility::Public,
+        start_line: line,
+        end_line: end_line(callable),
+        signature: node_text(callable, src).chars().take(240).collect(),
+        doc_summary: None,
+        is_test: false,
+    });
+    out.item_scopes.push(scope.to_owned());
+    out.item_owners.push(None);
+}
+
+fn push_owned_callable(
+    callable: Node<'_>,
+    name: String,
+    owner: &str,
+    scope: &str,
+    src: &[u8],
+    out: &mut Extract,
+) {
+    let line = start_line(callable);
+    out.methods.push(Method {
+        owner: owner.to_owned(),
+        owner_path: owner.to_owned(),
+        trait_name: None,
+        name,
+        visibility: Visibility::Public,
+        scope: scope.to_owned(),
+        start_line: line,
+        end_line: end_line(callable),
+        signature: node_text(callable, src).chars().take(240).collect(),
+        doc_summary: None,
+        is_test: false,
+    });
 }
 
 fn is_class_member(member: Node<'_>) -> bool {
@@ -462,6 +646,149 @@ mod tests {
             .unwrap();
         assert!(out.mod_decls.iter().any(|m| m.name == "Pack"));
         assert!(out.items.iter().any(|i| i.name == "g"));
+    }
+
+    #[test]
+    fn w19_destructuring_declarator_does_not_emit_callable_item() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const {a} = () => mark();")
+            .unwrap();
+        assert!(!out.items.iter().any(|i| i.kind == ItemKind::Function));
+    }
+
+    #[test]
+    fn w19_export_default_class_emits_default_item() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export default class { method() {} }")
+            .unwrap();
+        assert!(
+            out.items
+                .iter()
+                .any(|i| i.name == "default" && i.kind == ItemKind::Class)
+        );
+    }
+
+    #[test]
+    fn w19_export_default_class_field_arrow_emits_method() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "export default class { hop = () => mark(); }")
+            .unwrap();
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.owner == "default" && m.name == "hop"),
+            "methods: {:?}",
+            out.methods
+        );
+    }
+
+    #[test]
+    fn w19_export_default_class_finds_class_body_after_accessor() {
+        let lang = TsLanguage::new();
+        let src = "export default class { get token() { return 1; } hop = () => mark(); }";
+        let out = lang.extract_path("a.ts", src).unwrap();
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.owner == "default" && m.name == "hop"),
+            "methods: {:?}",
+            out.methods
+        );
+    }
+
+    #[test]
+    fn w19_class_body_node_uses_named_class_body_child() {
+        use tree_sitter::Parser;
+
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        fn find_class(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+            if matches!(node.kind(), "class" | "class_declaration") {
+                return Some(node);
+            }
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if let Some(found) = find_class(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        for src in [
+            b"export default class { hop = () => mark(); }" as &[u8],
+            b"class C { hop = () => mark(); }",
+        ] {
+            let tree = parser.parse(src, None).unwrap();
+            let class = find_class(tree.root_node()).expect("class node");
+            let mut c = class.walk();
+            let mut has_class_body = false;
+            for child in class.named_children(&mut c) {
+                if child.kind() == "class_body" {
+                    has_class_body = true;
+                    break;
+                }
+            }
+            assert!(
+                has_class_body,
+                "expected class_body child for {:?}",
+                std::str::from_utf8(src).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn w19_placement_fixture_emits_callable_symbols() {
+        let lang = TsLanguage::new();
+        let src = include_str!("../../../../fixtures/ts-placement/src/placement.ts");
+        let out = lang.extract_path("src/placement.ts", src).unwrap();
+        let names: Vec<_> = out
+            .items
+            .iter()
+            .map(|i| format!("{:?}:{}", i.kind, i.name))
+            .collect();
+        assert!(
+            names.iter().any(|n| n.contains("oneLine")),
+            "items: {names:?}"
+        );
+        assert!(out.items.iter().any(|i| i.name == "oneLine"));
+        assert!(out.items.iter().any(|i| i.name == "genStar"));
+        assert!(
+            out.items
+                .iter()
+                .any(|i| i.name == "default" && i.kind == ItemKind::Function),
+            "items: {names:?}"
+        );
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.owner == "Holder" && m.name == "run")
+        );
+        assert!(
+            out.methods
+                .iter()
+                .any(|m| m.owner == "Holder" && m.name.contains("priv"))
+        );
+        for r in out.refs.iter().filter(|r| r.text == "mark") {
+            assert!(
+                r.from.is_some(),
+                "unplaced mark at line {} items={:?} methods={:?}",
+                r.line,
+                out.items
+                    .iter()
+                    .map(|i| (&i.name, i.start_line))
+                    .collect::<Vec<_>>(),
+                out.methods
+                    .iter()
+                    .map(|m| (&m.name, m.owner.clone(), m.start_line))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
