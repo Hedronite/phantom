@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use phantom_fractal_lang::{ResolveInput, SymbolKind, UseBinding};
 
 use crate::module_resolve::{
-    BarrelResolve, ModulePath, PackageLayout, package_layout_from_manifests, resolve_barrel_export,
-    resolve_specifier,
+    BarrelResolve, ModulePath, PackageLayout, fold_path_under_repo, package_layout_from_manifests,
+    resolve_barrel_export, resolve_specifier,
 };
 use crate::package_json::PackageJson;
 use crate::tsconfig::{self, CompilerOptions};
@@ -219,8 +219,9 @@ impl<'a> TsModuleCtx<'a> {
             .unwrap_or_else(|| Path::new(""));
         for resolve_mode in [mode, ModuleResolution::NodeNext] {
             let rewritten = rewrite_js_specifier(spec, resolve_mode);
-            let joined = from_dir.join(&rewritten);
-            let rel = joined.to_string_lossy().replace('\\', "/");
+            let Some(rel) = fold_repo_rel(&from_dir.join(&rewritten)) else {
+                continue;
+            };
             if let Some(hit) = self.match_indexed_rel(&rel) {
                 return Some(hit);
             }
@@ -325,6 +326,14 @@ fn collect_star_edges(input: &ResolveInput, ctx: &TsModuleCtx<'_>) -> HashMap<St
         }
     }
     star_edges
+}
+
+/// A repo-relative join folded lexically, so `src/core/../utils/x.ts` is
+/// `src/utils/x.ts` and matches the indexed file. `None` when `..` climbs
+/// above the repo.
+fn fold_repo_rel(joined: &Path) -> Option<String> {
+    let folded = fold_path_under_repo(joined)?;
+    Some(folded.to_string_lossy().replace('\\', "/"))
 }
 
 fn candidate_rel_paths(rel: &str) -> Vec<String> {
@@ -482,6 +491,75 @@ mod module_ctx_tests {
             .resolve_specifier_file_input("./check.js", "src/cli.ts", &input)
             .expect("nodenext fallback");
         assert_eq!(resolved, "src/check.ts");
+    }
+
+    #[test]
+    fn fallback_resolve_folds_parent_dirs() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![
+                file_mod(1, "source/core/Ky.ts"),
+                file_mod(2, "source/utils/merge.ts"),
+                file_mod(3, "src/middleware/compress/index.ts"),
+                file_mod(4, "src/utils/accept.ts"),
+            ],
+            ..ResolveInput::default()
+        };
+        let idx = super::super::context::TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        let resolve = |spec: &str, from: &str| ctx.resolve_specifier_file_input(spec, from, &input);
+        assert_eq!(
+            resolve("../utils/merge.js", "source/core/Ky.ts").as_deref(),
+            Some("source/utils/merge.ts")
+        );
+        assert_eq!(
+            resolve("../../utils/accept", "src/middleware/compress/index.ts").as_deref(),
+            Some("src/utils/accept.ts")
+        );
+        assert_eq!(
+            resolve("./../utils/./merge", "source/core/Ky.ts").as_deref(),
+            Some("source/utils/merge.ts")
+        );
+    }
+
+    #[test]
+    fn fallback_resolve_refuses_climb_above_repo() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![file_mod(1, "a.ts"), file_mod(2, "b.ts")],
+            ..ResolveInput::default()
+        };
+        let idx = super::super::context::TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert_eq!(
+            ctx.resolve_specifier_file_input("../b", "a.ts", &input),
+            None
+        );
+        assert_eq!(super::fold_repo_rel(Path::new("x/../../b.ts")), None);
+        assert_eq!(
+            super::fold_repo_rel(Path::new("x/y/../b.ts")).as_deref(),
+            Some("x/b.ts")
+        );
+    }
+
+    #[test]
+    fn match_indexed_file_trims_a_leading_cur_dir() {
+        let input = ResolveInput {
+            targets: vec![lib()],
+            modules: vec![file_mod(1, "src/check.ts")],
+            ..ResolveInput::default()
+        };
+        let idx = super::super::context::TsIndex::build(&input);
+        let ctx = TsModuleCtx::build(&input, &idx);
+        assert_eq!(
+            ctx.match_indexed_file("./src/check.ts").as_deref(),
+            Some("src/check.ts")
+        );
+        assert_eq!(
+            ctx.match_indexed_file("src/check.ts").as_deref(),
+            Some("src/check.ts")
+        );
+        assert_eq!(ctx.match_indexed_file("./src/other.ts"), None);
     }
 
     #[test]

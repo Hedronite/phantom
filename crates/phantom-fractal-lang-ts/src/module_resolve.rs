@@ -89,7 +89,7 @@ fn push_fold_component(out: &mut PathBuf, component: Component<'_>) -> FoldStep 
     }
 }
 
-fn fold_path_under_repo(path: &Path) -> Option<PathBuf> {
+pub(crate) fn fold_path_under_repo(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for component in path.components() {
         if matches!(push_fold_component(&mut out, component), FoldStep::Escape) {
