@@ -72,6 +72,74 @@ fn decl_name(node: Node<'_>, src: &[u8]) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+fn is_identifier_binding(node: Node<'_>) -> bool {
+    node.kind() == "identifier"
+}
+
+fn callable_value_node(node: Node<'_>) -> Option<Node<'_>> {
+    match node.kind() {
+        "arrow_function" | "function_expression" | "generator_function" => Some(node),
+        _ => None,
+    }
+}
+
+fn field_identifier_name(member: Node<'_>, src: &[u8]) -> Option<String> {
+    let name = member.child_by_field_name("name")?;
+    if !matches!(
+        name.kind(),
+        "property_identifier" | "private_property_identifier"
+    ) {
+        return None;
+    }
+    let text = node_text(name, src).trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn caller_from_variable_declarator(declarator: Node<'_>, src: &[u8]) -> Option<Caller> {
+    let name_node = declarator.child_by_field_name("name")?;
+    if !is_identifier_binding(name_node) {
+        return None;
+    }
+    let value = declarator.child_by_field_name("value")?;
+    let callable = callable_value_node(value)?;
+    Some(Caller {
+        name: node_text(name_node, src).to_owned(),
+        owner: None,
+        start_line: start_line(callable),
+    })
+}
+
+fn caller_from_field_callable(member: Node<'_>, src: &[u8], class_name: &str) -> Option<Caller> {
+    let name = field_identifier_name(member, src)?;
+    let value = member.child_by_field_name("value")?;
+    let callable = callable_value_node(value)?;
+    Some(Caller {
+        name,
+        owner: Some(class_name.to_owned()),
+        start_line: start_line(callable),
+    })
+}
+
+fn function_declaration_name(parent: Node<'_>, src: &[u8]) -> Option<String> {
+    decl_name(parent, src).or_else(|| {
+        matches!(
+            parent.kind(),
+            "function_declaration" | "generator_function_declaration"
+        )
+        .then(|| "default".to_owned())
+    })
+}
+
+fn class_declaration_name(parent: Node<'_>, src: &[u8]) -> Option<String> {
+    decl_name(parent, src).or_else(|| {
+        matches!(
+            parent.kind(),
+            "class_declaration" | "abstract_class_declaration" | "class"
+        )
+        .then(|| "default".to_owned())
+    })
+}
+
 fn callable_body_child(parent: Node<'_>, child: Node<'_>) -> bool {
     if parent.child_by_field_name("body") == Some(child) {
         return true;
@@ -100,7 +168,15 @@ fn caller_for_body(
                 start_line: start_line(parent),
             })
         }
-        "function_declaration" | "function_expression" | "generator_function" => {
+        "function_declaration" | "generator_function_declaration" => {
+            let name = function_declaration_name(parent, src)?;
+            Some(Caller {
+                name,
+                owner: None,
+                start_line: start_line(parent),
+            })
+        }
+        "function_expression" | "generator_function" => {
             let name = decl_name(parent, src)?;
             Some(Caller {
                 name,
@@ -112,6 +188,60 @@ fn caller_for_body(
     }
 }
 
+fn export_default_fn_scan_caller(parent: Node<'_>, child: Node<'_>, src: &[u8]) -> Option<Caller> {
+    if parent.kind() != "export_statement" {
+        return None;
+    }
+    if !matches!(child.kind(), "function_expression" | "generator_function") {
+        return None;
+    }
+    let name = decl_name(child, src).unwrap_or_else(|| "default".to_owned());
+    Some(Caller {
+        name,
+        owner: None,
+        start_line: start_line(child),
+    })
+}
+
+fn scan_class_context(parent: Node<'_>, src: &[u8], class_name: Option<String>) -> Option<String> {
+    if !matches!(
+        parent.kind(),
+        "class_declaration" | "abstract_class_declaration" | "class"
+    ) {
+        return class_name;
+    }
+    Some(
+        class_declaration_name(parent, src)
+            .unwrap_or_else(|| class_name.unwrap_or_else(|| "default".to_owned())),
+    )
+}
+
+fn declarator_value_scan_caller(parent: Node<'_>, child: Node<'_>, src: &[u8]) -> Option<Caller> {
+    if parent.kind() != "variable_declarator" {
+        return None;
+    }
+    if parent.child_by_field_name("value") != Some(child) {
+        return None;
+    }
+    caller_from_variable_declarator(parent, src)
+}
+
+fn field_value_scan_caller(
+    parent: Node<'_>,
+    child: Node<'_>,
+    src: &[u8],
+    class_name: &Option<String>,
+) -> Option<Caller> {
+    let owner = class_name.as_deref()?;
+    if parent.kind() != "public_field_definition" {
+        return None;
+    }
+    if parent.child_by_field_name("value") != Some(child) {
+        return None;
+    }
+    caller_from_field_callable(parent, src, owner)
+}
+
 fn next_scan_context(
     parent: Node<'_>,
     child: Node<'_>,
@@ -119,11 +249,15 @@ fn next_scan_context(
     caller: &Option<Caller>,
     class_name: &Option<String>,
 ) -> (Option<Caller>, Option<String>) {
-    let mut next_class = class_name.clone();
-    if parent.kind() == "class_declaration" {
-        if let Some(name) = decl_name(parent, src) {
-            next_class = Some(name);
-        }
+    if let Some(next_caller) = export_default_fn_scan_caller(parent, child, src) {
+        return (Some(next_caller), class_name.clone());
+    }
+    let next_class = scan_class_context(parent, src, class_name.clone());
+    if let Some(next_caller) = declarator_value_scan_caller(parent, child, src) {
+        return (Some(next_caller), next_class);
+    }
+    if let Some(next_caller) = field_value_scan_caller(parent, child, src, &next_class) {
+        return (Some(next_caller), next_class);
     }
     if let Some(body_caller) = caller_for_body(parent, child, src, next_class.as_deref()) {
         return (Some(body_caller), next_class);
@@ -852,6 +986,116 @@ mod tests {
         let out = lang.extract_path("a.ts", "obj?.m();\n").unwrap();
         assert_eq!(out.refs.len(), 1);
         assert!(out.refs[0].text.contains("?."));
+    }
+
+    fn mark_caller(src: &str, name: &str, owner: Option<&str>) -> phantom_fractal_lang::Caller {
+        let lang = TsLanguage::new();
+        let out = lang.extract_path("a.ts", src).unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "mark")
+            .expect("mark call");
+        let Some(from) = call.from.as_ref() else {
+            panic!("mark unplaced in {src:?}");
+        };
+        assert_eq!(from.name, name);
+        assert_eq!(from.owner.as_deref(), owner);
+        from.clone()
+    }
+
+    #[test]
+    fn w19_one_line_arrow_places_mark() {
+        mark_caller("const one = () => mark();", "one", None);
+    }
+
+    #[test]
+    fn w19_export_default_function_places_mark() {
+        mark_caller("export default function () { mark(); }", "default", None);
+    }
+
+    #[test]
+    fn w19_export_default_class_method_places_mark() {
+        mark_caller(
+            "export default class { method() { mark(); } }",
+            "method",
+            Some("default"),
+        );
+    }
+
+    #[test]
+    fn w19_class_field_arrow_places_mark() {
+        mark_caller("class Box { run = () => mark(); }", "run", Some("Box"));
+    }
+
+    #[test]
+    fn w19_named_class_declaration_field_arrow_places_mark() {
+        mark_caller(
+            "export class Named { hop = () => mark(); }",
+            "hop",
+            Some("Named"),
+        );
+    }
+
+    #[test]
+    fn w19_export_default_class_field_arrow_places_mark() {
+        mark_caller(
+            "export default class { hop = () => mark(); }",
+            "hop",
+            Some("default"),
+        );
+    }
+
+    #[test]
+    fn w19_field_function_expression_places_mark() {
+        mark_caller(
+            "class Box { hop = function () { mark(); } }",
+            "hop",
+            Some("Box"),
+        );
+    }
+
+    #[test]
+    fn w19_nested_function_expression_body_places_mark() {
+        mark_caller(
+            "function outer() { return function inner() { mark(); }; }",
+            "inner",
+            None,
+        );
+    }
+
+    #[test]
+    fn w19_only_arrow_declarator_binds_mark() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const plain = 1; const bound = () => mark();")
+            .unwrap();
+        let call = out.refs.iter().find(|r| r.text == "mark").unwrap();
+        assert_eq!(call.from.as_ref().map(|c| c.name.as_str()), Some("bound"));
+    }
+
+    #[test]
+    fn w19_private_field_arrow_places_mark() {
+        mark_caller("class Box { #priv = () => mark(); }", "#priv", Some("Box"));
+    }
+
+    #[test]
+    fn w19_generator_places_mark() {
+        mark_caller("function* gen() { mark(); }", "gen", None);
+    }
+
+    #[test]
+    fn w19_destructuring_declarator_leaves_mark_unplaced() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path("a.ts", "const {a} = () => mark();")
+            .unwrap();
+        assert!(
+            out.refs
+                .iter()
+                .find(|r| r.text == "mark")
+                .is_some_and(|r| r.from.is_none())
+        );
     }
 
     #[test]
