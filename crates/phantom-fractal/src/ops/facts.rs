@@ -571,18 +571,12 @@ mod tests {
 
     #[test]
     fn visibility_stored_maps_cli_spelling() {
-        assert_eq!(
-            visibility_stored("pub").expect("pub"),
-            "public"
-        );
-        assert_eq!(
-            visibility_stored("crate").expect("crate"),
-            "crate"
-        );
+        assert_eq!(visibility_stored("pub").ok().as_deref(), Some("public"));
+        assert_eq!(visibility_stored("crate").ok().as_deref(), Some("crate"));
         assert!(visibility_stored("not-a-visibility").is_err());
         assert_eq!(
-            visibility_stored("restricted:foo").expect("restricted"),
-            "restricted:foo"
+            visibility_stored("restricted:foo").ok().as_deref(),
+            Some("restricted:foo")
         );
     }
 
