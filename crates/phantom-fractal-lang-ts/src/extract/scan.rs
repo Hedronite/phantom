@@ -165,7 +165,17 @@ fn named_function_body_caller(parent: Node<'_>, src: &[u8]) -> Option<Caller> {
     })
 }
 
-fn expression_body_caller(parent: Node<'_>, src: &[u8]) -> Option<Caller> {
+/// A function expression nested in another symbol's body has no item of its
+/// own, so its calls stay with the enclosing caller, as an arrow's do; only
+/// a named expression with no enclosing caller names itself.
+fn expression_body_caller(
+    parent: Node<'_>,
+    src: &[u8],
+    enclosing: Option<&Caller>,
+) -> Option<Caller> {
+    if let Some(outer) = enclosing {
+        return Some(outer.clone());
+    }
     let name = decl_name(parent, src)?;
     Some(Caller {
         name,
@@ -179,6 +189,7 @@ fn caller_for_body(
     child: Node<'_>,
     src: &[u8],
     class_name: Option<&str>,
+    enclosing: Option<&Caller>,
 ) -> Option<Caller> {
     if !callable_body_child(parent, child) {
         return None;
@@ -188,7 +199,9 @@ fn caller_for_body(
         "function_declaration" | "generator_function_declaration" => {
             named_function_body_caller(parent, src)
         }
-        "function_expression" | "generator_function" => expression_body_caller(parent, src),
+        "function_expression" | "generator_function" => {
+            expression_body_caller(parent, src, enclosing)
+        }
         _ => None,
     }
 }
@@ -221,8 +234,15 @@ fn scan_class_context(parent: Node<'_>, src: &[u8], class_name: Option<String>) 
     )
 }
 
-fn declarator_value_scan_caller(parent: Node<'_>, child: Node<'_>, src: &[u8]) -> Option<Caller> {
-    if parent.kind() != "variable_declarator" {
+/// A declarator only binds a caller where items emit one: outside any other
+/// symbol's body. A local `const f = () => ...` keeps the enclosing caller.
+fn declarator_value_scan_caller(
+    parent: Node<'_>,
+    child: Node<'_>,
+    src: &[u8],
+    enclosing: Option<&Caller>,
+) -> Option<Caller> {
+    if enclosing.is_some() || parent.kind() != "variable_declarator" {
         return None;
     }
     if parent.child_by_field_name("value") != Some(child) {
@@ -258,13 +278,15 @@ fn next_scan_context(
         return (Some(next_caller), class_name.clone());
     }
     let next_class = scan_class_context(parent, src, class_name.clone());
-    if let Some(next_caller) = declarator_value_scan_caller(parent, child, src) {
+    if let Some(next_caller) = declarator_value_scan_caller(parent, child, src, caller.as_ref()) {
         return (Some(next_caller), next_class);
     }
     if let Some(next_caller) = field_value_scan_caller(parent, child, src, &next_class) {
         return (Some(next_caller), next_class);
     }
-    if let Some(body_caller) = caller_for_body(parent, child, src, next_class.as_deref()) {
+    if let Some(body_caller) =
+        caller_for_body(parent, child, src, next_class.as_deref(), caller.as_ref())
+    {
         return (Some(body_caller), next_class);
     }
     (caller.clone(), next_class)
@@ -1064,8 +1086,44 @@ mod tests {
     fn w19_nested_function_expression_body_places_mark() {
         mark_caller(
             "function outer() { return function inner() { mark(); }; }",
-            "inner",
+            "outer",
             None,
+        );
+    }
+
+    #[test]
+    fn top_level_named_function_expression_names_itself() {
+        mark_caller("(function solo() { mark(); })();", "solo", None);
+    }
+
+    #[test]
+    fn named_function_expression_value_keeps_the_binding_name() {
+        mark_caller("export const a = function b() { mark(); };", "a", None);
+    }
+
+    #[test]
+    fn closure_returned_by_a_const_arrow_keeps_the_arrow() {
+        let src = "export const basicAuth = (o: object) => {\n  \
+                   return async function basicAuth(ctx: object) {\n    \
+                   await Promise.all([mark()]);\n  };\n};";
+        let from = mark_caller(src, "basicAuth", None);
+        assert_eq!(
+            from.start_line, 1,
+            "the outer arrow, not the inner function"
+        );
+    }
+
+    #[test]
+    fn local_const_arrow_keeps_the_enclosing_caller() {
+        mark_caller(
+            "function outer() { const cb = () => { mark(); }; cb(); }",
+            "outer",
+            None,
+        );
+        mark_caller(
+            "class K { run() { const cb = () => mark(); } }",
+            "run",
+            Some("K"),
         );
     }
 

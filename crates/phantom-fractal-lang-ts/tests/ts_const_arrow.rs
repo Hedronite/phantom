@@ -31,6 +31,13 @@ const FILES: &[(&str, &str)] = &[
         "import { mergeHeaders } from '../../utils/merge'\n\
          export function compress() {\n  return mergeHeaders('x', 'y')\n}\n",
     ),
+    (
+        "src/middleware/basic-auth/index.ts",
+        "import { timingSafeEqual } from '../../utils/merge'\n\
+         export const basicAuth = (o: { u: string }) => {\n  \
+         return async function basicAuth(ctx: { u: string }) {\n    \
+         await Promise.all([timingSafeEqual(o.u, ctx.u)])\n  }\n}\n",
+    ),
 ];
 
 fn indexed() -> (TempDir, Store) {
@@ -114,23 +121,35 @@ fn calls_resolve_through_parent_dir_imports() {
 fn calls_from_arrow_bodies_name_the_arrow() {
     let (_dir, store) = indexed();
     let caller = one(&store, "caller").id;
-    for (callee, line) in [("timingSafeEqual", 8), ("wrapped", 9)] {
-        let hits = callers(&store, callee);
-        assert_eq!(
-            sites(&hits),
-            vec![(
-                "src/core/Ky.ts".to_owned(),
-                Some(line),
-                "use-alias".to_owned()
-            )],
-            "{callee}"
-        );
-        assert_eq!(hits[0].symbol, caller, "{callee}");
-    }
+    let hits = callers(&store, "wrapped");
+    assert_eq!(
+        sites(&hits),
+        vec![("src/core/Ky.ts".to_owned(), Some(9), "use-alias".to_owned())]
+    );
+    assert_eq!(hits[0].symbol, caller);
     let local = callers(&store, "callee");
     assert_eq!(
         sites(&local),
         vec![("src/core/local.ts".to_owned(), Some(3), "local".to_owned())]
     );
     assert_eq!(local[0].symbol, one(&store, "caller2").id);
+}
+
+#[test]
+fn calls_in_a_returned_closure_stay_with_the_factory() {
+    let (_dir, store) = indexed();
+    let hits = callers(&store, "timingSafeEqual");
+    assert_eq!(
+        sites(&hits),
+        vec![
+            ("src/core/Ky.ts".to_owned(), Some(8), "use-alias".to_owned()),
+            (
+                "src/middleware/basic-auth/index.ts".to_owned(),
+                Some(4),
+                "use-alias".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(hits[0].symbol, one(&store, "caller").id);
+    assert_eq!(hits[1].symbol, one(&store, "basicAuth").id);
 }
