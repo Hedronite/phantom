@@ -105,7 +105,7 @@ fn format_hit_name(
 
 /// The stored visibility as `find` has always printed it: `pub`,
 /// `pub(crate)`, `private`, or the restriction as written.
-fn visibility_text(stored: &str) -> String {
+pub(crate) fn visibility_text(stored: &str) -> String {
     match stored {
         "public" => "pub".to_owned(),
         "crate" => "pub(crate)".to_owned(),

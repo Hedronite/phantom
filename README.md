@@ -8,7 +8,7 @@
 
 <p align="center">
   <strong>The structure of your code, from its source text.</strong><br>
-  A code graph for Rust and Go that people and agents can ask: who calls X, what a change reaches, where X is defined.
+  A code graph for Rust, Go, and TypeScript that people and agents can ask: who calls X, what a change reaches, where X is defined.
 </p>
 
 <p align="center">
