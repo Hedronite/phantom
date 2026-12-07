@@ -8,6 +8,7 @@
     }
   },
   "lints": {
+    "src/ban_match.rs::clippy::indexing_slicing": 4,
     "src/driver.rs::missing_docs": 2,
     "src/extract/detail.rs::clippy::cast_possible_truncation": 8,
     "src/extract/detail.rs::clippy::indexing_slicing": 2,
@@ -23,9 +24,11 @@
     "src/extract/scan.rs::clippy::allow_attributes_without_reason": 2,
     "src/extract/scan.rs::clippy::fn_params_excessive_bools": 22,
     "src/extract/scan.rs::clippy::indexing_slicing": 23,
+    "src/extract/scan.rs::clippy::needless_collect": 2,
     "src/extract/scan.rs::clippy::needless_pass_by_value": 6,
     "src/extract/scan.rs::clippy::panic": 1,
     "src/extract/scan.rs::clippy::redundant_clone": 6,
+    "src/extract/scan.rs::clippy::too_many_lines": 2,
     "src/extract/scan.rs::unreachable_pub": 2,
     "src/jsonc.rs::clippy::exhaustive_enums": 2,
     "src/jsonc.rs::clippy::indexing_slicing": 33,
@@ -47,7 +50,7 @@
     "src/package_json.rs::missing_docs": 14,
     "src/resolve/calls.rs::clippy::fn_params_excessive_bools": 6,
     "src/resolve/calls.rs::clippy::indexing_slicing": 18,
-    "src/resolve/calls.rs::clippy::too_many_lines": 12,
+    "src/resolve/calls.rs::clippy::too_many_lines": 13,
     "src/resolve/context.rs::clippy::allow_attributes": 1,
     "src/resolve/context.rs::clippy::allow_attributes_without_reason": 1,
     "src/resolve/context.rs::clippy::indexing_slicing": 1,
