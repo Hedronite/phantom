@@ -141,14 +141,14 @@ Then `phantomq callers app::watch_dir` is the whole call. A harness's allow list
 
 ```markdown
 ## Phantom
-This tree has a Phantom index. For code structure, run these before grep; nothing else needs reading first.
-- Symbols: `phantomq where NAME`, `phantomq show NAME`, `phantomq callers NAME`, `phantomq callees NAME`, `phantomq impact NAME`, `phantomq path FROM TO`
-- Tree: `phantomq map --budget 1500`, `phantomq cochange FILE`, `phantomq diff-impact`, `phantomq status`, `phantomq index`
-- NAME: bare, `Type::method`, `module::name`, `<crate>::item`, Go `pkg.Func`, `Type.Method`, `import/path.Func`, TS `Type.method`, `@scope/pkg::Symbol`, `file.ts::Type.method`, a `display`, or `path:line` (fresh index only).
-- One `phantomq` command per shell call, never chained with `;` or `&&` (output cut near 10 KB). `--limit 20`; above 100 cut to 100 (`meta.limit`).
-- On `not_found` pick from `did_you_mean`, or run `retry` if that is your symbol. On `ambiguous` rerun with a `matches[].display`.
-- Trust: `where`, `show`, `cochange`: from the reply; and `path` with `found` true and `confidence` >= 0.5, from the reply. Confirm any other `path` with one grep. `callers`, `callees`, `impact`, `diff-impact`: one grep; more on `confirm_with_grep`.
-- No index, or `meta.stale: true`: run `phantomq index` (writes only to Phantom's own data directory, never the repo). It cannot clear `meta.stale_cause`: sync or push, or grep.
+This tree has a Phantom index: run these for code structure before grep, nothing else needs reading first.
+- Symbols: `phantomq where NAME`, `phantomq show NAME`, `phantomq callers`, `phantomq callees`, `phantomq impact`, `phantomq path`; tree: `phantomq map`, `phantomq cochange`, `phantomq diff-impact`, `phantomq status`, `phantomq index`
+- NAME is a symbol, never a path (paths: `cochange`, `map --focus`): bare, Type::method, module::name, <crate>::item, Go pkg.Func, Type.Method, import/path.Func, TS Type.method, @scope/pkg::Symbol, file.ts::Type.method, or path:line (fresh index only); TS imports/barrels: `where`/`callers`/`impact` first.
+- One `phantomq` command per shell call, never chained with `;` or `&&` (output cut near 10 KB). `--limit 20` on where/show/callers/callees/impact/cochange/rank; above 100 cut to 100 (`meta.limit`).
+- `cochange FILE`: tracked files, docs too; `cochange --rust FILE`: indexed source only.
+- On `not_found`: `did_you_mean` or `retry`; never inspect the shim or run `index`. On `ambiguous`: a `matches[].display`.
+- Trust: `where`/`show`/`cochange` and `path` with `found` true and `confidence` >= 0.5, from the reply. Confirm any other `path` with one grep. `callers`, `callees`, `impact`, `diff-impact`: one grep; more on `confirm_with_grep`.
+- No index or `meta.stale`: `phantomq index` (writes only to Phantom's own data directory, never the repo). It cannot clear `meta.stale_cause`: sync or push, or grep.
 ```
 
 ### Over MCP
