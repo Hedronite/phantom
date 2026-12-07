@@ -8,8 +8,8 @@ use std::path::Path;
 use phantom_fractal_analyze::{CompletenessReason, Impact, ImpactOptions, impact};
 use phantom_fractal_extract::index;
 use phantom_fractal_lang::{
-    CallRef, Graph, Id, Language, LinkKind, Module, RefKind, ResolveInput, Resolver, Symbol,
-    SymbolKind, Target, TargetKind, UseBinding, Visibility,
+    CallRef, Graph, Id, Language, LinkKind, Module, Reason, RefKind, ResolveInput, Resolver,
+    Symbol, SymbolKind, Target, TargetKind, UseBinding, Visibility,
 };
 use phantom_fractal_lang_ts::module_resolve::{
     BarrelResolve, ModulePath, PackageLayout, resolve_barrel_export, resolve_relative_spec,
@@ -1061,4 +1061,238 @@ fn cross_file_use_alias_nodenext_run_check() {
         .expect("call edge to runCheck");
     assert_eq!(edge.reason, phantom_fractal_lang::Reason::UseAlias);
     assert!((edge.confidence - 1.0).abs() < f64::EPSILON);
+}
+// Appended to crates/phantom-fractal-lang-ts/tests/g0_ts_battery.rs (W21 P2).
+
+/// The refs and their edges for one file, so a row can assert both what the
+/// scan bound and what the resolver made of it.
+fn refs_of(input: &ResolveInput) -> Vec<(String, Option<String>)> {
+    input
+        .refs
+        .iter()
+        .map(|r| (r.text.clone(), r.receiver_type.clone()))
+        .collect()
+}
+
+fn typed_method_edges(input: &ResolveInput) -> Vec<(String, f64)> {
+    let g = graph_edges(input);
+    let mut out: Vec<(String, f64)> = g
+        .calls
+        .iter()
+        .filter(|e| e.reason == Reason::TypedMethod)
+        .map(|e| {
+            let target = input
+                .symbols
+                .iter()
+                .find(|s| s.id == e.target)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            (target, e.confidence)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// `const svc = new UserService(); svc.save();` binds `new:` at scan and
+/// resolves through the class to one `typed-method` edge at 0.8.
+#[test]
+fn w21_new_binding_reaches_typed_method() {
+    let input = build_input(&[TsFile {
+        path: "a.ts".into(),
+        content: "class UserService { save() {} }\nconst svc = new UserService();\nsvc.save();\n"
+            .into(),
+    }]);
+    assert!(
+        refs_of(&input)
+            .iter()
+            .any(|(text, hint)| text == "svc.save" && hint.as_deref() == Some("new:UserService")),
+        "{:?}",
+        refs_of(&input)
+    );
+    assert_eq!(
+        typed_method_edges(&input),
+        [("save".to_owned(), 0.8)],
+        "{:?}",
+        graph_edges(&input)
+    );
+}
+
+/// A typed parameter binds `type:` for the whole body, so `svc.save()`
+/// resolves the same way.
+#[test]
+fn w21_typed_parameter_reaches_typed_method() {
+    let input = build_input(&[TsFile {
+        path: "a.ts".into(),
+        content: "class UserService { save() {} }\nfunction f(svc: UserService) { svc.save(); }\n"
+            .into(),
+    }]);
+    assert!(
+        refs_of(&input)
+            .iter()
+            .any(|(text, hint)| text == "svc.save" && hint.as_deref() == Some("type:UserService")),
+        "{:?}",
+        refs_of(&input)
+    );
+    assert_eq!(
+        typed_method_edges(&input),
+        [("save".to_owned(), 0.8)],
+        "{:?}",
+        graph_edges(&input)
+    );
+}
+
+/// The annotation wins over the initializer: `let x: any = new
+/// UserService()` binds nothing, so `x.save()` stays untyped.
+#[test]
+fn w21_annotation_beats_the_new_initializer() {
+    let input = build_input(&[TsFile {
+        path: "a.ts".into(),
+        content: "class UserService { save() {} }\nlet x: any = new UserService();\nx.save();\n"
+            .into(),
+    }]);
+    assert!(
+        refs_of(&input).iter().all(|(text, _)| text != "x.save" || {
+            refs_of(&input)
+                .iter()
+                .any(|(t, hint)| t == "x.save" && hint.is_none())
+        }),
+        "{:?}",
+        refs_of(&input)
+    );
+    assert!(
+        typed_method_edges(&input).is_empty(),
+        "{:?}",
+        graph_edges(&input)
+    );
+}
+
+/// A later reassignment clears the binding, so the call after it carries
+/// no hint even though the declaration above it was typed.
+#[test]
+fn w21_reassignment_clears_the_binding() {
+    let input = build_input(&[TsFile {
+        path: "a.ts".into(),
+        content: "class Svc { save() {} }\nlet svc = new Svc();\nsvc = other;\nsvc.save();\n"
+            .into(),
+    }]);
+    assert!(
+        refs_of(&input)
+            .iter()
+            .any(|(text, hint)| text == "svc.save" && hint.is_none()),
+        "{:?}",
+        refs_of(&input)
+    );
+    assert!(
+        typed_method_edges(&input).is_empty(),
+        "{:?}",
+        graph_edges(&input)
+    );
+}
+
+/// A class with the same name in a module the call neither declares nor
+/// imports is not the type the call was written against: no edge.
+#[test]
+fn w21_typed_method_does_not_cross_into_an_unimported_module() {
+    let input = build_input(&[
+        TsFile {
+            path: "a.ts".into(),
+            content: "const local = new Service();\nlocal.save();\n".into(),
+        },
+        TsFile {
+            path: "b.ts".into(),
+            content: "export class Service { save() {} }\n".into(),
+        },
+    ]);
+    assert!(
+        refs_of(&input)
+            .iter()
+            .any(|(text, hint)| text == "local.save" && hint.as_deref() == Some("new:Service")),
+        "{:?}",
+        refs_of(&input)
+    );
+    assert!(
+        typed_method_edges(&input).is_empty(),
+        "{:?}",
+        graph_edges(&input)
+    );
+}
+
+/// The same call with the import in place does resolve: the reachability
+/// rule is the import, not the file.
+#[test]
+fn w21_typed_method_follows_the_import() {
+    let input = build_input(&[
+        TsFile {
+            path: "a.ts".into(),
+            content:
+                "import { Service } from \"./b\";\nconst local = new Service();\nlocal.save();\n"
+                    .into(),
+        },
+        TsFile {
+            path: "b.ts".into(),
+            content: "export class Service { save() {} }\n".into(),
+        },
+    ]);
+    assert_eq!(
+        typed_method_edges(&input),
+        [("save".to_owned(), 0.8)],
+        "{:?}",
+        graph_edges(&input)
+    );
+}
+
+/// A utility wrapper, a primitive and a union name no one class, so none of
+/// them binds a hint.
+#[test]
+fn w21_reserved_and_wrapped_types_bind_nothing() {
+    for annotation in [
+        "Partial<Svc>",
+        "Record<string, Svc>",
+        "Promise<Svc>",
+        "string",
+        "number | Svc",
+        "unknown",
+        "object",
+        "never",
+        "void",
+        "null",
+        "undefined",
+        "string | Svc",
+    ] {
+        let src =
+            format!("class Svc {{ save() {{}} }}\nfunction g(v: {annotation}) {{ v.save(); }}\n");
+        let input = build_input(&[TsFile {
+            path: "a.ts".into(),
+            content: src.clone(),
+        }]);
+        assert!(
+            refs_of(&input)
+                .iter()
+                .any(|(text, hint)| text == "v.save" && hint.is_none()),
+            "{annotation}: {:?}",
+            refs_of(&input)
+        );
+    }
+}
+
+/// A single bare class name does bind, and a generic over one does too.
+#[test]
+fn w21_plain_and_generic_class_names_bind() {
+    for (annotation, want) in [("Svc", "type:Svc"), ("Box<Svc>", "type:Box")] {
+        let src = format!(
+            "class Svc {{ save() {{}} }}\nclass Box<T> {{}}\nfunction g(v: {annotation}) {{ v.save(); }}\n"
+        );
+        let input = build_input(&[TsFile {
+            path: "a.ts".into(),
+            content: src,
+        }]);
+        assert!(
+            refs_of(&input)
+                .iter()
+                .any(|(text, hint)| text == "v.save" && hint.as_deref() == Some(want)),
+            "{annotation}: {:?}",
+            refs_of(&input)
+        );
+    }
 }

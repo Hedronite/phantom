@@ -157,6 +157,18 @@ fn typed_method_resolves_with_hint() {
         modules: vec![file_module(1, "a.ts")],
         symbols: vec![
             Symbol {
+                id: 9,
+                kind: SymbolKind::Class,
+                name: "Registry".into(),
+                owner: None,
+                owner_path: None,
+                trait_name: None,
+                scope: String::new(),
+                module: Some(1),
+                file: "a.ts".into(),
+                signature: None,
+            },
+            Symbol {
                 id: 10,
                 kind: SymbolKind::Method,
                 name: "register".into(),

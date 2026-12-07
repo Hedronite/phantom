@@ -28,6 +28,7 @@ percent, and the most unexplained survivors.
 | `phantom-fractal-proto` | library-core | 95 | 90 | 90 | 6 / 6 | 95, 0 |
 | `phantom-fractal-lang` | library-core | 95 | 90 | 90 | 6 / 6 | 95, 0 |
 | `phantom-fractal-lang-rust` | library-core | 95 | 90 | 90 | 6 / 6 | 95, 0 |
+| `phantom-fractal-lang-ts` | library-core | 95 | 90 | 90 | 6 / 6 | 95, 0 |
 | `phantom-fractal-extract` | library-core | 95 | 90 | 90 | 6 / 6 | 95, 0 |
 | `phantom-fractal-analyze` | library-core | 95 | 90 | 90 | 6 / 6 | 95, 0 |
 | `phantom-fractal-store` | library-core | 95 | 90 | 90 | 6 / 6 | 95, 0 |

@@ -1,6 +1,7 @@
 #![allow(clippy::too_many_arguments, clippy::collapsible_if)]
 //! TypeScript / TSX extractor and driver (W18 G2a).
 
+mod ban_match;
 pub mod driver;
 mod extract;
 pub mod jsonc;

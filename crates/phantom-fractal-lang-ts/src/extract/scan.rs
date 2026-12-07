@@ -1,9 +1,12 @@
 //! Iterative reference scan with visit and stack depth caps.
 
+use std::collections::HashMap;
+
 use phantom_fractal_lang::{Caller, Extract, Import, RefKind, Reference, Visibility};
 use tree_sitter::Node;
 
 use super::detail::{callable_value_node, node_text, start_col, start_line};
+use crate::ban_match::is_eval_or_function_callee;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScanLimits {
@@ -292,26 +295,283 @@ fn next_scan_context(
     (caller.clone(), next_class)
 }
 
+/// One entry of the scan's work stack. `PopScope` closes the lexical
+/// scope its `Visit` opened, so it is pushed before that node's children
+/// and popped after them.
+enum Work<'tree> {
+    Visit {
+        node: Node<'tree>,
+        caller: Option<Caller>,
+        class_name: Option<String>,
+        depth: usize,
+    },
+    PopScope,
+}
+
+/// The lexical bindings a call's receiver can be read against: one frame
+/// per enclosing scope, innermost last. A name bound to `None` shadows an
+/// outer binding with the same name, which is how an untyped declaration
+/// or a reassignment clears a hint instead of losing the name.
+pub(crate) struct ScopeTypes {
+    frames: Vec<HashMap<String, Option<String>>>,
+    max_frames: usize,
+}
+
+impl ScopeTypes {
+    fn new(max_frames: usize) -> Self {
+        Self {
+            frames: Vec::new(),
+            max_frames,
+        }
+    }
+
+    fn open(&mut self) {
+        if self.frames.len() < self.max_frames {
+            self.frames.push(HashMap::new());
+        }
+    }
+
+    fn close(&mut self) {
+        self.frames.pop();
+    }
+
+    fn bind(&mut self, name: &str, hint: Option<String>) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.insert(name.to_owned(), hint);
+        }
+    }
+
+    /// The innermost binding of `name`, an outer frame's when the inner
+    /// frames do not name it, and `None` when it is shadowed or unbound.
+    pub(crate) fn lookup(&self, name: &str) -> Option<&str> {
+        for frame in self.frames.iter().rev() {
+            if let Some(bound) = frame.get(name) {
+                return bound.as_deref();
+            }
+        }
+        None
+    }
+}
+
+fn opens_scope(kind: &str) -> bool {
+    matches!(
+        kind,
+        "function_declaration"
+            | "generator_function_declaration"
+            | "function_expression"
+            | "generator_function"
+            | "arrow_function"
+            | "method_definition"
+            | "abstract_method_signature"
+            | "statement_block"
+            | "catch_clause"
+            | "class_body"
+            | "class_declaration"
+            | "abstract_class_declaration"
+    )
+}
+
 pub(crate) fn scan_tree(root: Node<'_>, src: &[u8], path: &str, out: &mut Extract) -> bool {
     let is_tsx = path.ends_with(".tsx");
-    let mut runner = Runner {
-        visits: 0,
-        limits: default_limits(),
-    };
-    let mut stack = vec![(root, None, None::<String>)];
-    while let Some((node, caller, class_name)) = stack.pop() {
-        if runner.over_budget(stack.len()) {
+    let limits = default_limits();
+    let mut runner = Runner { visits: 0, limits };
+    let mut scopes = ScopeTypes::new(limits.max_stack_depth);
+    scopes.open();
+    let mut stack = vec![Work::Visit {
+        node: root,
+        caller: None,
+        class_name: None,
+        depth: 0,
+    }];
+    while let Some(work) = stack.pop() {
+        let Work::Visit {
+            node,
+            caller,
+            class_name,
+            depth,
+        } = work
+        else {
+            scopes.close();
+            continue;
+        };
+        if runner.over_budget(depth) {
             return true;
         }
-        record_node(node, src, is_tsx, caller.as_ref(), out);
+        record_node(node, src, is_tsx, caller.as_ref(), &scopes, out);
+        bind_node(node, src, &mut scopes);
+        let opening = opens_scope(node.kind());
+        if opening {
+            scopes.open();
+            stack.push(Work::PopScope);
+        }
         let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
+        let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
+        for child in children.into_iter().rev() {
             let (next_caller, next_class) =
                 next_scan_context(node, child, src, &caller, &class_name);
-            stack.push((child, next_caller, next_class));
+            stack.push(Work::Visit {
+                node: child,
+                caller: next_caller,
+                class_name: next_class,
+                depth: depth.saturating_add(1),
+            });
         }
     }
     false
+}
+
+/// Type names that name no single class: a utility wrapper, a primitive,
+/// the empty or bottom types, and the dynamic ones.
+const TYPE_WRAPPERS: &[&str] = &[
+    "Partial",
+    "Required",
+    "Readonly",
+    "Pick",
+    "Omit",
+    "Record",
+    "Promise",
+    "Array",
+    "Map",
+    "Set",
+    "ReturnType",
+    "Awaited",
+];
+
+const TYPE_RESERVED: &[&str] = &[
+    "any",
+    "unknown",
+    "object",
+    "never",
+    "void",
+    "null",
+    "undefined",
+    "this",
+    "string",
+    "number",
+    "boolean",
+    "symbol",
+    "bigint",
+    "unknown",
+];
+
+fn unusable_type(name: &str) -> bool {
+    TYPE_WRAPPERS.contains(&name) || TYPE_RESERVED.contains(&name)
+}
+
+/// The type a `type_annotation` names, as `type:Base`, only when it names
+/// one plain class: a bare `type_identifier`, or a `generic_type` whose
+/// base is not a utility wrapper. Everything else is left unbound, so a
+/// call on it stays untyped rather than resolving to the wrong class.
+fn type_hint(annotation: Node<'_>, src: &[u8]) -> Option<String> {
+    let name = type_name(annotation.named_child(0)?, src)?;
+    (!unusable_type(name)).then(|| format!("type:{name}"))
+}
+
+/// The bare name a type node names: a `type_identifier`'s text, or a
+/// `generic_type`'s base without its qualifier. Anything else, such as a
+/// union or an object type, names no one class.
+fn type_name<'a>(node: Node<'a>, src: &'a [u8]) -> Option<&'a str> {
+    let named = match node.kind() {
+        "type_identifier" => node,
+        "generic_type" => node.child_by_field_name("name")?,
+        _ => return None,
+    };
+    let text = node_text(named, src).trim();
+    text.rsplit('.').next().filter(|name| !name.is_empty())
+}
+
+/// The hint a declarator's own initializer gives, as `new:Foo`, only for a
+/// direct `new Foo(...)` whose constructor is a bare identifier.
+fn new_hint(value: Node<'_>, src: &[u8]) -> Option<String> {
+    if value.kind() != "new_expression" {
+        return None;
+    }
+    let ctor = value.child_by_field_name("constructor")?;
+    if ctor.kind() != "identifier" {
+        return None;
+    }
+    let name = node_text(ctor, src).trim();
+    (!name.is_empty()).then(|| format!("new:{name}"))
+}
+
+/// The kinds a destructuring pattern names a variable with: a plain
+/// `identifier`, an object shorthand's, and a renamed pair's binding.
+fn binds_identifier(kind: &str) -> bool {
+    matches!(kind, "identifier" | "shorthand_property_identifier_pattern")
+}
+
+/// Every identifier a destructuring pattern binds, shadowed to untyped.
+fn shadow_pattern(pattern: Node<'_>, src: &[u8], scopes: &mut ScopeTypes) {
+    if binds_identifier(pattern.kind()) {
+        scopes.bind(node_text(pattern, src).trim(), None);
+        return;
+    }
+    let mut cursor = pattern.walk();
+    for child in pattern.named_children(&mut cursor) {
+        shadow_pattern(child, src, scopes);
+    }
+}
+
+fn bind_parameter(node: Node<'_>, src: &[u8], scopes: &mut ScopeTypes) {
+    // The grammar puts a plain parameter's identifier in `pattern` and a
+    // rest parameter's in `name`.
+    let bound = node
+        .child_by_field_name("name")
+        .or_else(|| node.child_by_field_name("pattern"));
+    let Some(name) = bound else {
+        return;
+    };
+    if !is_identifier_binding(name) {
+        shadow_pattern(name, src, scopes);
+        return;
+    }
+    let hint = node
+        .child_by_field_name("type")
+        .and_then(|annotation| type_hint(annotation, src));
+    scopes.bind(node_text(name, src).trim(), hint);
+}
+
+/// The annotation comes first and only its absence lets the initializer
+/// speak, so `let x: any = new Foo()` binds nothing rather than `new:Foo`.
+fn bind_declarator(node: Node<'_>, src: &[u8], scopes: &mut ScopeTypes) {
+    let Some(name) = node.child_by_field_name("name") else {
+        return;
+    };
+    if !is_identifier_binding(name) {
+        shadow_pattern(name, src, scopes);
+        return;
+    }
+    let hint = match node.child_by_field_name("type") {
+        Some(annotation) => type_hint(annotation, src),
+        None => node
+            .child_by_field_name("value")
+            .and_then(|value| new_hint(value, src)),
+    };
+    scopes.bind(node_text(name, src).trim(), hint);
+}
+
+/// A reassignment says nothing about the new value's type, so it clears
+/// whatever the declaration bound: a later call on the name is untyped.
+fn bind_assignment(node: Node<'_>, src: &[u8], scopes: &mut ScopeTypes) {
+    let Some(left) = node.child_by_field_name("left") else {
+        return;
+    };
+    if left.kind() == "identifier" {
+        scopes.bind(node_text(left, src).trim(), None);
+    } else {
+        shadow_pattern(left, src, scopes);
+    }
+}
+
+/// Binds what `node` declares. A visit is in source order, so a binding is
+/// in the scope before any call that follows it and not before one above.
+fn bind_node(node: Node<'_>, src: &[u8], scopes: &mut ScopeTypes) {
+    match node.kind() {
+        "required_parameter" | "optional_parameter" => bind_parameter(node, src, scopes),
+        "variable_declarator" => bind_declarator(node, src, scopes),
+        "assignment_expression" => bind_assignment(node, src, scopes),
+        _ => {}
+    }
 }
 
 fn record_node(
@@ -319,9 +579,10 @@ fn record_node(
     src: &[u8],
     is_tsx: bool,
     caller: Option<&Caller>,
+    scopes: &ScopeTypes,
     out: &mut Extract,
 ) {
-    if record_common_node(node, src, caller, out) {
+    if record_common_node(node, src, caller, scopes, out) {
         return;
     }
     if is_tsx {
@@ -333,10 +594,11 @@ fn record_common_node(
     node: Node<'_>,
     src: &[u8],
     caller: Option<&Caller>,
+    scopes: &ScopeTypes,
     out: &mut Extract,
 ) -> bool {
     match node.kind() {
-        "call_expression" => record_call(node, src, caller, out),
+        "call_expression" => record_call(node, src, caller, scopes, out),
         "new_expression" => record_new(node, src, caller, out),
         "import_statement" | "export_statement" => record_source_import(node, src, out),
         "member_expression" => record_member_value(node, src, out),
@@ -624,7 +886,13 @@ fn is_stringish(kind: &str) -> bool {
 
 pub(crate) const TS_DYNAMIC_CALLEE: &str = "__ts_dynamic__";
 
-fn record_call(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Extract) {
+fn record_call(
+    node: Node<'_>,
+    src: &[u8],
+    caller: Option<&Caller>,
+    scopes: &ScopeTypes,
+    out: &mut Extract,
+) {
     let Some(func) = node.child_by_field_name("function") else {
         return;
     };
@@ -647,7 +915,14 @@ fn record_call(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Ex
     if try_dynamic_import_literal(node, func, src, caller, out) {
         return;
     }
-    push_call_ref(node, node_text(func, src), call_ref_kind(func), caller, out);
+    push_call_ref(
+        node,
+        node_text(func, src),
+        call_ref_kind(func),
+        caller,
+        Some(scopes),
+        out,
+    );
 }
 
 fn optional_chain_in_call(text: &str) -> bool {
@@ -740,7 +1015,7 @@ fn record_new(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Ext
         push_call_ref_dynamic(node, text, RefKind::Call, caller, out);
         return;
     }
-    push_call_ref(node, text, RefKind::Call, caller, out);
+    push_call_ref(node, text, RefKind::Call, caller, None, out);
 }
 
 fn is_banned_call_text(text: &str) -> bool {
@@ -759,18 +1034,7 @@ fn is_bracket_indexed(text: &str) -> bool {
 }
 
 fn is_banned_identifier(text: &str) -> bool {
-    if is_eval_identifier(text) {
-        return true;
-    }
-    is_function_constructor(text)
-}
-
-fn is_eval_identifier(text: &str) -> bool {
-    text == "eval" || text.ends_with(".eval")
-}
-
-fn is_function_constructor(text: &str) -> bool {
-    text == "Function" || text.contains("new Function")
+    is_eval_or_function_callee(text)
 }
 
 fn push_call_ref_dynamic(
@@ -780,7 +1044,7 @@ fn push_call_ref_dynamic(
     caller: Option<&Caller>,
     out: &mut Extract,
 ) {
-    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_CALLEE, caller, out);
+    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_CALLEE, caller, None, out);
 }
 
 fn push_call_ref(
@@ -788,9 +1052,10 @@ fn push_call_ref(
     text: &str,
     kind: RefKind,
     caller: Option<&Caller>,
+    scopes: Option<&ScopeTypes>,
     out: &mut Extract,
 ) {
-    push_call_ref_with_segment(node, text, kind, &last_segment(text), caller, out);
+    push_call_ref_with_segment(node, text, kind, &last_segment(text), caller, scopes, out);
 }
 
 fn method_receiver_segment(text: &str, kind: RefKind) -> Option<&str> {
@@ -811,12 +1076,20 @@ fn pascal_receiver_type(recv: &str) -> Option<String> {
         .map(|_| format!("type:{recv}"))
 }
 
-fn method_receiver_type(text: &str, kind: RefKind) -> Option<String> {
+/// The receiver's type: a PascalCase name is the type itself
+/// (`Foo.bar()`), and a plain lower-case identifier is whatever the
+/// lexical scope bound it to, which is `None` when it was declared
+/// untyped, annotated with a type that names no one class, or reassigned.
+fn method_receiver_type(text: &str, kind: RefKind, scopes: Option<&ScopeTypes>) -> Option<String> {
     let recv = method_receiver_segment(text, kind)?;
     if receiver_skips_type_hint(recv) {
         return None;
     }
-    pascal_receiver_type(recv)
+    let scoped = scopes.filter(|_| recv.chars().next().is_some_and(|c| c.is_ascii_lowercase()));
+    match scoped {
+        Some(scopes) => scopes.lookup(recv).map(str::to_owned),
+        None => pascal_receiver_type(recv),
+    }
 }
 
 fn push_call_ref_with_segment(
@@ -825,6 +1098,7 @@ fn push_call_ref_with_segment(
     kind: RefKind,
     segment: &str,
     caller: Option<&Caller>,
+    scopes: Option<&ScopeTypes>,
     out: &mut Extract,
 ) {
     out.refs.push(Reference {
@@ -836,7 +1110,7 @@ fn push_call_ref_with_segment(
         scope: String::new(),
         from: caller.cloned(),
         receiver: call_receiver(text, kind),
-        receiver_type: method_receiver_type(text, kind),
+        receiver_type: method_receiver_type(text, kind, scopes),
         shadowed: false,
     });
 }
@@ -1193,12 +1467,12 @@ mod tests {
 
     #[test]
     fn banned_identifier_branches() {
-        assert!(super::is_eval_identifier("eval"));
-        assert!(super::is_eval_identifier("obj.eval"));
-        assert!(!super::is_eval_identifier("evaluate"));
-        assert!(super::is_function_constructor("Function"));
-        assert!(super::is_function_constructor("new Function"));
-        assert!(!super::is_function_constructor("MyFunction"));
+        assert!(super::is_banned_identifier("eval"));
+        assert!(super::is_banned_identifier("obj.eval"));
+        assert!(!super::is_banned_identifier("evaluate"));
+        assert!(super::is_banned_identifier("Function"));
+        assert!(super::is_banned_identifier("new Function"));
+        assert!(!super::is_banned_identifier("MyFunction"));
         assert!(super::is_banned_call_text("obj[k]"));
         assert!(super::is_banned_call_text("eval"));
         assert!(!super::is_banned_call_text("plain"));
@@ -1798,5 +2072,153 @@ mod tests {
         assert!(!super::callable_body_child(method, name));
         let stmts = method.child_by_field_name("body").expect("stmt body");
         assert!(super::callable_body_child(method, stmts));
+    }
+    // Appended to crates/phantom-fractal-lang-ts/src/extract/scan.rs tests.
+
+    /// A reassignment through a member target, `obj.v = ...`, rebinds
+    /// nothing: only a bare identifier's assignment clears its own hint.
+    #[test]
+    fn w21_a_member_assignment_clears_nothing() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "class Svc { save() {} }\nfunction f(v: Svc) { obj.v = 1; v.save(); }\n",
+            )
+            .unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "v.save")
+            .expect("v.save");
+        assert_eq!(
+            call.receiver_type.as_deref(),
+            Some("type:Svc"),
+            "{:?}",
+            call
+        );
+    }
+
+    /// A destructuring assignment, `({ v } = o)`, clears the name it
+    /// binds, so the call after it is untyped.
+    #[test]
+    fn w21_a_destructuring_assignment_clears_its_names() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "class Svc { save() {} }\nfunction f(v: Svc) { ({ v } = o); v.save(); }\n",
+            )
+            .unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "v.save")
+            .expect("v.save");
+        assert!(call.receiver_type.is_none(), "{:?}", call);
+    }
+
+    /// The scope a call sits in answers: a parameter's binding is found
+    /// while that scope is still open, which is what closing balances.
+    #[test]
+    fn w21_a_parameter_binding_answers_inside_its_body() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "class Svc { save() {} }\nfunction f(v: Svc) { v.save(); }\n",
+            )
+            .unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "v.save")
+            .expect("v.save");
+        assert_eq!(
+            call.receiver_type.as_deref(),
+            Some("type:Svc"),
+            "{:?}",
+            call
+        );
+    }
+    // Appended to crates/phantom-fractal-lang-ts/src/extract/scan.rs tests
+    // (W21 P2 quality gates): each row kills a mutant that the battery left.
+
+    /// A binding made inside a closed block does not follow the name out,
+    /// and a function is a scope of its own, so the module binding the
+    /// call actually sees is the one that answers.
+    #[test]
+    fn w21_a_closed_scope_does_not_lend_its_binding_out() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "class Svc { save() {} }\nconst v = new Svc();\n\
+                 function g() { { const v = 1; } v.save(); }\n",
+            )
+            .unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "v.save")
+            .expect("v.save");
+        assert_eq!(call.receiver_type.as_deref(), Some("new:Svc"), "{:?}", call);
+    }
+
+    /// A destructuring binding shadows a typed one with an untyped name in
+    /// the same scope, so the call after it carries no hint.
+    #[test]
+    fn w21_destructuring_shadows_a_typed_binding() {
+        let lang = TsLanguage::new();
+        let out = lang
+            .extract_path(
+                "a.ts",
+                "class Svc { save() {} }\nfunction f(v: Svc) { const { v } = o; v.save(); }\n",
+            )
+            .unwrap();
+        let call = out
+            .refs
+            .iter()
+            .find(|r| r.text == "v.save")
+            .expect("v.save");
+        assert!(call.receiver_type.is_none(), "{:?}", call);
+    }
+
+    /// The frame cap is a real bound: with no frames allowed, `open` adds
+    /// none and nothing binds, so every lookup stays unbound.
+    #[test]
+    fn w21_the_scope_frame_cap_is_a_bound() {
+        let mut closed = super::ScopeTypes::new(0);
+        closed.open();
+        closed.bind("v", Some("type:Svc".to_owned()));
+        assert_eq!(closed.lookup("v"), None);
+        let mut one = super::ScopeTypes::new(1);
+        one.open();
+        one.bind("v", Some("type:Svc".to_owned()));
+        assert_eq!(one.lookup("v"), Some("type:Svc"));
+    }
+
+    /// Every scope the grammar opens is one, and a plain expression is not.
+    #[test]
+    fn w21_opens_scope_names_the_scope_nodes() {
+        for kind in [
+            "function_declaration",
+            "generator_function_declaration",
+            "function_expression",
+            "generator_function",
+            "arrow_function",
+            "method_definition",
+            "abstract_method_signature",
+            "statement_block",
+            "catch_clause",
+            "class_body",
+            "class_declaration",
+            "abstract_class_declaration",
+        ] {
+            assert!(super::opens_scope(kind), "{kind}");
+        }
+        for kind in ["identifier", "call_expression", "type_annotation"] {
+            assert!(!super::opens_scope(kind), "{kind}");
+        }
     }
 }
