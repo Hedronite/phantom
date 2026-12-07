@@ -21,6 +21,10 @@
 //!
 //! Goldens are `tests/goldens/map/cochange-<detail>-<budget>.txt`;
 //! `PHANTOM_BLESS=1` rewrites them.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fmt::Write as _;
 use std::fs;

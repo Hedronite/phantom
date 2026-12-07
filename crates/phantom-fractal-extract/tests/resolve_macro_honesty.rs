@@ -1,5 +1,9 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! Macro-token path edges stay below 1.0 confidence (W17 P2).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 mod fixture;

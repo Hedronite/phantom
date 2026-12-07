@@ -1,6 +1,8 @@
-#![allow(unused_variables, dead_code, unused_imports)]
 //! The index pass over `fixtures/resolve-self`, checked against its
 //! `EXPECTED.md` (SPEC-w4 G1d).
+
+#![allow(unused_variables, dead_code, unused_imports)]
+#![expect(clippy::expect_used, reason = "test fixtures are expected to hold")]
 
 mod common;
 mod fixture;

@@ -2,6 +2,10 @@
 //! busy database before any open, the `mode=ro&immutable=1` read moves
 //! nothing in the data dir, the getters serve, writes refuse, and the
 //! post-read re-check mirrors the gate.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;

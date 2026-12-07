@@ -1,6 +1,10 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! Rank read through [`Store`] after indexing `fixtures/graph`
 //! (SPEC-w7 G1b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

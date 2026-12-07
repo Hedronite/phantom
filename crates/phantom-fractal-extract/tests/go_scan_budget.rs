@@ -1,5 +1,9 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! Go scan-budget index must count toward `source_skipped` (rebuild parse_errors path).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

@@ -14,6 +14,10 @@
 //! fails the test; on Linux the test is compiled out, and the G3a
 //! fake-`git` test covers no-spawn.
 #![cfg(target_os = "macos")]
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

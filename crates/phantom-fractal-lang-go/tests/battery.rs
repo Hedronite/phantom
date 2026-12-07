@@ -1,6 +1,10 @@
 #![allow(unused_variables)]
 //! Contract tests covering G0 Go battery semantics across build tags, go.mod/go.work,
 //! GoLanguage extraction, and GoResolver Tiers 1-3.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;

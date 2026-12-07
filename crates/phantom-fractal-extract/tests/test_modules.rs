@@ -1,6 +1,10 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! `Graph.test_modules`: every module whose declaration has `cfg_test`, and
 //! every module below one (SPEC-w5 G1a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_extract::graph::{Graph, Manifest, SourceFile, build};
 use phantom_fractal_lang::{Language, ModDecl};

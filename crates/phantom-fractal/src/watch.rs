@@ -401,6 +401,10 @@ fn is_cochange_fresh(store: &Store, head: &str, window: &Window) -> Result<bool,
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use std::fs;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Barrier};

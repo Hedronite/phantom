@@ -1,5 +1,9 @@
 //! Directory chain work: W2's `0700` and `0600` rows, plus the W3
 //! symlink refusal and effective-uid rows.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

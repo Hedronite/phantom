@@ -2,6 +2,10 @@
 //! `parse_skipped_files`, through the real `fract` binary: on an incremental
 //! reindex and on a full rebuild (SPEC-w17 G3 F1). A shorter chain of the same
 //! shape, under the backstop, stays exactly answerable.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 mod support;
 
 use std::fs;

@@ -404,6 +404,10 @@ fn is_pruned(root: &Path, path: &str, registry: &Registry<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use crate::DynLang;
     use crate::path_lang::PathProbe;
 

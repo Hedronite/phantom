@@ -6,6 +6,10 @@
 //! one `git fast-import` stream with fixed times and identity, and `git
 //! reset --hard`, with no system or global config, a temp `HOME` and no
 //! hooks.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

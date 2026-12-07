@@ -5,6 +5,10 @@
 //! times and identity, no system or global config, a temp `HOME` and no
 //! hooks. The tests read the work tree themselves, as the extract crate's
 //! caller does, and pass every file as kept.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

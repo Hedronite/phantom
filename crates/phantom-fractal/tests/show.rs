@@ -2,6 +2,10 @@
 //! and against small generated trees for the caps and the source
 //! statuses, with the data directory in a second temp directory
 //! (SPEC-w6 G1b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fmt::Write as _;
 use std::fs;

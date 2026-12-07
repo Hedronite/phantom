@@ -1,6 +1,10 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! The index pass over `fixtures/resolve`, checked against its
 //! `EXPECTED.md` (SPEC-w3 G2c, G2d).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 mod fixture;

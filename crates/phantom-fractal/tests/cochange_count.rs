@@ -4,6 +4,10 @@
 //! The counts are checked against a count made here from `git log`, one
 //! per kept commit, for every tracked file; the test runs `git`, Phantom
 //! never does.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

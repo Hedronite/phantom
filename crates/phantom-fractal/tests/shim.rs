@@ -1,4 +1,8 @@
 //! Integration tests for `scripts/phantom-fractal-ssh` using a fake `ssh` on `PATH`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

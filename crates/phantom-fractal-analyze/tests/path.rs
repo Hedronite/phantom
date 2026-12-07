@@ -1,6 +1,10 @@
 #![allow(unused_variables)]
 //! `path` (SPEC-w9 G3a, D9) on hand-built graphs, against a brute-force
 //! search on seeded random ones, and on an indexed fixture.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

@@ -4,6 +4,10 @@
 //!
 //! A read must answer from a stale index without re-indexing it, so every
 //! read here leaves the database and its WAL as they were.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

@@ -1,6 +1,10 @@
 #![allow(unused_variables)]
 //! End-to-end G0 red-first 0-false-exact Go battery (`B01`..`B28b`) through
 //! `phantom_fractal_extract::{index, diff}`, `Store`, and `phantom_fractal_analyze::{impact, impact_many}`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeSet;
 use std::fs;

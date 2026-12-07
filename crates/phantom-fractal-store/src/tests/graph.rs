@@ -1,5 +1,9 @@
 //! Crate-graph API rows (G1c): write, resolve, replace, match, and the
 //! caller counters.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeSet;
 

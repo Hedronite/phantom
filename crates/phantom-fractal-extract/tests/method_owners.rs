@@ -1,6 +1,10 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! The `(method, type)` owner pairs an index pass hands the store
 //! (SPEC-w6 G0b): the `self-method` owner match, never a name match.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

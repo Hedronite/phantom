@@ -1,5 +1,9 @@
 //! `MacroArg` refs placed by their shape over hand-built inputs
 //! (SPEC-w12 G1b, D5).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

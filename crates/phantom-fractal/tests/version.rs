@@ -1,6 +1,10 @@
 //! `version` and the global `--json`: one envelope line, the same under
 //! every spelling and both binaries, with no index, no store, no data
 //! directory, and no `HOME` (SPEC-w5 G3c).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -133,6 +133,10 @@ fn executable(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use std::fs;
     use std::path::{Path, PathBuf};
 

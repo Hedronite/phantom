@@ -1,4 +1,8 @@
 //! Seam 1b `fract facts` probes (SPEC-w19 G3b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

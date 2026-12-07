@@ -1,4 +1,8 @@
 //! Receiver type hints on method calls (SPEC-w10 G2a, D5).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Language, RefKind};
 use phantom_fractal_lang_rust::{MAX_HINT_VISITS, RustLanguage};

@@ -6,6 +6,10 @@
 //! edges. The iteration stops within 1e-6 in L1, not at the fixed point,
 //! so each test also checks the fixed point solved by hand, to 1e-5.
 //! A test symbol's edges carry [`TEST_FACTOR`] of its damped score.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_analyze::{
     EdgeKind, IMPL_WEIGHT, IMPORT_WEIGHT, Iteration, PRIOR_BOOST, RankEdge, RankNode, RankSource,

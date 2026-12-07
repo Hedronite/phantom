@@ -3,6 +3,10 @@
 //! change, and checks the probe's lists and flags; then it runs the index
 //! pass and checks that the pass did exactly what the probe said, and that
 //! a probe after it is fresh.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

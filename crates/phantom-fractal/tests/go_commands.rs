@@ -5,6 +5,10 @@
 //! A Go name is spelled with `.`: `pkg.Func`, `Type.Method`,
 //! `import/path.Type.Method`, `dir/f.go::Type.Method` and `dir/f.go:LINE`.
 //! Whatever a reply prints must read back as the same symbol.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

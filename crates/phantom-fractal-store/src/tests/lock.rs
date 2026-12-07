@@ -5,6 +5,10 @@
 //! The two-process spawn re-runs this test binary with a single gated
 //! child test and a lock path in the environment; the child holds the
 //! lock until the parent kills it. Only tests spawn processes here.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::io::Read;

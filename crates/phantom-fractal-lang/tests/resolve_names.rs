@@ -3,6 +3,10 @@
 //! The store keeps these texts in `edges.kind`, `edges.reason`,
 //! `edges.src_kind` and `edges.dst_kind`, so each one is fixed here as the
 //! documentation names it.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{ItemKind, LinkKind, LinkReason, Node, Reason, SymbolKind};
 

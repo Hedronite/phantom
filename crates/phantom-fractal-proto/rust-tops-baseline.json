@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "crate": "phantom-fractal-proto",
+  "functions": {
+    "src/lib.rs::ErrorKind::exit_code": 8.0
+  },
+  "lints": {
+    "src/lib.rs::clippy::exhaustive_enums": 4,
+    "src/lib.rs::clippy::fn_params_excessive_bools": 2,
+    "src/lib.rs::clippy::indexing_slicing": 20,
+    "src/lib.rs::missing_docs": 30
+  },
+  "suppressions": {
+    "src/lib.rs::expect(clippy::expect_used)": 1
+  }
+}

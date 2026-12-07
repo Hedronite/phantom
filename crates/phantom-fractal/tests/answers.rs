@@ -4,6 +4,10 @@
 //! sit after the old keys and go first under a budget. And SPEC-w16 G1b,
 //! on the command line and over MCP: the crate-name and `path:line` forms,
 //! the `retry` of a miss, and a limit above 100.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeSet;
 use std::io::Write;

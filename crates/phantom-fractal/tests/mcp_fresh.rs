@@ -5,6 +5,10 @@
 //! Each tool result's text item must be the command line's line for the
 //! same arguments, byte for byte, and its `structuredContent` must parse
 //! equal to it.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

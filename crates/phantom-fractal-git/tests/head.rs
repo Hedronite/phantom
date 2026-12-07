@@ -1,4 +1,8 @@
 //! `head`: HEAD's oid without a walk (SPEC-w8 G3a, the G3 contract).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

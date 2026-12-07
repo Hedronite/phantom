@@ -9,6 +9,10 @@
 //!
 //! The file carries no content, so another writer's only contention
 //! evidence is the lock itself. `WriterLock` writes nothing while held.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

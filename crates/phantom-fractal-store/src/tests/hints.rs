@@ -1,6 +1,10 @@
 //! The receiver hints and the signatures the G2b store wire
 //! carries: put from the extractor, read back through the resolver,
 //! dumped, never rewritten by a second resolve.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use super::{TempDb, assert_outside_workspace};
 use crate::Store;

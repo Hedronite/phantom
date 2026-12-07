@@ -560,6 +560,10 @@ fn ordered_lists(store: &Store, answer: &ManyImpact, limit: u64) -> OrderedLists
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use phantom_fractal_analyze::{ImpactOptions, Via};
 
     use super::*;

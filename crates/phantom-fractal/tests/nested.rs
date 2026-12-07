@@ -1,5 +1,9 @@
 //! CLI resolution and graph queries over nested inner `fn` items in
 //! `fixtures/resolve-nested` (SPEC-w16 G2).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeSet;
 use std::process::Command;

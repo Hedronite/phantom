@@ -1,4 +1,8 @@
 //! Verifies TypeScript fixtures under `fixtures/ts-*` against EXPECTED.md front matter.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

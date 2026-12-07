@@ -1,6 +1,10 @@
 //! Co-change history tests (SPEC-w8 G1b): the write replaces the scan
 //! in one transaction, the reads answer bound, and an identical scan
 //! leaves the db bytes unchanged.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang_rust::RustLanguage;
 

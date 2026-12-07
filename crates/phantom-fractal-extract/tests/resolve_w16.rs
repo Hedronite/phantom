@@ -1,6 +1,10 @@
 #![allow(unused_variables)]
 //! Integration tests for W16 G1a `extract::resolve_query`:
 //! `<crate>::` workspace aliases and `path:line` freshness enforcement.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

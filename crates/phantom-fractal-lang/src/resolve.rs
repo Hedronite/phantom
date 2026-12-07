@@ -6,6 +6,10 @@
 //! beside them the `import` and `impl` [`Link`]s. Nothing here resolves
 //! anything. Ids are the store's row ids. Paths are repo-relative and
 //! `/`-separated.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use crate::{ItemKind, RefKind};
 

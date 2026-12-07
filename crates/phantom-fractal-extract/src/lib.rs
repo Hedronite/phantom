@@ -611,6 +611,10 @@ pub(crate) mod path_lang {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use phantom_fractal_lang_rust::RustLanguage;
     use std::collections::HashMap;
 

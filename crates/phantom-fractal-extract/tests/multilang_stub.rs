@@ -1,6 +1,10 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! End-to-end G2b multi-language verification using a stub `.toy` + `toy.mod`
 //! second language driver BEFORE Go exists (QA §7.2, RUBRIC G2b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

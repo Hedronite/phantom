@@ -4,6 +4,10 @@
 //! unknown field — plus the truncated and unknown-field bounds, and
 //! the packed and typed range encodings. No protobuf or SCIP crate:
 //! the bytes come from a local hand-encoder.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 #[path = "scip/mod.rs"]
 mod scip;

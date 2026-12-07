@@ -5,6 +5,10 @@
 //! module's `use p::*` uses of workspace modules when exactly one item of
 //! that name is found across them. The edge's reason is `use-glob`, at
 //! 0.85. A call the base tiers place keeps its edge.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

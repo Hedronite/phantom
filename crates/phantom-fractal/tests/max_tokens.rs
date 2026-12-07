@@ -12,6 +12,10 @@
 //! first, as a whole: the
 //! reply is whole when it fits, and else is built as before from the
 //! reply with those keys cut out.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::io::Write;

@@ -1,6 +1,10 @@
 //! The canonical dump (W9 D6): determinism over rows with no ids, the
 //! same graph built in different orders gives the same bytes, a
 //! one-byte edit shows, and `index_runs` stays out.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Module, Target, TargetKind};
 use phantom_fractal_lang_rust::RustLanguage;

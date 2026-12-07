@@ -5,6 +5,10 @@
 //! lib, a bin and a test target, a method owner, a call edge, two
 //! import links, an impl link, a rank and a co-change scan; each test
 //! reads one family back.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 use super::{TempDb, assert_outside_workspace};
 use crate::{CochangeScan, FileRow, Package, PairRow, Store};
 use phantom_fractal_lang::{

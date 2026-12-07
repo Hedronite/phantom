@@ -774,6 +774,10 @@ fn summary_out(counts: FactsSummaryCounts) -> SummaryOut {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use super::*;
     use crate::ops::budget::{Tokens, fit};
     use phantom_fractal_proto::Meta;

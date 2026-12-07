@@ -4,6 +4,10 @@
 //! An unreadable source file fails an index as I/O. A repository whose
 //! HEAD cannot be read fails a probe as git. A missing root fails a diff
 //! as I/O, and an unknown base fails it with the git error's own text.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

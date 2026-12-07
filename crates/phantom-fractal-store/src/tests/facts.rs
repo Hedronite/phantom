@@ -1,4 +1,8 @@
 //! SQL facts reads (W19 G3a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang_rust::RustLanguage;
 

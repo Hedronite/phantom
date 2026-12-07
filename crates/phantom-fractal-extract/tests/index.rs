@@ -1,5 +1,9 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! Index passes over the fixture into a temp store (SPEC-index G1b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

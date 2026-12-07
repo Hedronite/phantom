@@ -2,6 +2,10 @@
 //! stamp and migration paths, the read-only guard, and the scorer
 //! reads the bars ask for. Written from the SPEC and the behavior,
 //! never from the lines.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 

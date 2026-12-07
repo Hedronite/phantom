@@ -8,6 +8,10 @@
 //! with what `nu phantom.nu help` prints, within their size caps, and the
 //! skill's limit and `retry` replies are run. Those tests take Nushell
 //! from `PHANTOM_NU`, else `nu` on `PATH`, and pass with a note without it.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

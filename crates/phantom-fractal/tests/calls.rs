@@ -2,6 +2,10 @@
 //! `fixtures/resolve-self`, and `fixtures/workspace`, whose edges each
 //! `EXPECTED.md` lists, and against generated trees for the caps. The data
 //! directory is a second temp directory.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

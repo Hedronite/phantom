@@ -954,6 +954,10 @@ fn infer_method_return_hint(
 
 #[cfg(test)]
 mod peel_tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use super::*;
     use crate::GoLanguage;
     use crate::extract::items;

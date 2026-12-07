@@ -4,6 +4,10 @@
 //! Each command's `data` is checked against the analyze crate's own
 //! `rank`, `personalised` and `render` on the same store, and every read
 //! is checked to leave `graph.db` and its WAL byte for byte as they were.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

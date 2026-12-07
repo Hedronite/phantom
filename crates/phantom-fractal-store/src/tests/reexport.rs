@@ -1,6 +1,10 @@
 //! The re-export flag (A1-w15): a `use` row stores its visibility, the
 //! store reads which symbols a `pub use` re-exports, a version-3
 //! database migrates additively, and a re-index fills the column.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{LinkKind, LinkReason, Module, Node, Target, TargetKind};
 use phantom_fractal_lang_rust::RustLanguage;

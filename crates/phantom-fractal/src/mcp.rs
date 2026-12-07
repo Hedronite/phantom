@@ -71,6 +71,10 @@ fn fatal(message: &str) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use std::io::{self, Cursor, Read, Write};
 
     use super::*;

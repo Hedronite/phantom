@@ -1,5 +1,9 @@
 //! `MacroArg` refs: call-shaped names inside macro token trees
 //! (SPEC-w5 G1a), with their receivers, hints and shadowing (SPEC-w12 G1b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Caller, Extract, Language, RefKind};
 use phantom_fractal_lang_rust::{MAX_HINT_VISITS, RustLanguage};

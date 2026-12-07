@@ -1,5 +1,9 @@
 //! `const` arrow functions and constants index under their own names, and
 //! calls into them resolve across `../` imports and from inside arrow bodies.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 

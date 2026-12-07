@@ -1,6 +1,10 @@
 //! Store detail reads (SPEC-w6 G0b): the extractor's three columns round
 //! trip, `symbol_detail` reads every `fixtures/detail` row back equal,
 //! stable-key lookup works, and `members` matches the W4 owner rule.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
