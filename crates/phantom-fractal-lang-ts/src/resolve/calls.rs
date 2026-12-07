@@ -128,6 +128,7 @@ fn try_method_call_tiers(
     idx: &TsIndex<'_>,
     mctx: &TsModuleCtx<'_>,
     call_ref: &CallRef,
+    module: Id,
     source: Id,
     name: &str,
     edges: &mut Vec<Edge>,
@@ -143,7 +144,9 @@ fn try_method_call_tiers(
             return true;
         }
     }
-    dispatch_typed_method(input, idx, call_ref, source, name, edges, counts)
+    dispatch_typed_method(
+        input, idx, mctx, call_ref, module, source, name, edges, counts,
+    )
 }
 
 fn push_local_callable(
@@ -204,7 +207,7 @@ fn module_scope_edge(
             counts,
         )
         || try_self_method_call(input, idx, call_ref, 0, name, edges, counts, true)
-        || try_method_call_tiers(input, idx, mctx, call_ref, 0, name, edges, counts)
+        || try_method_call_tiers(input, idx, mctx, call_ref, module, 0, name, edges, counts)
 }
 
 fn resolve_module_scope_call(
@@ -339,7 +342,9 @@ fn dispatch_callable(
     if try_self_method_call(input, idx, call_ref, source, name, edges, counts, false) {
         return;
     }
-    if try_method_call_tiers(input, idx, mctx, call_ref, source, name, edges, counts) {
+    if try_method_call_tiers(
+        input, idx, mctx, call_ref, module, source, name, edges, counts,
+    ) {
         return;
     }
     push_local_callable(
@@ -457,10 +462,16 @@ fn dispatch_self_method(
     true
 }
 
+/// The hint names a class, and only a class reachable from the call's own
+/// module counts: one declared there, or one its imports bring in. A
+/// same-named class in neither is not the type the call was written
+/// against, so it never becomes an edge.
 fn dispatch_typed_method(
     input: &ResolveInput,
     idx: &TsIndex<'_>,
+    mctx: &TsModuleCtx<'_>,
     call_ref: &CallRef,
+    module: Id,
     source: Id,
     name: &str,
     edges: &mut Vec<Edge>,
@@ -473,17 +484,17 @@ fn dispatch_typed_method(
         .strip_prefix("type:")
         .or_else(|| hint.strip_prefix("new:"))
         .unwrap_or(hint);
-    let hits: Vec<_> = input
-        .symbols
-        .iter()
-        .filter(|s| {
-            s.kind == SymbolKind::Method && s.name == name && s.owner.as_deref() == Some(ty)
-        })
+    let Some(owner) = reachable_class(mctx, idx, input, &call_ref.file, module, ty) else {
+        return false;
+    };
+    let hits: Vec<_> = idx
+        .methods_named(owner, name)
+        .into_iter()
+        .filter(|s| s.owner.as_deref() == Some(ty))
         .collect();
     if hits.len() != 1 {
         return false;
     }
-    let _ = idx;
     push_edge(
         edges,
         counts,
@@ -494,6 +505,48 @@ fn dispatch_typed_method(
         Reason::TypedMethod,
     );
     true
+}
+
+/// The module a class named `ty` is declared in and the call can see: the
+/// call's own module first, then whatever its imports resolve to.
+fn reachable_class(
+    mctx: &TsModuleCtx<'_>,
+    idx: &TsIndex<'_>,
+    input: &ResolveInput,
+    file: &str,
+    module: Id,
+    ty: &str,
+) -> Option<Id> {
+    if declares_class(idx, module, ty) {
+        return Some(module);
+    }
+    imported_class_module(mctx, idx, input, file, ty)
+}
+
+/// The module an import of `ty` lands on, when that module declares the
+/// class. A binding that resolves to no module, or to one without the
+/// class, is no answer.
+fn imported_class_module(
+    mctx: &TsModuleCtx<'_>,
+    idx: &TsIndex<'_>,
+    input: &ResolveInput,
+    file: &str,
+    ty: &str,
+) -> Option<Id> {
+    let binding = TsModuleCtx::find_binding(&input.uses, file, ty)?;
+    let target_file = mctx.resolve_specifier_file_input(&binding.path, file, input)?;
+    let exported = TsModuleCtx::exported_name(binding);
+    let resolved = mctx
+        .resolve_export_file(&target_file, exported)
+        .unwrap_or(target_file);
+    let mod_id = idx.module_for_file(&resolved)?;
+    declares_class(idx, mod_id, ty).then_some(mod_id)
+}
+
+fn declares_class(idx: &TsIndex<'_>, module: Id, ty: &str) -> bool {
+    idx.callable_in_mod(module, ty)
+        .into_iter()
+        .any(|s| s.kind == SymbolKind::Class)
 }
 
 fn callee_name(call_ref: &CallRef) -> String {
@@ -712,18 +765,32 @@ mod call_tests {
         let input = ResolveInput {
             targets: vec![lib_target()],
             modules: vec![module_a()],
-            symbols: vec![Symbol {
-                id: 10,
-                kind: SymbolKind::Method,
-                name: "run".into(),
-                owner: Some("Svc".into()),
-                owner_path: None,
-                trait_name: None,
-                scope: String::new(),
-                module: Some(1),
-                file: "a.ts".into(),
-                signature: None,
-            }],
+            symbols: vec![
+                Symbol {
+                    id: 9,
+                    kind: SymbolKind::Class,
+                    name: "Svc".into(),
+                    owner: None,
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+                Symbol {
+                    id: 10,
+                    kind: SymbolKind::Method,
+                    name: "run".into(),
+                    owner: Some("Svc".into()),
+                    owner_path: None,
+                    trait_name: None,
+                    scope: String::new(),
+                    module: Some(1),
+                    file: "a.ts".into(),
+                    signature: None,
+                },
+            ],
             ..ResolveInput::default()
         };
         let idx = TsIndex::build(&input);
@@ -738,6 +805,7 @@ mod call_tests {
             &idx,
             &mctx,
             &call,
+            1,
             0,
             "run",
             &mut edges,

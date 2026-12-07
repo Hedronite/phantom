@@ -15,7 +15,8 @@
 #
 # `--limit` above 100 is cut to 100, and `meta.limit` and `data.truncated`
 # say so: the CLI does it for impact, cochange and rank, this script for
-# callers and callees, whose limit the CLI does not take.
+# where, show, callers and callees, whose limit the CLI does not take.
+# `where` never passes `--limit` on: `find` has no such flag.
 #
 # Flags go before `--`. After `--` every word is a name or a path, and a
 # known flag there is a usage error. String values travel as
@@ -38,7 +39,8 @@
 # each reads back as given.
 #
 # CLI each command actually runs:
-#   where        show [--repo=R] -- NAME, then find -- NAME on not_found
+#   where        show [--repo=R] -- NAME, then find -- NAME on not_found;
+#                --limit slices either reply here, find taking no flag
 #   callers      callers [--repo=R] -- NAME
 #   callees      callees [--repo=R] -- NAME
 #   impact       impact [--depth=N] [--min-confidence=X] [--no-tests] [--limit=N] [--repo=R] -- NAME
@@ -48,7 +50,8 @@
 #   cochange --rust  cochange [--limit=N] [--min-lift=X] [--repo=R] -- FILE
 #   map          map --budget=N [--focus=P]... [--detail=D] [--repo=R]
 #   rank         rank [--files] [--limit=N] [--focus=P]... [--repo=R]
-#   show         show [--source] [--repo=R] -- NAME
+#   show         show [--source] [--repo=R] -- NAME; --limit slices the
+#                callers and callees here
 #   status       status [--repo=R]
 #   index        index -- PATH
 # `index` writes Phantom's own data directory, never the repository. It may
@@ -78,7 +81,7 @@ const COMMANDS = ["where" "callers" "callees" "impact" "diff-impact" "path" "coc
 # The command table `help` prints. It runs nothing.
 const HELP = {
   commands: [
-    { usage: "where NAME", answers: "where X is defined: file:line, kind, signature; every candidate of a bare name" }
+    { usage: "where NAME [--limit N]", answers: "where X is defined: file:line, kind, signature; every candidate of a bare name" }
     { usage: "callers NAME [--limit N]", answers: "who calls X, grouped by caller, with sites and files" }
     { usage: "callees NAME [--limit N]", answers: "what X calls, and how many calls were unresolved" }
     { usage: "impact NAME [--depth 1..5] [--limit N] [--no-tests]", answers: "what breaks if X changes: callers by depth, tests apart, risk" }
@@ -88,7 +91,7 @@ const HELP = {
     { usage: "cochange --rust FILE [--limit N] [--min-lift X]", answers: "which indexed Rust, Go, and TypeScript files tend to move with FILE: weights" }
     { usage: "map [--budget N] [--focus PATH]", answers: "orient: ranked files and their symbols" }
     { usage: "rank [--files] [--limit N] [--focus PATH]", answers: "the most central symbols or files" }
-    { usage: "show NAME [--source]", answers: "one symbol with its callers and callees" }
+    { usage: "show NAME [--source] [--limit N]", answers: "one symbol with its callers and callees" }
     { usage: "status", answers: "is the index current" }
     { usage: "index [PATH]", answers: "builds or refreshes the index; Phantom's data directory only" }
   ]
@@ -491,6 +494,50 @@ def cut-limit [e: record, asked: int] {
   $e | upsert meta $meta | upsert data.truncated true
 }
 
+# The `--limit` a command that slices its own lists was given, cut to the
+# cap: `used` is the most to keep, and `cut` says the ask was above it, so
+# `meta.limit` notes the clamp.
+def asked-limit [command: string, line: string, p: record] {
+  let limit = (int-opt $p "--limit")
+  if $limit.error != "" { return (usage $command $"($limit.error). Usage: ($line)") }
+  let asked = $limit.value
+  {
+    asked: $asked
+    used: (if $asked == null { null } else if $asked > $LIMIT_CAP { $LIMIT_CAP } else { $asked })
+    cut: ($asked != null and $asked > $LIMIT_CAP)
+  }
+}
+
+# `rows` cut to the limit `l` allows: the rows kept, and whether any were
+# left out.
+def limit-rows [rows: list, l: record] {
+  let kept = if $l.used == null { $rows } else { $rows | first $l.used }
+  { rows: $kept, sliced: (($kept | length) < ($rows | length)) }
+}
+
+# The envelope with the clamp `l` notes on its `meta`, when the ask was
+# above the cap; otherwise as it was.
+def note-clamp [e: record, l: record] {
+  if not $l.cut { return $e }
+  $e | upsert meta (($e.meta? | default {} | upsert limit { asked: $l.asked, used: $LIMIT_CAP }))
+}
+
+# `where`'s one answer shape, from any of its three branches: `hits` sliced
+# by one `--limit`, `total` whole, and `truncated` when the reply it came
+# from said so, when this cut or the clamp left a hit out, or when the
+# candidates fall short of `total` (the CLI lists 10 of 12 and sets no flag).
+def where-answer [e: record, l: record, hits: list, total: any] {
+  let kept = (limit-rows $hits $l)
+  let was = (($e | get-key "data" | get-key "truncated") | default false)
+  let short = ($total != null) and (($kept.rows | length) < $total)
+  let out = ($e | upsert data {
+    hits: $kept.rows
+    total: $total
+    truncated: ($was or $kept.sliced or $l.cut or $short)
+  })
+  note-clamp $out $l
+}
+
 # The CLI's `keys` that `data` holds, in that order, values unchanged.
 def copy-keys [data: record, keys: list<string>] {
   $keys | where {|k| $k in ($data | columns) } | reduce --fold {} {|k, acc| $acc | upsert $k ($data | get $k) }
@@ -577,11 +624,13 @@ def where-hit [s: record] {
 }
 
 def --wrapped "main where" [...args: string] {
-  let line = "where [--repo R] NAME"
-  let p = (parse-args "where" $line $args [] ["--repo"])
+  let line = "where [--repo R] [--limit N] NAME"
+  let p = (parse-args "where" $line $args [] ["--repo" "--limit"])
   if (printable $p) { finish $p }
   let bad = (one-name "where" $line $p)
   if $bad != null { finish $bad }
+  let l = (asked-limit "where" $line $p)
+  if (printable $l) { finish $l }
   let name = (symbol-name ($p.pos | first))
   let shown = (call "where" (["show"] ++ (repo-arg $p) ++ ["--" $name]))
   if $shown.ok {
@@ -589,22 +638,18 @@ def --wrapped "main where" [...args: string] {
     if not (is-record $symbol) {
       finish (no-symbol "where" "show")
     }
-    finish ($shown | upsert data { hits: [(where-hit $symbol)], total: 1 })
+    finish (where-answer $shown $l [(where-hit $symbol)] 1)
   } else if $shown.kind == "ambiguous" and ($shown.matches? != null) {
     let hits = ($shown.matches | where {|c| is-record $c } | each {|c| where-hit $c })
-    finish {
-      ok: true
-      command: "where"
-      data: { hits: $hits, total: ($shown.total? | default ($hits | length)) }
-      meta: null
-    }
+    let total = ($shown.total? | default ($hits | length))
+    finish (where-answer { ok: true, command: "where", data: null, meta: null } $l $hits $total)
   } else if $shown.kind == "not_found" {
     let found = (call "where" (["find"] ++ (repo-arg $p) ++ ["--" $name]))
     let hits = if $found.ok { $found.data | get-key "hits" | default [] | where {|h| is-record $h } } else { [] }
     if ($hits | is-empty) {
       finish (with-retry $shown "where" $p)
     } else {
-      finish ($found | upsert data { hits: ($hits | each {|h| where-hit $h }), total: ($hits | length) })
+      finish (where-answer $found $l ($hits | each {|h| where-hit $h }) ($hits | length))
     }
   } else {
     finish $shown
@@ -769,25 +814,32 @@ def --wrapped "main rank" [...args: string] {
 }
 
 def --wrapped "main show" [...args: string] {
-  let line = "show [--source] [--repo R] NAME"
-  let p = (parse-args "show" $line $args ["--source"] ["--repo"])
+  let line = "show [--repo R] [--source] [--limit N] NAME"
+  let p = (parse-args "show" $line $args ["--source"] ["--repo" "--limit"])
   if (printable $p) { finish $p }
   let bad = (one-name "show" $line $p)
   if $bad != null { finish $bad }
+  let l = (asked-limit "show" $line $p)
+  if (printable $l) { finish $l }
   let e = (call "show" (["show"] ++ (switch $p "--source") ++ (repo-arg $p) ++ ["--" (symbol-name ($p.pos | first))]))
   if not $e.ok { finish (with-retry $e "show" $p) }
   let d = $e.data
   let callers = ($d.callers? | default {})
   let callees = ($d.callees? | default {})
-  finish ($e | upsert data ($d
+  let data = ($d
     | upsert symbol (where-hit ($d.symbol? | default {}) | merge {
         stable_key: ($d.symbol?.stable_key? | default null)
         end_line: ($d.symbol?.end_line? | default null)
         doc_summary: ($d.symbol?.doc_summary? | default null)
         is_test: ($d.symbol?.is_test? | default null)
       })
-    | upsert callers ({ count: ($callers.count? | default null) } | merge (calls-data $callers "callers" null) | reject symbol)
-    | upsert callees ({ count: ($callees.count? | default null) } | merge (calls-data $callees "callees" null) | reject symbol)))
+    | upsert callers ({ count: ($callers.count? | default null) } | merge (calls-data $callers "callers" $l.used) | reject symbol)
+    | upsert callees ({ count: ($callees.count? | default null) } | merge (calls-data $callees "callees" $l.used) | reject symbol))
+  let truncated = ($l.cut
+    or (($data | get-key "callers" | get-key "truncated") | default false)
+    or (($data | get-key "callees" | get-key "truncated") | default false)
+    or (($data | get-key "members" | get-key "truncated") | default false))
+  finish (note-clamp ($e | upsert data ($data | upsert truncated $truncated)) $l)
 }
 
 def --wrapped "main status" [...args: string] {

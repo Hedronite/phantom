@@ -345,6 +345,8 @@ fn usage_errors_are_envelopes_and_run_nothing() {
         &["callers", "--repo"],
         &["callers", "--limit", "abc", "x"],
         &["callers", "--limit=0", "x"],
+        &["where", "--limit", "abc", "x"],
+        &["show", "--limit", "0", "x"],
         &["impact", "--depth", "two", "x"],
         &["diff-impact", "x"],
         &["path", "entry"],
@@ -1200,4 +1202,301 @@ fn only_the_go_display_shape_is_rewritten() {
         fx.ok_with(&bin, &["show", "--", given]);
         assert_eq!(argv(&log), [format!("--json show -- {sent}")], "{given}");
     }
+}
+
+// Appended to crates/phantom-fractal/tests/skill_nu.rs (W21 P1a).
+
+/// A fake `phantom-fractal` that answers `show` with `not_found` and every
+/// other call with `find`, logging each argv line.
+#[cfg(unix)]
+fn fake_where(fx: &Fixture, find_reply: &str) -> (Bin, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (bin, log) = (fx.tmp.path().join("fake"), fx.tmp.path().join("argv"));
+    let text = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\ncase \"$*\" in\n  *show*) printf '%s\\n' '{miss}'; exit 3 ;;\n  *) printf '%s\\n' '{reply}' ;;\nesac\n",
+        log = log.display(),
+        miss = "{\"ok\":false,\"error\":{\"kind\":\"not_found\",\"message\":\"no symbol\"},\"data\":{\"total\":0}}",
+        reply = find_reply,
+    );
+    fs::write(&bin, text).expect("fake");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    fs::create_dir_all(&fx.repo).expect("repo");
+    (Bin::Override(bin), log)
+}
+
+/// A `find` reply with two hits, already truncated at the CLI's own cap.
+const FIND_REPLY: &str = r#"{"ok":true,"data":{"hits":[{"name":"crate::f","kind":"function","path":"src/a.rs","line":1,"signature":"fn f()","visibility":"pub"},{"name":"crate::g","kind":"function","path":"src/b.rs","line":2,"signature":"fn g()","visibility":"pub"}],"truncated":true},"meta":null}"#;
+
+/// `where` slices in the skill: `find` has no `--limit`, so neither the
+/// `show` nor the `find` argv may carry one (B1).
+#[cfg(unix)]
+#[test]
+fn where_limit_slices_in_the_skill_and_never_reaches_the_cli() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::empty(nu, "skill-nu-where-limit");
+    let (bin, log) = fake_where(&fx, FIND_REPLY);
+
+    fs::write(&log, "").expect("clear log");
+    let (code, cut, line) = fx.run_line(
+        &bin,
+        &fx.repo,
+        &["where", "--limit", "1", "nope.f"],
+        "where",
+    );
+    assert_eq!(code, 0, "{line}");
+    assert_eq!(displays(&cut["data"]["hits"]), ["src/a.rs:1 f"], "{line}");
+    assert_eq!(
+        (&cut["data"]["total"], &cut["data"]["truncated"]),
+        (&json!(2), &json!(true)),
+        "{line}"
+    );
+    assert_eq!(
+        argv(&log),
+        ["--json show -- nope.f", "--json find -- nope.f"],
+        "no --limit on either call"
+    );
+
+    fs::write(&log, "").expect("clear log");
+    let (code, roomy, line) = fx.run_line(
+        &bin,
+        &fx.repo,
+        &["where", "--limit", "20", "nope.f"],
+        "where",
+    );
+    assert_eq!(code, 0, "{line}");
+    assert_eq!(
+        roomy["data"]["hits"].as_array().map(Vec::len),
+        Some(2),
+        "{line}"
+    );
+    assert!(roomy["meta"].is_null(), "no clamp, no note: {line}");
+    assert_eq!(roomy["data"]["truncated"], true, "find's own: {line}");
+    assert_eq!(
+        argv(&log),
+        ["--json show -- nope.f", "--json find -- nope.f"],
+        "no --limit on either call"
+    );
+
+    fs::write(&log, "").expect("clear log");
+    let (code, over, line) = fx.run_line(
+        &bin,
+        &fx.repo,
+        &["where", "--limit", "200", "nope.f"],
+        "where",
+    );
+    assert_eq!(code, 0, "{line}");
+    assert_eq!(
+        over["meta"]["limit"],
+        json!({"asked": 200, "used": 100}),
+        "{line}"
+    );
+    assert_eq!(over["data"]["total"], 2, "{line}");
+
+    assert_eq!(
+        argv(&log),
+        ["--json show -- nope.f", "--json find -- nope.f"],
+        "`find` takes no --limit, and the skill slices"
+    );
+}
+
+/// `where --limit` on the answers the CLI gives: a candidate list, and one
+/// symbol. A slice says truncated; a clamp is noted; neither invents a cut.
+#[test]
+fn where_limit_slices_candidates_and_keeps_the_total() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::dogfood(nu);
+
+    let all = fx.ok(&["where", "twin"]);
+    assert_eq!(
+        (&all["total"], &all["truncated"]),
+        (&json!(2), &json!(false)),
+        "{all}"
+    );
+    let one = fx.ok(&["where", "twin", "--limit", "1"]);
+    assert_eq!(displays(&one["hits"]), ["src/alt.rs:1 twin"], "{one}");
+    assert_eq!(
+        (&one["total"], &one["truncated"]),
+        (&json!(2), &json!(true)),
+        "{one}"
+    );
+    let roomy = fx.ok(&["where", "twin", "--limit", "20"]);
+    assert_eq!(
+        (&roomy["total"], &roomy["truncated"]),
+        (&json!(2), &json!(false)),
+        "{roomy}"
+    );
+
+    let single = fx.ok(&["where", "build", "--limit", "1"]);
+    assert_eq!(
+        (&single["total"], &single["truncated"]),
+        (&json!(1), &json!(false)),
+        "one hit, one kept: {single}"
+    );
+    let (code, over, line) = fx.run_line(
+        &Bin::OnPath,
+        &fx.repo,
+        &["where", "build", "--limit", "200"],
+        "where",
+    );
+    assert_eq!(code, 0, "{line}");
+    assert_eq!(
+        over["meta"]["limit"],
+        json!({"asked": 200, "used": 100}),
+        "{line}"
+    );
+    assert_eq!(
+        (&over["data"]["total"], &over["data"]["truncated"]),
+        (&json!(1), &json!(true)),
+        "{line}"
+    );
+}
+
+/// `show --limit` slices both sides, keeps their counts, and notes a clamp.
+#[test]
+fn show_limit_slices_both_sides_and_keeps_their_counts() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::dogfood(nu);
+
+    let full = fx.ok(&["show", "entry"]);
+    let callees = full["callees"]["callees"]
+        .as_array()
+        .expect("callees")
+        .len();
+    assert!(callees > 1, "{full}");
+    assert_eq!(full["truncated"], false, "{full}");
+
+    let cut = fx.ok(&["show", "--limit", "1", "entry"]);
+    assert_eq!(
+        cut["callees"]["callees"].as_array().map(Vec::len),
+        Some(1),
+        "{cut}"
+    );
+    assert_eq!(cut["callees"]["count"], full["callees"]["count"], "{cut}");
+    assert_eq!(
+        cut["callees"]["site_count"], full["callees"]["site_count"],
+        "a cut keeps the counts whole: {cut}"
+    );
+    assert_eq!(
+        cut["callers"]["callers"], full["callers"]["callers"],
+        "{cut}"
+    );
+    assert_eq!(cut["truncated"], true, "{cut}");
+
+    let roomy = fx.ok(&["show", "--limit", "20", "entry"]);
+    assert_eq!(
+        roomy["callees"]["callees"], full["callees"]["callees"],
+        "{roomy}"
+    );
+    assert_eq!(roomy["truncated"], false, "{roomy}");
+
+    let (code, over, line) = fx.run_line(
+        &Bin::OnPath,
+        &fx.repo,
+        &["show", "--limit", "200", "entry"],
+        "show",
+    );
+    assert_eq!(code, 0, "{line}");
+    assert_eq!(
+        over["meta"]["limit"],
+        json!({"asked": 200, "used": 100}),
+        "{line}"
+    );
+    assert_eq!(over["data"]["truncated"], true, "{line}");
+
+    let full = fx.ok(&["show", "fixture_data"]);
+    assert_eq!(
+        full["callers"]["callers"].as_array().map(Vec::len),
+        Some(2),
+        "{full}"
+    );
+    let cut = fx.ok(&["show", "--limit", "1", "fixture_data"]);
+    assert_eq!(
+        cut["callers"]["callers"].as_array().map(Vec::len),
+        Some(1),
+        "{cut}"
+    );
+    assert_eq!(cut["callers"]["count"], full["callers"]["count"], "{cut}");
+    assert_eq!(cut["truncated"], true, "{cut}");
+}
+
+/// A replicated `ambiguous` reply: the CLI caps candidates at 10 and reports
+/// the true total, setting no `truncated` of its own (N1).
+fn ambiguous_reply() -> String {
+    let mut candidates = Vec::new();
+    for i in 1..=10 {
+        candidates.push(format!(
+            r#"{{"name":"crate::m::twin{i}","kind":"function","path":"src/a.rs","line":{i},"display":"src/a.rs:{i} twin{i}"}}"#
+        ));
+    }
+    format!(
+        r#"{{"ok":false,"error":{{"kind":"ambiguous","message":"12 candidates"}},"data":{{"candidates":[{}],"total":12}}}}"#,
+        candidates.join(",")
+    )
+}
+
+/// N1: ten candidates under `total: 12`, with no flag from the CLI, is a
+/// short list whether or not `--limit` is given.
+#[cfg(unix)]
+#[test]
+fn where_a_candidate_list_short_of_total_is_truncated() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::empty(nu, "skill-nu-where-cap");
+    let (bin, log) = fake(&fx, &ambiguous_reply());
+
+    for (args, kept) in [
+        (&["where", "twin"][..], 10),
+        (&["where", "--limit", "20", "twin"][..], 10),
+        (&["where", "--limit", "3", "twin"][..], 3),
+    ] {
+        let (code, envelope) = fx.run_with(&bin, &fx.repo, args);
+        assert_eq!(code, 0, "{args:?}: {envelope}");
+        let data = &envelope["data"];
+        assert_eq!(
+            (
+                data["total"].as_u64(),
+                data["hits"].as_array().map(Vec::len)
+            ),
+            (Some(12), Some(kept)),
+            "{args:?}: {envelope}"
+        );
+        assert_eq!(data["truncated"], true, "{args:?}: {envelope}");
+    }
+    assert_eq!(
+        argv(&log),
+        ["--json show -- twin"; 3],
+        "no flag reaches the CLI"
+    );
+}
+
+/// N2: a `show` whose members list is capped is truncated at the top level
+/// too, with or without `--limit`.
+#[cfg(unix)]
+#[test]
+fn show_reports_a_capped_member_list_as_truncated() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::empty(nu, "skill-nu-show-members");
+    let reply = r#"{"ok":true,"data":{"symbol":{"name":"crate::S","kind":"struct","path":"src/a.rs","line":1},"members":{"hits":[{"name":"crate::S::f","kind":"method","path":"src/a.rs","line":2}],"truncated":true},"callers":{"count":0,"hits":[]},"callees":{"count":0,"hits":[]}},"meta":null}"#;
+    let (bin, log) = fake(&fx, reply);
+
+    for args in [
+        &["show", "S"][..],
+        &["show", "--limit", "20", "S"][..],
+        &["show", "--limit", "200", "S"][..],
+    ] {
+        let (code, envelope) = fx.run_with(&bin, &fx.repo, args);
+        assert_eq!(code, 0, "{args:?}: {envelope}");
+        assert_eq!(
+            (
+                &envelope["data"]["members"]["truncated"],
+                &envelope["data"]["truncated"]
+            ),
+            (&json!(true), &json!(true)),
+            "{args:?}: {envelope}"
+        );
+    }
+    assert_eq!(
+        argv(&log),
+        ["--json show -- S"; 3],
+        "no flag reaches the CLI"
+    );
 }

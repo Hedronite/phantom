@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/Hedronite/phantom/actions/workflows/rust-tops.yml"><img src="https://img.shields.io/github/actions/workflow/status/Hedronite/phantom/rust-tops.yml?branch=main&style=flat&colorA=070D23&colorB=B79A78&label=ci" alt="CI"></a>
-  <a href="#status"><img src="https://img.shields.io/badge/Release-v0.1.0-B79A78?style=flat&colorA=070D23" alt="v0.1.0"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/Release-v0.2.0-B79A78?style=flat&colorA=070D23" alt="v0.2.0"></a>
   <a href="#languages"><img src="https://img.shields.io/badge/Languages-Rust%20%C2%B7%20Go%20%C2%B7%20TS-B79A78?style=flat&colorA=070D23" alt="Rust, Go, and TypeScript"></a>
   <a href="https://rustup.rs"><img src="https://img.shields.io/badge/Rust-1.95-F46623?style=flat&colorA=070D23&logo=rust&logoColor=white" alt="Rust 1.95"></a>
   <a href="#licence"><img src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-B79A78?style=flat&colorA=070D23" alt="MIT or Apache-2.0"></a>
@@ -37,7 +37,7 @@
 
 ---
 
-> **Status:** **v0.1.0** on crates.io. Rust, Go, and TypeScript language packs; extractor **17**, store schema **6**, reply envelope schema **1**. Install with `cargo install --locked phantom-fractal` or build from source (`cargo install --locked --path crates/phantom-fractal`). Agent workflows use the bundled phantom skill via Bezel.
+> **Status:** **v0.2.0** on crates.io. Rust, Go, and TypeScript language packs; extractor **20**, store schema **6**, reply envelope schema **1**. Install with `cargo install --locked phantom-fractal` or build from source (`cargo install --locked --path crates/phantom-fractal`). Agent workflows use the bundled phantom skill via Bezel.
 
 Phantom indexes one git repository at a time and answers questions about its structure: where a symbol is defined, who calls it, what it calls, what a change to it reaches, how one symbol reaches another, and which files tend to change together. It reads source text only. Nothing is compiled, run or expanded, and no language server is needed.
 
@@ -141,14 +141,14 @@ Then `phantomq callers app::watch_dir` is the whole call. A harness's allow list
 
 ```markdown
 ## Phantom
-This tree has a Phantom index. For code structure, run these before grep; nothing else needs reading first.
-- Symbols: `phantomq where NAME`, `phantomq show NAME`, `phantomq callers NAME`, `phantomq callees NAME`, `phantomq impact NAME`, `phantomq path FROM TO`
-- Tree: `phantomq map --budget 1500`, `phantomq cochange FILE`, `phantomq diff-impact`, `phantomq status`, `phantomq index`
-- NAME: bare, `Type::method`, `module::name`, `<crate>::item`, Go `pkg.Func`, `Type.Method`, `import/path.Func`, TS `Type.method`, `@scope/pkg::Symbol`, `file.ts::Type.method`, a `display`, or `path:line` (fresh index only).
-- One `phantomq` command per shell call, never chained with `;` or `&&` (output cut near 10 KB). `--limit 20`; above 100 cut to 100 (`meta.limit`).
-- On `not_found` pick from `did_you_mean`, or run `retry` if that is your symbol. On `ambiguous` rerun with a `matches[].display`.
-- Trust: `where`, `show`, `cochange`: from the reply; and `path` with `found` true and `confidence` >= 0.5, from the reply. Confirm any other `path` with one grep. `callers`, `callees`, `impact`, `diff-impact`: one grep; more on `confirm_with_grep`.
-- No index, or `meta.stale: true`: run `phantomq index` (writes only to Phantom's own data directory, never the repo). It cannot clear `meta.stale_cause`: sync or push, or grep.
+This tree has a Phantom index: run these for code structure before grep, nothing else needs reading first.
+- Symbols: `phantomq where NAME`, `phantomq show NAME`, `phantomq callers`, `phantomq callees`, `phantomq impact`, `phantomq path`; tree: `phantomq map`, `phantomq cochange`, `phantomq diff-impact`, `phantomq status`, `phantomq index`
+- NAME is a symbol, never a path (paths: `cochange`, `map --focus`): bare, Type::method, module::name, <crate>::item, Go pkg.Func, Type.Method, import/path.Func, TS Type.method, @scope/pkg::Symbol, file.ts::Type.method, or path:line (fresh index only); TS imports/barrels: `where`/`callers`/`impact` first.
+- One `phantomq` command per shell call, never chained with `;` or `&&` (output cut near 10 KB). `--limit 20` on where/show/callers/callees/impact/cochange/rank; above 100 cut to 100 (`meta.limit`).
+- `cochange FILE`: tracked files, docs too; `cochange --rust FILE`: indexed source only.
+- On `not_found`: `did_you_mean` or `retry`; never inspect the shim or run `index`. On `ambiguous`: a `matches[].display`.
+- Trust: `where`/`show`/`cochange` and `path` with `found` true and `confidence` >= 0.5, from the reply. Confirm any other `path` with one grep. `callers`, `callees`, `impact`, `diff-impact`: one grep; more on `confirm_with_grep`.
+- No index or `meta.stale`: `phantomq index` (writes only to Phantom's own data directory, never the repo). It cannot clear `meta.stale_cause`: sync or push, or grep.
 ```
 
 ### Over MCP
@@ -214,7 +214,7 @@ The [reference](docs/reference.md#quality) has the method, the per-reason figure
 
 ## Status
 
-**v0.1.0** is the first crates.io release. The command line and the envelope (`schema: 1`) are stable for daily use; a breaking change to the envelope bumps `schema`. Phantom is built and tested on macOS and Linux, x86_64 and aarch64. Windows is not supported.
+**v0.2.0** is the second crates.io release. The command line and the envelope (`schema: 1`) are stable for daily use; a breaking change to the envelope bumps `schema`. Phantom is built and tested on macOS and Linux, x86_64 and aarch64. Windows is not supported.
 
 ## Reference
 

@@ -1,5 +1,7 @@
 use phantom_fractal_lang::{CallRef, RefKind};
 
+use crate::ban_match::is_eval_or_function_callee;
+
 pub(crate) const TS_BUILTINS: &[&str] = &[
     "map", "filter", "reduce", "forEach", "then", "catch", "finally", "bind", "call", "apply",
     "push", "pop", "slice", "join", "split", "trim", "toString", "valueOf",
@@ -10,7 +12,7 @@ fn opaque_dynamic_callee(text: &str) -> bool {
 }
 
 fn eval_like_callee(text: &str) -> bool {
-    text.contains("eval") || text.contains("Function")
+    is_eval_or_function_callee(text)
 }
 
 fn bracket_indexed_callee(text: &str) -> bool {
@@ -112,10 +114,36 @@ mod ban_tests {
     }
 
     #[test]
+    fn the_same_matrix_ban_the_extractor_uses_holds_here() {
+        for text in [
+            "eval()",
+            "globalThis.eval",
+            "window.eval",
+            "x.eval()",
+            "(0, eval)",
+            "Function",
+            "new Function('x')",
+            "globalThis.Function",
+            "new (Function)()",
+            "Function.prototype.call",
+        ] {
+            assert!(super::eval_like_callee(text), "{text}");
+        }
+        for text in [
+            "evaluate()",
+            "revalidate()",
+            "myEval()",
+            "parseFunction()",
+            "isFunction()",
+            "getFunctionName()",
+            "safe()",
+        ] {
+            assert!(!super::eval_like_callee(text), "{text}");
+        }
+    }
+
+    #[test]
     fn callee_helper_branches() {
-        assert!(super::eval_like_callee("eval()"));
-        assert!(super::eval_like_callee("new Function('x')"));
-        assert!(!super::eval_like_callee("safe()"));
         assert!(super::bracket_indexed_callee("a[b]()"));
         assert!(!super::bracket_indexed_callee("plain()"));
         assert!(!super::bracket_indexed_callee("broken["));

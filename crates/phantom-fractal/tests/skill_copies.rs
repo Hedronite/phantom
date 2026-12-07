@@ -900,3 +900,35 @@ fn path_and_line_answers_only_while_the_index_is_fresh() {
         assert!(stale.get("meta").is_none(), "{stale}");
     }
 }
+
+// Appended to crates/phantom-fractal/tests/skill_copies.rs (W21 P1a).
+
+/// What every copy says about names, paths, TS re-exports and the shim.
+const W21_TEXT: &[&str] = &[
+    "A name is a symbol, never a file path",
+    "TS import and barrel re-export questions",
+    "`cochange --rust FILE` lists indexed source files only",
+    "Never inspect the shim to explain a miss",
+];
+
+#[test]
+fn every_copy_and_the_pointer_state_the_w21_rules() {
+    for tree in std::iter::once(&".agents/skills").chain(COPIES) {
+        let path = root().join(tree).join("phantom/SKILL.md");
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        let text = flat(&text);
+        for rule in W21_TEXT {
+            assert!(text.contains(rule), "{tree} SKILL.md lacks {rule:?}");
+        }
+    }
+    let pointer = pointer();
+    for rule in [
+        "NAME is a symbol, never a path",
+        "TS imports/barrels",
+        "`cochange --rust FILE`: indexed source only",
+        "never inspect the shim or run `index`",
+    ] {
+        assert!(pointer.contains(rule), "pointer lacks {rule:?}");
+    }
+}
