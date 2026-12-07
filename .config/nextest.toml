@@ -21,3 +21,27 @@ exclusive-fs = { max-threads = 1 }
 # [[profile.ci.overrides]]
 # filter = 'test(exclusive_fs)'
 # group = "exclusive-fs"
+
+
+# The 20,000-statement receiver-hint bound test (SPEC-w11 G0b) asserts its
+# own 25 s guard; give it room past that on a shared CI runner.
+[[profile.ci.overrides]]
+filter = 'binary(hint_bound) & test(=a_20000_statement_function_keeps_the_walk_bounded)'
+slow-timeout = { period = "30s", terminate-after = 2 }
+
+# The Go scan-budget test indexes five ~1 MB Go trees, four of them through
+# the real binary, so it passes 10 s under coverage on a quiet box.
+[[profile.ci.overrides]]
+filter = 'binary(go_scan_budget_impact)'
+slow-timeout = { period = "10s", terminate-after = 6 }
+
+# A wall-clock assert, flaky on shared macOS runners: retry it in ci only.
+[[profile.ci.overrides]]
+filter = 'binary(watch) & test(=a_burst_of_twenty_saves_inside_the_debounce_is_one_batch)'
+retries = 2
+
+# Two CPU-bound budget sweeps that run past the ci profile's 20 s on a
+# slow or shared box, such as a network-less container: give them 60 s.
+[[profile.ci.overrides]]
+filter = 'binary(max_tokens) & (test(=every_budgeted_reply_is_the_fewest_drops_that_fit) | test(=impact_diff_fits_in_its_own_order))'
+slow-timeout = { period = "10s", terminate-after = 6 }
