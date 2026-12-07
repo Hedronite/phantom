@@ -1414,3 +1414,85 @@ fn show_limit_slices_both_sides_and_keeps_their_counts() {
     assert_eq!(cut["callers"]["count"], full["callers"]["count"], "{cut}");
     assert_eq!(cut["truncated"], true, "{cut}");
 }
+
+/// A replicated `ambiguous` reply: the CLI caps candidates at 10 and reports
+/// the true total, setting no `truncated` of its own (N1).
+fn ambiguous_reply() -> String {
+    let mut candidates = Vec::new();
+    for i in 1..=10 {
+        candidates.push(format!(
+            r#"{{"name":"crate::m::twin{i}","kind":"function","path":"src/a.rs","line":{i},"display":"src/a.rs:{i} twin{i}"}}"#
+        ));
+    }
+    format!(
+        r#"{{"ok":false,"error":{{"kind":"ambiguous","message":"12 candidates"}},"data":{{"candidates":[{}],"total":12}}}}"#,
+        candidates.join(",")
+    )
+}
+
+/// N1: ten candidates under `total: 12`, with no flag from the CLI, is a
+/// short list whether or not `--limit` is given.
+#[cfg(unix)]
+#[test]
+fn where_a_candidate_list_short_of_total_is_truncated() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::empty(nu, "skill-nu-where-cap");
+    let (bin, log) = fake(&fx, &ambiguous_reply());
+
+    for (args, kept) in [
+        (&["where", "twin"][..], 10),
+        (&["where", "--limit", "20", "twin"][..], 10),
+        (&["where", "--limit", "3", "twin"][..], 3),
+    ] {
+        let (code, envelope) = fx.run_with(&bin, &fx.repo, args);
+        assert_eq!(code, 0, "{args:?}: {envelope}");
+        let data = &envelope["data"];
+        assert_eq!(
+            (
+                data["total"].as_u64(),
+                data["hits"].as_array().map(Vec::len)
+            ),
+            (Some(12), Some(kept)),
+            "{args:?}: {envelope}"
+        );
+        assert_eq!(data["truncated"], true, "{args:?}: {envelope}");
+    }
+    assert_eq!(
+        argv(&log),
+        ["--json show -- twin"; 3],
+        "no flag reaches the CLI"
+    );
+}
+
+/// N2: a `show` whose members list is capped is truncated at the top level
+/// too, with or without `--limit`.
+#[cfg(unix)]
+#[test]
+fn show_reports_a_capped_member_list_as_truncated() {
+    let Some(nu) = nu() else { return };
+    let fx = Fixture::empty(nu, "skill-nu-show-members");
+    let reply = r#"{"ok":true,"data":{"symbol":{"name":"crate::S","kind":"struct","path":"src/a.rs","line":1},"members":{"hits":[{"name":"crate::S::f","kind":"method","path":"src/a.rs","line":2}],"truncated":true},"callers":{"count":0,"hits":[]},"callees":{"count":0,"hits":[]}},"meta":null}"#;
+    let (bin, log) = fake(&fx, reply);
+
+    for args in [
+        &["show", "S"][..],
+        &["show", "--limit", "20", "S"][..],
+        &["show", "--limit", "200", "S"][..],
+    ] {
+        let (code, envelope) = fx.run_with(&bin, &fx.repo, args);
+        assert_eq!(code, 0, "{args:?}: {envelope}");
+        assert_eq!(
+            (
+                &envelope["data"]["members"]["truncated"],
+                &envelope["data"]["truncated"]
+            ),
+            (&json!(true), &json!(true)),
+            "{args:?}: {envelope}"
+        );
+    }
+    assert_eq!(
+        argv(&log),
+        ["--json show -- S"; 3],
+        "no flag reaches the CLI"
+    );
+}

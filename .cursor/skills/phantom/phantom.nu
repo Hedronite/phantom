@@ -524,14 +524,16 @@ def note-clamp [e: record, l: record] {
 
 # `where`'s one answer shape, from any of its three branches: `hits` sliced
 # by one `--limit`, `total` whole, and `truncated` when the reply it came
-# from said so, or when this cut or the clamp left a hit out.
+# from said so, when this cut or the clamp left a hit out, or when the
+# candidates fall short of `total` (the CLI lists 10 of 12 and sets no flag).
 def where-answer [e: record, l: record, hits: list, total: any] {
   let kept = (limit-rows $hits $l)
   let was = (($e | get-key "data" | get-key "truncated") | default false)
+  let short = ($total != null) and (($kept.rows | length) < $total)
   let out = ($e | upsert data {
     hits: $kept.rows
     total: $total
-    truncated: ($was or $kept.sliced or $l.cut)
+    truncated: ($was or $kept.sliced or $l.cut or $short)
   })
   note-clamp $out $l
 }
@@ -835,7 +837,8 @@ def --wrapped "main show" [...args: string] {
     | upsert callees ({ count: ($callees.count? | default null) } | merge (calls-data $callees "callees" $l.used) | reject symbol))
   let truncated = ($l.cut
     or (($data | get-key "callers" | get-key "truncated") | default false)
-    or (($data | get-key "callees" | get-key "truncated") | default false))
+    or (($data | get-key "callees" | get-key "truncated") | default false)
+    or (($data | get-key "members" | get-key "truncated") | default false))
   finish (note-clamp ($e | upsert data ($data | upsert truncated $truncated)) $l)
 }
 
