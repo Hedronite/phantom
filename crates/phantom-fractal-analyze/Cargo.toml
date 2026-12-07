@@ -10,7 +10,7 @@ homepage.workspace = true
 publish.workspace = true
 
 [dependencies]
-phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.1.0" }
+phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.2.0" }
 
 [dev-dependencies]
 phantom-fractal-extract = { path = "../phantom-fractal-extract" }

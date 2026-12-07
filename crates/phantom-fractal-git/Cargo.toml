@@ -13,4 +13,4 @@ publish.workspace = true
 # SPEC-w8 G1a and the D2 amendment: exactly this pin and feature set. No
 # other crate depends on gix.
 gix = { version = "=0.89.0", default-features = false, features = ["sha1"] }
-phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.1.0" }
+phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.2.0" }
