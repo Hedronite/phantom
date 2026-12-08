@@ -56,7 +56,10 @@ pub use walk::{Candidate, MAX_FILE_BYTES, SkipReason, Skipped, Walk, is_secret, 
 /// `pub use` re-export reads differently from a private import. Version 20
 /// scans in source order, binds a lexical scope's typed names, and keeps
 /// `typed-method` dispatch inside the call's own module and imports.
-pub const EXTRACTOR_VERSION: u32 = 20;
+/// Version 21 splits the TypeScript dynamic-call sentinel into a global
+/// and a computed one, reads a static optional call `a?.b()` as a method
+/// call, and stores a TypeScript name read as a value as a `value_ref`.
+pub const EXTRACTOR_VERSION: u32 = 21;
 
 /// What one [`index`] pass did, by repo-relative path, in walk order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -251,7 +251,7 @@ Phantom reads source text only. Macros are never expanded: they are counted by n
 
 A value out of range, or one that is not a number, is usage and exits 1.
 
-`data` holds `symbol` (as in [Calls](#calls)), `risk`, `exact`, `reasons`, `counts`, `groups`, `tests`, and `options`, which echoes `depth`, `min_confidence`, and `include_tests`. Then come `callers_distinct`, `files`, and `sites`, as in [Calls](#calls), over the hits and tests listed: each entry groups the reached symbol's `site_line`s, and `files` holds the reached symbols' `path`s. Under `--summary` those three are absent. With `--limit`, `limit: {max, omitted_hits, omitted_tests}` comes next: the limit, and how many hits and tests it left out of the lists. A symbol re-exported by a `pub use` ends `data` with `reexported` and `confirm_with_grep`, as in [Calls](#calls). Every path is relative to the indexed tree.
+`data` holds `symbol` (as in [Calls](#calls)), `risk`, `exact`, `intra_repo_exact`, `reasons`, `counts`, `groups`, `tests`, and `options`, which echoes `depth`, `min_confidence`, and `include_tests`. Then come `callers_distinct`, `files`, and `sites`, as in [Calls](#calls), over the hits and tests listed: each entry groups the reached symbol's `site_line`s, and `files` holds the reached symbols' `path`s. Under `--summary` those three are absent. With `--limit`, `limit: {max, omitted_hits, omitted_tests}` comes next: the limit, and how many hits and tests it left out of the lists. A symbol re-exported by a `pub use` ends `data` with `reexported` and `confirm_with_grep`, as in [Calls](#calls). Every path is relative to the indexed tree.
 
 ### What is walked
 
@@ -289,13 +289,13 @@ A test that is reached goes to `tests`, with its depth, and never to `groups`. I
 | `parse_skipped_files` | The last `index` skipped source files (`.rs`, `.go`, or TypeScript extensions), or its count is unknown. | the count, or null |
 | `external_users_possible` | SYMBOL is `pub` in a lib target, so code outside the indexed tree may call it. | null |
 | `interface_dispatch` | SYMBOL is a Go method that a call through an interface value can reach by structural satisfaction, with no edge. | null |
-| `value_reference` | SYMBOL's name is used as a value rather than called, such as a Go func value or callback, so calls through that value have no edge. | how many |
+| `value_reference` | SYMBOL's name is used as a value rather than called, such as a Go func value or callback, or a TypeScript function placed in an object (`{ m }`, `{ fn: m }`), an array, a binding, an argument or an assignment, so calls through that value have no edge. Also, with a null count, whenever SYMBOL is read rather than called: any kind but a function, a method, a class or a module. | how many, or null |
 | `build_excluded` | Go files were left out by build constraints under the pinned configuration (`linux/amd64`, `unix`, `cgo` off, `gc`). | how many |
-| `typescript_dynamic_import` | SYMBOL is reached through a non-literal `import()` or another dynamic edge the resolver does not place. | null |
+| `typescript_dynamic_import` | SYMBOL is a TypeScript symbol and the tree evaluates code from text (`eval`, `new Function`) or loads a module named at run time (a non-literal `import()` or `require()`), or SYMBOL has a caller below confidence 1.0. A computed member call (`obj[k]()`, `a?.[k]()`) adds it only for a method or a class, or for a function that a module object (`import * as ns`, a literal `import()` or `require()`, a side-effect import, `export *`) can carry, through the named and star re-exports of the file it names; an import that resolved to no indexed file reaches every function. A static optional call `a?.b()` is an ordinary method call. | null |
 | `typescript_ambient_target` | SYMBOL is known only from ambient `.d.ts` or unindexed JavaScript. | null |
 | `truncated` | The answer was cut to its node cap, so it is a partial graph. `graph` only. | null |
 
-`exact` is true only when `reasons` is empty. The reasons are worked out for SYMBOL alone, not for the symbols it reaches.
+`exact` is true only when `reasons` is empty. `intra_repo_exact` is true when no reason but `external_users_possible` applies: every user inside the indexed tree is seen, though code outside it may call SYMBOL too. The reasons are worked out for SYMBOL alone, not for the symbols it reaches.
 
 ### Risk
 
@@ -309,7 +309,7 @@ A test that is reached goes to `tests`, with its depth, and never to `groups`. I
 
 ```
 $ fract impact report
-{"ok":true,"data":{"symbol":{"name":"crate::report","kind":"function","path":"app/src/main.rs","line":16},"risk":"low","exact":true,"reasons":[],"counts":{"direct":1,"total":2,"packages":1,"tests":0,"below_floor":0},"groups":[{"depth":1,"total":1,"truncated":false,"hits":[{"name":"crate::run","kind":"function","path":"app/src/main.rs","line":9,"confidence":0.95,"reason":"local","site_path":"app/src/main.rs","site_line":13,"display":"app/src/main.rs::run"}]}],"tests":[],"options":{"depth":3,"min_confidence":0.2,"include_tests":true},"callers_distinct":[{"display":"app/src/main.rs::run","sites":[13],"min_confidence":0.95}],"files":["app/src/main.rs"],"sites":1},"error":null,"schema":1}
+{"ok":true,"data":{"symbol":{"name":"crate::report","kind":"function","path":"app/src/main.rs","line":16},"risk":"low","exact":true,"intra_repo_exact":true,"reasons":[],"counts":{"direct":1,"total":2,"packages":1,"tests":0,"below_floor":0},"groups":[{"depth":1,"total":1,"truncated":false,"hits":[{"name":"crate::run","kind":"function","path":"app/src/main.rs","line":9,"confidence":0.95,"reason":"local","site_path":"app/src/main.rs","site_line":13,"display":"app/src/main.rs::run"}]}],"tests":[],"options":{"depth":3,"min_confidence":0.2,"include_tests":true},"callers_distinct":[{"display":"app/src/main.rs::run","sites":[13],"min_confidence":0.95}],"files":["app/src/main.rs"],"sites":1},"error":null,"schema":1}
 ```
 
 That output, from `fixtures/impact`, is cut to one hit: the depth-2 group is left out.
@@ -334,7 +334,7 @@ Canon §7.3 describes more than this command does. The impact of a diff is [Diff
 - `changed`: `{path, key, name, change, in_index}` for each changed symbol, by path, then key. `in_index` says whether the index holds that key.
 - `files_only`: `{path, change}` for each changed file with no changed symbol: a file that is not `.rs`, or a `.rs` change that touches no symbol's lines, such as a comment between items.
 - `manifest_changed`: true when a manifest changed: a `Cargo.toml`, `go.mod` or `go.work`.
-- `impact`: `{risk, exact, reasons, counts, groups, tests, options}`, the shape of [Impact](#impact) without its `symbol`. The walk starts from every changed symbol the index holds, and each reached symbol keeps its best path. A changed symbol is never a hit. Three reasons join those of [Completeness](#completeness), after them:
+- `impact`: `{risk, exact, intra_repo_exact, reasons, counts, groups, tests, options}`, the shape of [Impact](#impact) without its `symbol`. The walk starts from every changed symbol the index holds, and each reached symbol keeps its best path. A changed symbol is never a hit. Three reasons join those of [Completeness](#completeness), after them:
   - `stale_index` (no count): the index is stale, as `meta.stale` says, so it may not hold the change's calls. Run `index` first.
   - `unindexed_changes`: how many changed symbols the index does not hold, such as one added since the last `index` or one removed by it.
   - `manifest_changed` (no count): a manifest changed (`Cargo.toml`, `go.mod` or `go.work`), which changes what resolves but is no symbol a walk can start from.
@@ -344,7 +344,7 @@ Under `--max-tokens`, the deepest group's hits go first, from the end, then the 
 On the history in [`cochange`](#cochange), after `src/b.rs` becomes `/// b.` and `pub fn fb() { let _ = 1; }`, a `README.md` is added, and `fract index .` runs, `fract impact --diff` prints:
 
 ```
-{"ok":true,"data":{"base":{"kind":"head","ref":null,"oid":"beb28036163f91ba4918d2acf7d2a294c73d10f8"},"changed":[{"path":"src/b.rs","key":"src/b.rs#fb#function#0","name":"fb","change":"modified","in_index":true}],"files_only":[{"path":"README.md","change":"added"}],"manifest_changed":false,"impact":{"risk":"low","exact":false,"reasons":[{"reason":"external_users_possible","count":null}],"counts":{"direct":1,"total":1,"packages":1,"tests":0,"below_floor":0},"groups":[{"depth":1,"total":1,"truncated":false,"hits":[{"name":"crate::top","kind":"function","path":"src/lib.rs","line":9,"confidence":0.95,"reason":"local","site_path":"src/lib.rs","site_line":11}]}],"tests":[],"options":{"depth":3,"min_confidence":0.2,"include_tests":true}}},"meta":{"stale":false,"head":"beb28036163f91ba4918d2acf7d2a294c73d10f8","index_head":"beb28036163f91ba4918d2acf7d2a294c73d10f8","rank_epoch":2},"error":null,"schema":1}
+{"ok":true,"data":{"base":{"kind":"head","ref":null,"oid":"beb28036163f91ba4918d2acf7d2a294c73d10f8"},"changed":[{"path":"src/b.rs","key":"src/b.rs#fb#function#0","name":"fb","change":"modified","in_index":true}],"files_only":[{"path":"README.md","change":"added"}],"manifest_changed":false,"impact":{"risk":"low","exact":false,"intra_repo_exact":true,"reasons":[{"reason":"external_users_possible","count":null}],"counts":{"direct":1,"total":1,"packages":1,"tests":0,"below_floor":0},"groups":[{"depth":1,"total":1,"truncated":false,"hits":[{"name":"crate::top","kind":"function","path":"src/lib.rs","line":9,"confidence":0.95,"reason":"local","site_path":"src/lib.rs","site_line":11}]}],"tests":[],"options":{"depth":3,"min_confidence":0.2,"include_tests":true}}},"meta":{"stale":false,"head":"beb28036163f91ba4918d2acf7d2a294c73d10f8","index_head":"beb28036163f91ba4918d2acf7d2a294c73d10f8","rank_epoch":2},"error":null,"schema":1}
 ```
 
 Before that `index`, the same command adds `stale_index` to `reasons`, and `meta.stale` is true.

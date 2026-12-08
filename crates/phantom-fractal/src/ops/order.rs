@@ -885,6 +885,7 @@ mod tests {
                 counts: Counts::default(),
                 reasons: vec![],
                 exact,
+                intra_repo_exact: exact,
                 risk: Risk::Unknown,
             },
             meta: Meta {
@@ -1052,6 +1053,7 @@ mod tests {
             counts: phantom_fractal_analyze::Counts::default(),
             reasons: vec![],
             exact: true,
+            intra_repo_exact: true,
             risk: phantom_fractal_analyze::Risk::Unknown,
         };
         let files = collect_group_files(&answer);
@@ -1164,6 +1166,7 @@ mod tests {
             counts: phantom_fractal_analyze::Counts::default(),
             reasons: vec![],
             exact: true,
+            intra_repo_exact: true,
             risk: phantom_fractal_analyze::Risk::Unknown,
         };
         let (_, _, affected, _, _, _) = ordered_lists(&store, &answer, 100);

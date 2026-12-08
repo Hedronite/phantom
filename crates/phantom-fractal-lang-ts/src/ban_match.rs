@@ -1,7 +1,7 @@
 //! The one predicate that marks a callee as dynamic evaluation.
 //!
 //! Both layers ask the same question. The extractor marks the reference
-//! `__ts_dynamic__`; the resolver drops it before any edge is pushed. A
+//! `__ts_dynamic_global__`; the resolver drops it before any edge is pushed. A
 //! second copy of the rule would let the two disagree, so both call here.
 //!
 //! The match is whole-identifier: `eval` and `Function` are banned only as

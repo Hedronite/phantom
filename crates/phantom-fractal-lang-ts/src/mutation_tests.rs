@@ -412,7 +412,12 @@ fn optional_chain_short_circuits_separate_from_banned_predicate() {
     assert_eq!(plain.refs.len(), 1);
     assert_eq!(chained.refs.len(), 1);
     assert!(!plain.refs[0].text.contains("?."));
-    assert!(chained.refs[0].text.contains("?."));
+    let named: Vec<_> = chained
+        .refs
+        .iter()
+        .map(|r| (r.text.as_str(), r.last_segment.as_str()))
+        .collect();
+    assert_eq!(named, [("obj.m", "m")]);
 }
 
 #[test]

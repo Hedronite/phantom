@@ -341,6 +341,15 @@ impl ScopeTypes {
         }
     }
 
+    /// True when a frame inside the module frame binds `name`: a parameter
+    /// or a local, which no module-level symbol can be.
+    fn is_local(&self, name: &str) -> bool {
+        self.frames
+            .iter()
+            .skip(1)
+            .any(|frame| frame.contains_key(name))
+    }
+
     /// The innermost binding of `name`, an outer frame's when the inner
     /// frames do not name it, and `None` when it is shadowed or unbound.
     pub(crate) fn lookup(&self, name: &str) -> Option<&str> {
@@ -582,7 +591,9 @@ fn record_node(
     scopes: &ScopeTypes,
     out: &mut Extract,
 ) {
-    if record_common_node(node, src, caller, scopes, out) {
+    if record_call_or_import(node, src, caller, scopes, out)
+        || record_value_node(node, src, scopes, out)
+    {
         return;
     }
     if is_tsx {
@@ -590,7 +601,7 @@ fn record_node(
     }
 }
 
-fn record_common_node(
+fn record_call_or_import(
     node: Node<'_>,
     src: &[u8],
     caller: Option<&Caller>,
@@ -601,7 +612,17 @@ fn record_common_node(
         "call_expression" => record_call(node, src, caller, scopes, out),
         "new_expression" => record_new(node, src, caller, out),
         "import_statement" | "export_statement" => record_source_import(node, src, out),
+        _ => return false,
+    }
+    true
+}
+
+fn record_value_node(node: Node<'_>, src: &[u8], scopes: &ScopeTypes, out: &mut Extract) -> bool {
+    match node.kind() {
         "member_expression" => record_member_value(node, src, out),
+        "identifier" | "shorthand_property_identifier" => {
+            record_identifier_value(node, src, scopes, out)
+        }
         _ => return false,
     }
     true
@@ -884,7 +905,14 @@ fn is_stringish(kind: &str) -> bool {
     matches!(kind, "string" | "string_fragment" | "template_string")
 }
 
-pub(crate) const TS_DYNAMIC_CALLEE: &str = "__ts_dynamic__";
+/// The callee of code evaluated from text or of a module named at run
+/// time: `eval`, `Function`, a non-literal `import()` or `require()`. Any
+/// symbol of the tree may be reached through it.
+pub(crate) const TS_DYNAMIC_GLOBAL: &str = "__ts_dynamic_global__";
+/// The callee of a computed member call, `obj[k]()` or `a?.[k]()`, which
+/// reaches whatever member, namespace export, or stored function value the
+/// key names.
+pub(crate) const TS_DYNAMIC_COMPUTED: &str = "__ts_dynamic_computed__";
 
 fn record_call(
     node: Node<'_>,
@@ -897,16 +925,8 @@ fn record_call(
         return;
     };
     let text = node_text(func, src);
-    let short_circuit = matches!(
-        (
-            is_computed_access(func.kind()),
-            is_banned_call_text(text),
-            optional_chain_in_call(text)
-        ),
-        (true, _, _) | (_, true, _) | (_, _, true)
-    );
-    if short_circuit {
-        push_call_ref_dynamic(node, node_text(func, src), call_ref_kind(func), caller, out);
+    if let Some(sentinel) = dynamic_callee(func.kind(), text) {
+        push_call_ref_with_segment(node, text, call_ref_kind(func), sentinel, caller, None, out);
         return;
     }
     if try_require_literal(node, func, src, caller, out) {
@@ -915,14 +935,33 @@ fn record_call(
     if try_dynamic_import_literal(node, func, src, caller, out) {
         return;
     }
-    push_call_ref(
-        node,
-        node_text(func, src),
-        call_ref_kind(func),
-        caller,
-        Some(scopes),
-        out,
-    );
+    let text = static_callee_text(text);
+    push_call_ref(node, &text, call_ref_kind(func), caller, Some(scopes), out);
+}
+
+/// The sentinel a callee is filed under when no static name can be read
+/// from it, or none. Evaluation outranks a computed key, so
+/// `window["eval"]` is global. A static optional member call `a?.b` is
+/// not dynamic; an optional chain in any other callee shape is.
+fn dynamic_callee(kind: &str, text: &str) -> Option<&'static str> {
+    if is_banned_identifier(text) {
+        return Some(TS_DYNAMIC_GLOBAL);
+    }
+    let computed = is_computed_access(kind)
+        || is_bracket_indexed(text)
+        || (kind != "member_expression" && optional_chain_in_call(text));
+    computed.then_some(TS_DYNAMIC_COMPUTED)
+}
+
+/// A static optional member callee read as the plain member call it is
+/// when its receiver is present: `a?.b` as `a.b`. Any other callee keeps
+/// its text.
+fn static_callee_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if optional_chain_in_call(text) {
+        std::borrow::Cow::Owned(text.replace("?.", "."))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
 }
 
 fn optional_chain_in_call(text: &str) -> bool {
@@ -1008,21 +1047,11 @@ fn record_new(node: Node<'_>, src: &[u8], caller: Option<&Caller>, out: &mut Ext
         return;
     };
     let text = node_text(ctor, src);
-    if matches!(
-        (is_computed_access(ctor.kind()), is_banned_call_text(text)),
-        (true, _) | (_, true)
-    ) {
-        push_call_ref_dynamic(node, text, RefKind::Call, caller, out);
+    if let Some(sentinel) = dynamic_callee(ctor.kind(), text) {
+        push_call_ref_with_segment(node, text, RefKind::Call, sentinel, caller, None, out);
         return;
     }
     push_call_ref(node, text, RefKind::Call, caller, None, out);
-}
-
-fn is_banned_call_text(text: &str) -> bool {
-    if is_bracket_indexed(text) {
-        return true;
-    }
-    is_banned_identifier(text)
 }
 
 fn is_computed_access(kind: &str) -> bool {
@@ -1044,7 +1073,7 @@ fn push_call_ref_dynamic(
     caller: Option<&Caller>,
     out: &mut Extract,
 ) {
-    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_CALLEE, caller, None, out);
+    push_call_ref_with_segment(node, text, kind, TS_DYNAMIC_GLOBAL, caller, None, out);
 }
 
 fn push_call_ref(
@@ -1134,6 +1163,10 @@ fn record_member_value(node: Node<'_>, src: &[u8], out: &mut Extract) {
     }
     let text = node_text(node, src);
     let leaf = node_text(prop, src).to_owned();
+    push_value_ref(node, text, leaf, out);
+}
+
+fn push_value_ref(node: Node<'_>, text: &str, leaf: String, out: &mut Extract) {
     out.refs.push(Reference {
         kind: RefKind::ValueRef,
         text: text.to_owned(),
@@ -1146,6 +1179,78 @@ fn record_member_value(node: Node<'_>, src: &[u8], out: &mut Extract) {
         receiver_type: None,
         shadowed: false,
     });
+}
+
+/// The parent kinds, and the field when only one holds a value, whose
+/// identifier child is a value that can be stored and called later: an
+/// argument, an element, a property value, an initializer or default, an
+/// assigned value, a branch, an operand, a returned value, an arrow body, a
+/// default export, a spread, a group, a cast, a decorator, or a JSX
+/// expression.
+const VALUE_SLOTS: &[(&str, Option<&str>)] = &[
+    ("arguments", None),
+    ("array", None),
+    ("pair", Some("value")),
+    ("variable_declarator", Some("value")),
+    ("required_parameter", Some("value")),
+    ("optional_parameter", Some("value")),
+    ("assignment_pattern", Some("right")),
+    ("object_assignment_pattern", Some("right")),
+    ("assignment_expression", Some("right")),
+    ("augmented_assignment_expression", Some("right")),
+    ("public_field_definition", Some("value")),
+    ("ternary_expression", None),
+    ("binary_expression", None),
+    ("return_statement", None),
+    ("arrow_function", Some("body")),
+    ("export_statement", Some("value")),
+    ("spread_element", None),
+    ("parenthesized_expression", None),
+    ("sequence_expression", None),
+    ("as_expression", None),
+    ("satisfies_expression", None),
+    ("non_null_expression", None),
+    ("decorator", None),
+    ("jsx_expression", None),
+];
+
+/// A name read as a value, such as `m` in `{ m }`, `{ fn: m }`, `[m]`,
+/// `const f = m` or `run(m)`, can be called with no call edge to it, so it
+/// is recorded as a value reference. A name a local scope binds is not a
+/// module-level symbol and is skipped.
+fn record_identifier_value(node: Node<'_>, src: &[u8], scopes: &ScopeTypes, out: &mut Extract) {
+    let name = node_text(node, src).trim();
+    if name.is_empty() || scopes.is_local(name) || !identifier_escapes(node, src) {
+        return;
+    }
+    push_value_ref(node, name, name.to_owned(), out);
+}
+
+fn identifier_escapes(node: Node<'_>, src: &[u8]) -> bool {
+    if node.kind() == "shorthand_property_identifier" {
+        return true;
+    }
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    in_value_slot(parent, node) || invoked_indirectly(parent, node, src)
+}
+
+fn in_value_slot(parent: Node<'_>, node: Node<'_>) -> bool {
+    VALUE_SLOTS.iter().any(|&(kind, field)| {
+        parent.kind() == kind
+            && field.is_none_or(|field| parent.child_by_field_name(field) == Some(node))
+    })
+}
+
+/// `m.call(...)`, `m.apply(...)` and `m.bind(...)` run `m` with no call
+/// edge to it.
+fn invoked_indirectly(parent: Node<'_>, node: Node<'_>, src: &[u8]) -> bool {
+    parent.kind() == "member_expression"
+        && parent.child_by_field_name("object") == Some(node)
+        && parent
+            .child_by_field_name("property")
+            .is_some_and(|prop| matches!(node_text(prop, src), "call" | "apply" | "bind"))
 }
 
 fn member_is_call_callee(node: Node<'_>) -> bool {
@@ -1289,8 +1394,19 @@ mod tests {
     fn optional_chain_call_is_still_recorded() {
         let lang = TsLanguage::new();
         let out = lang.extract_path("a.ts", "obj?.m();\n").unwrap();
-        assert_eq!(out.refs.len(), 1);
-        assert!(out.refs[0].text.contains("?."));
+        let got: Vec<_> = out
+            .refs
+            .iter()
+            .map(|r| {
+                (
+                    r.kind,
+                    r.text.as_str(),
+                    r.last_segment.as_str(),
+                    r.receiver.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(got, [(RefKind::MethodCall, "obj.m", "m", Some("obj"))]);
     }
 
     fn mark_caller(src: &str, name: &str, owner: Option<&str>) -> phantom_fractal_lang::Caller {
@@ -1477,12 +1593,19 @@ mod tests {
         assert!(super::is_banned_identifier("Function"));
         assert!(super::is_banned_identifier("new Function"));
         assert!(!super::is_banned_identifier("MyFunction"));
-        assert!(super::is_banned_call_text("obj[k]"));
-        assert!(super::is_banned_call_text("eval"));
-        assert!(!super::is_banned_call_text("plain"));
-        assert!(super::is_banned_identifier("eval"));
-        assert!(super::is_banned_identifier("new Function()"));
-        assert!(!super::is_banned_identifier("evaluate"));
+        assert_eq!(
+            super::dynamic_callee("identifier", "eval"),
+            Some(super::TS_DYNAMIC_GLOBAL)
+        );
+        assert_eq!(
+            super::dynamic_callee("identifier", "obj[k]"),
+            Some(super::TS_DYNAMIC_COMPUTED)
+        );
+        assert_eq!(
+            super::dynamic_callee("subscript_expression", "plain"),
+            Some(super::TS_DYNAMIC_COMPUTED)
+        );
+        assert_eq!(super::dynamic_callee("identifier", "plain"), None);
         assert!(super::optional_chain_in_call("obj?.m"));
         assert!(!super::optional_chain_in_call("obj.m"));
     }
@@ -2053,7 +2176,7 @@ mod tests {
                 "export function f() { this.m(); outer.inner.m(); x?.y(); t[0].c(); }\n",
             )
             .unwrap();
-        for text in ["this.m", "outer.inner.m", "x?.y", "t[0].c"] {
+        for text in ["this.m", "outer.inner.m", "x.y", "t[0].c"] {
             let call = out.refs.iter().find(|r| r.text == text).expect(text);
             assert!(call.receiver_type.is_none(), "{text}");
         }

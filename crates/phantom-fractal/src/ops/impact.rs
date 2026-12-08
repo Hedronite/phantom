@@ -47,6 +47,8 @@ pub(crate) struct ImpactResult {
     symbol: SymbolOut,
     risk: &'static str,
     exact: bool,
+    /// True when no reason but `external_users_possible` applies.
+    intra_repo_exact: bool,
     reasons: Vec<ReasonOut>,
     counts: CountsOut,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,6 +238,7 @@ pub(crate) fn impact(request: &ImpactRequest) -> Result<Reply<ImpactResult>, Fai
         symbol: symbol_out(&names, found),
         risk: answer.risk.as_str(),
         exact: answer.exact,
+        intra_repo_exact: answer.intra_repo_exact,
         reasons: answer.reasons.into_iter().map(reason_out).collect(),
         counts: counts_out(answer.counts),
         groups,

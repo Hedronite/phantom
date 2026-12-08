@@ -24,12 +24,13 @@ const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/impac
 const EXPECTED: &str = include_str!("../../../fixtures/impact/EXPECTED.md");
 
 /// The `data` keys of a full answer, of `--no-tests`, and of `--summary`.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 12] = [
     "callers_distinct",
     "counts",
     "exact",
     "files",
     "groups",
+    "intra_repo_exact",
     "options",
     "reasons",
     "risk",
@@ -37,19 +38,28 @@ const KEYS: [&str; 11] = [
     "symbol",
     "tests",
 ];
-const NO_TESTS_KEYS: [&str; 10] = [
+const NO_TESTS_KEYS: [&str; 11] = [
     "callers_distinct",
     "counts",
     "exact",
     "files",
     "groups",
+    "intra_repo_exact",
     "options",
     "reasons",
     "risk",
     "sites",
     "symbol",
 ];
-const SUMMARY_KEYS: [&str; 6] = ["counts", "exact", "options", "reasons", "risk", "symbol"];
+const SUMMARY_KEYS: [&str; 7] = [
+    "counts",
+    "exact",
+    "intra_repo_exact",
+    "options",
+    "reasons",
+    "risk",
+    "symbol",
+];
 
 const HIT_KEYS: [&str; 9] = [
     "confidence",

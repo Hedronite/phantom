@@ -667,3 +667,263 @@ fn every_completeness_reason_variant_is_reachable() {
         );
     }
 }
+
+mod specificity {
+    use super::support::Graph;
+    use phantom_fractal_analyze::{CompletenessReason, DiffState, ImpactOptions, impact_many};
+    use phantom_fractal_store::ModuleUse;
+
+    use CompletenessReason::{
+        ExternalUsersPossible, TypeScriptDynamicImport, UnresolvedRefs, ValueReference,
+    };
+
+    const GLOBAL: &str = "__ts_dynamic_global__";
+    const LEGACY: &str = "__ts_dynamic__";
+    const COMPUTED: &str = "__ts_dynamic_computed__";
+
+    fn target(kind: &str, file: &str) -> Graph {
+        let mut g = Graph::new();
+        g.function(1, "t");
+        g.facts_mut(1).kind = kind.to_owned();
+        g.facts_mut(1).file = file.to_owned();
+        g
+    }
+
+    /// `(reasons, exact, intra_repo_exact)` of target 1.
+    fn answer(g: &Graph) -> (Vec<(CompletenessReason, Option<u64>)>, bool, bool) {
+        let got = g.impact(1);
+        let reasons = got.reasons.iter().map(|r| (r.reason, r.count)).collect();
+        (reasons, got.exact, got.intra_repo_exact)
+    }
+
+    fn namespace(file: &str, target: Option<&str>) -> ModuleUse {
+        ModuleUse {
+            file: file.to_owned(),
+            target: target.map(str::to_owned),
+            alias: Some("ns".to_owned()),
+            scope: "__namespace__".to_owned(),
+            glob: false,
+        }
+    }
+
+    #[test]
+    fn intra_repo_exact_ignores_only_external_users() {
+        let private = target("function", "src/lib.rs");
+        assert_eq!(answer(&private), (vec![], true, true));
+
+        let mut public = target("function", "src/lib.rs");
+        public.facts_mut(1).visibility = "public".to_owned();
+        assert_eq!(
+            answer(&public),
+            (vec![(ExternalUsersPossible, None)], false, true)
+        );
+
+        public.unresolved.insert("t".to_owned(), 2);
+        assert_eq!(
+            answer(&public),
+            (
+                vec![(UnresolvedRefs, Some(2)), (ExternalUsersPossible, None)],
+                false,
+                false
+            )
+        );
+
+        let mut unresolved = target("function", "src/lib.rs");
+        unresolved.unresolved.insert("t".to_owned(), 1);
+        assert_eq!(
+            answer(&unresolved),
+            (vec![(UnresolvedRefs, Some(1))], false, false)
+        );
+    }
+
+    #[test]
+    fn a_target_with_no_row_is_neither_exact() {
+        let got = Graph::new().impact(9);
+        assert!(!got.exact);
+        assert!(!got.intra_repo_exact);
+    }
+
+    #[test]
+    fn impact_many_carries_intra_repo_exact() -> Result<(), Box<dyn std::error::Error>> {
+        let mut g = target("function", "src/lib.rs");
+        g.facts_mut(1).visibility = "public".to_owned();
+        let options = ImpactOptions::default();
+        let clean = impact_many(&g, &[1], &options, &DiffState::default())?;
+        if clean.exact || !clean.intra_repo_exact {
+            return Err(format!("clean: {clean:?}").into());
+        }
+        let stale = DiffState {
+            stale_index: true,
+            ..DiffState::default()
+        };
+        let stale = impact_many(&g, &[1], &options, &stale)?;
+        if stale.exact || stale.intra_repo_exact {
+            return Err(format!("stale: {stale:?}").into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_target_that_is_read_not_called_is_never_exact() {
+        for kind in [
+            "var",
+            "const",
+            "type_alias",
+            "interface",
+            "enum",
+            "struct",
+            "trait",
+        ] {
+            for file in ["src/lib.rs", "src/keys.ts"] {
+                let mut g = target(kind, file);
+                assert_eq!(
+                    answer(&g),
+                    (vec![(ValueReference, None)], false, false),
+                    "{kind} {file}"
+                );
+                g.value_refs.insert("t".to_owned(), 3);
+                assert_eq!(
+                    answer(&g),
+                    (vec![(ValueReference, Some(3))], false, false),
+                    "{kind} {file} counted"
+                );
+            }
+        }
+        for kind in ["function", "method", "class", "module"] {
+            assert_eq!(
+                answer(&target(kind, "src/lib.rs")),
+                (vec![], true, true),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_read_target_reason_keeps_the_fixed_order() {
+        let mut g = target("const", "src/keys.ts");
+        g.unresolved.insert("t".to_owned(), 1);
+        g.unresolved.insert(GLOBAL.to_owned(), 1);
+        assert_eq!(
+            answer(&g),
+            (
+                vec![
+                    (UnresolvedRefs, Some(1)),
+                    (ValueReference, None),
+                    (TypeScriptDynamicImport, None),
+                ],
+                false,
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn one_read_target_among_many_makes_the_walk_inexact() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut g = target("function", "src/lib.rs");
+        g.function(2, "KEY");
+        g.facts_mut(2).kind = "const".to_owned();
+        let options = ImpactOptions::default();
+        let both = impact_many(&g, &[1, 2], &options, &DiffState::default())?;
+        if both.exact || both.intra_repo_exact {
+            return Err(format!("both: {both:?}").into());
+        }
+        let one = impact_many(&g, &[1], &options, &DiffState::default())?;
+        if !one.exact {
+            return Err(format!("one: {one:?}").into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn evaluation_and_runtime_modules_reach_every_typescript_target() {
+        for sentinel in [GLOBAL, LEGACY] {
+            for kind in ["function", "method", "class"] {
+                let mut g = target(kind, "src/merge.ts");
+                g.unresolved.insert(sentinel.to_owned(), 1);
+                assert_eq!(
+                    answer(&g),
+                    (vec![(TypeScriptDynamicImport, None)], false, false),
+                    "{sentinel} {kind}"
+                );
+            }
+            let mut rust = target("function", "src/lib.rs");
+            rust.unresolved.insert(sentinel.to_owned(), 1);
+            assert_eq!(answer(&rust), (vec![], true, true), "{sentinel} rust");
+        }
+    }
+
+    #[test]
+    fn a_computed_call_reaches_methods_and_classes_not_free_functions() {
+        for kind in ["method", "class"] {
+            let mut g = target(kind, "src/ky.ts");
+            g.unresolved.insert(COMPUTED.to_owned(), 4);
+            assert_eq!(
+                answer(&g),
+                (vec![(TypeScriptDynamicImport, None)], false, false),
+                "{kind}"
+            );
+        }
+        let mut free = target("function", "src/merge.ts");
+        free.unresolved.insert(COMPUTED.to_owned(), 4);
+        assert_eq!(answer(&free), (vec![], true, true));
+
+        let mut public = target("function", "src/merge.ts");
+        public.facts_mut(1).visibility = "public".to_owned();
+        public.unresolved.insert(COMPUTED.to_owned(), 4);
+        assert_eq!(
+            answer(&public),
+            (vec![(ExternalUsersPossible, None)], false, true)
+        );
+
+        let mut quiet = target("method", "src/ky.ts");
+        quiet.unresolved.insert(COMPUTED.to_owned(), 0);
+        assert_eq!(answer(&quiet), (vec![], true, true));
+    }
+
+    #[test]
+    fn a_computed_call_reaches_a_free_function_through_a_module_object() {
+        let mut reached = target("function", "src/u.ts");
+        reached.unresolved.insert(COMPUTED.to_owned(), 1);
+        reached.ts_uses = Some(vec![namespace("src/a.ts", Some("src/u.ts"))]);
+        assert_eq!(
+            answer(&reached),
+            (vec![(TypeScriptDynamicImport, None)], false, false)
+        );
+
+        let mut elsewhere = target("function", "src/u.ts");
+        elsewhere.unresolved.insert(COMPUTED.to_owned(), 1);
+        elsewhere.ts_uses = Some(vec![namespace("src/a.ts", Some("src/v.ts"))]);
+        assert_eq!(answer(&elsewhere), (vec![], true, true));
+
+        let mut unknown = target("function", "src/u.ts");
+        unknown.unresolved.insert(COMPUTED.to_owned(), 1);
+        unknown.ts_uses = None;
+        assert_eq!(
+            answer(&unknown),
+            (vec![(TypeScriptDynamicImport, None)], false, false),
+            "a source that cannot list its imports rules nothing out"
+        );
+
+        let mut no_computed = target("function", "src/u.ts");
+        no_computed.ts_uses = None;
+        assert_eq!(answer(&no_computed), (vec![], true, true));
+    }
+
+    #[test]
+    fn a_low_confidence_caller_still_marks_any_typescript_target() {
+        let mut g = target("function", "src/u.ts");
+        g.function(2, "caller");
+        g.facts_mut(2).file = "src/a.ts".to_owned();
+        g.call(2, 1, 0.5);
+        assert_eq!(
+            answer(&g),
+            (vec![(TypeScriptDynamicImport, None)], false, false)
+        );
+        let mut sure = target("function", "src/u.ts");
+        sure.function(2, "caller");
+        sure.facts_mut(2).file = "src/a.ts".to_owned();
+        sure.call(2, 1, 1.0);
+        assert_eq!(answer(&sure), (vec![], true, true));
+    }
+}

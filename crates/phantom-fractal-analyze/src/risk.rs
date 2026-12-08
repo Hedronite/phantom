@@ -8,7 +8,14 @@ use std::collections::BTreeSet;
 
 use phantom_fractal_store::{StoreError, SymbolFacts};
 
-use crate::{Counts, DiffState, ImpactSource};
+use crate::{Counts, DiffState, ImpactSource, namespace};
+
+/// The callee names the TypeScript extractor files code evaluated from
+/// text, or a module named at run time, under. `__ts_dynamic__` is the
+/// name an index made before the split stores.
+const TS_DYNAMIC_GLOBAL: [&str; 2] = ["__ts_dynamic_global__", "__ts_dynamic__"];
+/// The callee name of a computed member call, `obj[k]()`.
+const TS_DYNAMIC_COMPUTED: &str = "__ts_dynamic_computed__";
 
 /// Why an impact answer may miss users of the target. A missing reason
 /// that applies would be a false "exact"; an extra one only lowers trust.
@@ -133,7 +140,7 @@ pub(crate) fn reasons(
     source: &impl ImpactSource,
     target: &SymbolFacts,
 ) -> Result<Vec<ReasonCount>, StoreError> {
-    reasons_of(source, std::slice::from_ref(target), &DiffState::default())
+    impact_reasons(source, std::slice::from_ref(target), &DiffState::default())
 }
 
 /// The reasons that apply to walking from all of `targets` at once, in
@@ -184,7 +191,7 @@ fn collect_reason_inputs(
         trait_dispatch: has_trait_dispatch(targets),
         interface_dispatch: has_go_method(source, targets)?,
         external_users: has_external_users(source, targets)?,
-        ts_dynamic_import: has_typescript_dynamic(source, targets),
+        ts_dynamic_import: has_typescript_dynamic(source, targets)?,
         ts_ambient: has_typescript_ambient(source, targets),
     })
 }
@@ -328,33 +335,75 @@ fn is_typescript_file(path: &str) -> bool {
         || path.ends_with(".cts")
 }
 
-fn ts_dynamic_ref_count(source: &impl ImpactSource) -> bool {
-    source
-        .name_counts(&BTreeSet::from(["__ts_dynamic__"]))
-        .ok()
-        .is_some_and(|(unresolved, _, _)| unresolved > 0)
+fn ts_unresolved_any(source: &impl ImpactSource, names: &[&str]) -> Result<bool, StoreError> {
+    for name in names {
+        if source.unresolved_named(name)? > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-fn has_low_confidence_ts_caller(source: &impl ImpactSource, target: &SymbolFacts) -> bool {
-    source
-        .callers(target.id)
-        .ok()
-        .is_some_and(|hits| hits.iter().any(|h| h.confidence < 1.0))
-}
-
-fn ts_targets_have_dynamic(source: &impl ImpactSource, ts_targets: &[&SymbolFacts]) -> bool {
-    ts_dynamic_ref_count(source)
-        || ts_targets
+fn has_low_confidence_caller(
+    source: &impl ImpactSource,
+    targets: &[&SymbolFacts],
+) -> Result<bool, StoreError> {
+    for target in targets {
+        if source
+            .callers(target.id)?
             .iter()
-            .any(|t| has_low_confidence_ts_caller(source, t))
+            .any(|h| h.confidence < 1.0)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-fn has_typescript_dynamic(source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
+/// A computed member call reaches a method or a class by any name, and a
+/// free function only as a member of a module object. A function stored
+/// in an object or array is a value reference, which has its own reason.
+fn computed_call_reaches(
+    source: &impl ImpactSource,
+    targets: &[&SymbolFacts],
+) -> Result<bool, StoreError> {
+    if !ts_unresolved_any(source, &[TS_DYNAMIC_COMPUTED])? {
+        return Ok(false);
+    }
+    if targets
+        .iter()
+        .any(|t| matches!(t.kind.as_str(), "method" | "class"))
+    {
+        return Ok(true);
+    }
+    let Some(uses) = source.ts_module_uses()? else {
+        return Ok(true);
+    };
+    Ok(targets
+        .iter()
+        .any(|t| namespace::reachable(&uses, &t.name, &t.file)))
+}
+
+/// Code evaluated from text or a module named at run time reaches every
+/// TypeScript target; so does a low-confidence caller of one. A computed
+/// member call reaches only what [`computed_call_reaches`] says.
+fn has_typescript_dynamic(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+) -> Result<bool, StoreError> {
     let ts_targets: Vec<_> = targets
         .iter()
         .filter(|t| is_typescript_file(&t.file))
         .collect();
-    !ts_targets.is_empty() && ts_targets_have_dynamic(source, &ts_targets)
+    if ts_targets.is_empty() {
+        return Ok(false);
+    }
+    if ts_unresolved_any(source, &TS_DYNAMIC_GLOBAL)?
+        || has_low_confidence_caller(source, &ts_targets)?
+    {
+        return Ok(true);
+    }
+    computed_call_reaches(source, &ts_targets)
 }
 
 fn has_typescript_ambient(_source: &impl ImpactSource, targets: &[SymbolFacts]) -> bool {
@@ -388,6 +437,55 @@ fn counted(count: i64) -> Option<Option<u64>> {
         .ok()
         .filter(|&count| count > 0)
         .map(Some)
+}
+
+/// The call graph holds calls, not reads of a value or uses of a type, so
+/// only a function, a method or a class can be fully answered by it. A
+/// module is a container: a change inside it is a change to the member
+/// symbols it holds, each walked on its own.
+fn is_callable_kind(kind: &str) -> bool {
+    matches!(kind, "function" | "method" | "class" | "module")
+}
+
+/// [`reasons_of`] for a walk from `targets`: a target that is read rather
+/// than called (a `const`, a `var`, a type, an enum, a struct, a trait)
+/// adds `value_reference` with no count, unless value references name it
+/// and it is already there with theirs.
+pub(crate) fn impact_reasons(
+    source: &impl ImpactSource,
+    targets: &[SymbolFacts],
+    diff: &DiffState,
+) -> Result<Vec<ReasonCount>, StoreError> {
+    let mut out = reasons_of(source, targets, diff)?;
+    let read = targets.iter().any(|target| !is_callable_kind(&target.kind));
+    if read
+        && !out
+            .iter()
+            .any(|r| r.reason == CompletenessReason::ValueReference)
+    {
+        out.push(ReasonCount {
+            reason: CompletenessReason::ValueReference,
+            count: None,
+        });
+        out.sort_by_key(|r| order_of(r.reason));
+    }
+    Ok(out)
+}
+
+/// The place of `reason` in [`CompletenessReason::ALL`].
+fn order_of(reason: CompletenessReason) -> usize {
+    CompletenessReason::ALL
+        .iter()
+        .position(|known| *known == reason)
+        .unwrap_or(CompletenessReason::ALL.len())
+}
+
+/// True when every reason is `external_users_possible`, so nothing inside
+/// the indexed tree is unseen.
+pub(crate) fn intra_repo_exact(reasons: &[ReasonCount]) -> bool {
+    reasons
+        .iter()
+        .all(|reason| reason.reason == CompletenessReason::ExternalUsersPossible)
 }
 
 /// The first level that holds, in order: `critical` at 25 or more direct

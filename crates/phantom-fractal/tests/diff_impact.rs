@@ -173,6 +173,36 @@ fn reasons(data: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The `impact` keys of `impact --diff`, in spec order, and of it under
+/// `--summary` and under `--no-tests`.
+const IMPACT_KEYS: [&str; 8] = [
+    "risk",
+    "exact",
+    "intra_repo_exact",
+    "reasons",
+    "counts",
+    "groups",
+    "tests",
+    "options",
+];
+const SUMMARY_IMPACT_KEYS: [&str; 6] = [
+    "risk",
+    "exact",
+    "intra_repo_exact",
+    "reasons",
+    "counts",
+    "options",
+];
+const NO_TESTS_IMPACT_KEYS: [&str; 7] = [
+    "risk",
+    "exact",
+    "intra_repo_exact",
+    "reasons",
+    "counts",
+    "groups",
+    "options",
+];
+
 #[test]
 fn a_clean_tree_changes_nothing_and_the_keys_are_in_spec_order() {
     let world = World::new();
@@ -201,9 +231,7 @@ fn a_clean_tree_changes_nothing_and_the_keys_are_in_spec_order() {
         );
         assert_eq!(
             raw_keys(&line, value_at(&line, "impact", data_at)),
-            [
-                "risk", "exact", "reasons", "counts", "groups", "tests", "options"
-            ]
+            IMPACT_KEYS
         );
         let data = &serde_json::from_str::<Value>(&line).expect("envelope")["data"];
         assert_eq!(
@@ -571,20 +599,9 @@ fn summary_and_no_tests_leave_out_their_keys() {
         .replace("pub fn fb() {}", "pub fn fb() { let _ = 1; }");
     world.write("src/b.rs", &b_body);
     for (args, want) in [
-        (
-            &["impact", "--diff"][..],
-            &[
-                "risk", "exact", "reasons", "counts", "groups", "tests", "options",
-            ][..],
-        ),
-        (
-            &["impact", "--diff", "--summary"],
-            &["risk", "exact", "reasons", "counts", "options"],
-        ),
-        (
-            &["impact", "--diff", "--no-tests"],
-            &["risk", "exact", "reasons", "counts", "groups", "options"],
-        ),
+        (&["impact", "--diff"][..], &IMPACT_KEYS[..]),
+        (&["impact", "--diff", "--summary"], &SUMMARY_IMPACT_KEYS),
+        (&["impact", "--diff", "--no-tests"], &NO_TESTS_IMPACT_KEYS),
     ] {
         let (code, line) = world.line(args);
         assert_eq!(code, Some(0), "{line}");

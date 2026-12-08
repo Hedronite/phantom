@@ -2,6 +2,19 @@
 
 All notable changes to the Phantom workspace are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Impact:** `intra_repo_exact` beside `exact` in `impact`, `impact --diff` and the MCP `impact` and `diff_impact` replies: true when no reason but `external_users_possible` applies, so every user inside the indexed tree is seen. `exact` and the envelope (`schema` 1) are unchanged.
+
+### Changed
+
+- **TypeScript dynamic calls:** the extractor files `eval`, `new Function`, and a non-literal `import()` or `require()` under `__ts_dynamic_global__`, which still marks every TypeScript target, and a computed member call (`obj[k]()`, `a?.[k]()`) under `__ts_dynamic_computed__`, which marks only methods, classes, and functions a module object (`import * as ns`, a literal `import()` or `require()`, a side-effect import, `export *`) can carry through the re-exports of the file it names. An import that resolved to no indexed file carries every function. A static optional call `a?.b()` is an ordinary method call named `b`.
+- **TypeScript value references:** a module-level name read as a value, such as `m` in `{ m }`, `{ fn: m }`, `[m]`, `const f = m`, `x = m`, `run(m)`, `m.call(...)` or a default export, is a `value_ref`, so a function stored in a dispatch table or passed as a callback is never `exact`.
+- **Non-callable targets:** a target of any kind but a function, a method, a class or a module (a `const`, `var`, type alias, interface, enum, struct or trait; a module is a container whose members are walked on their own) always carries `value_reference`, counted when value references name it and null otherwise, since the call graph holds calls, not reads.
+- `EXTRACTOR_VERSION` is 21. Every index written by 20 or earlier is refused with `no_index` until it is rebuilt; run `index` again.
+
 ## [0.2.0] — 2026-12-07
 
 Second published release. Extractor **20**, store schema **6**, envelope **schema 1**, nineteen commands.
