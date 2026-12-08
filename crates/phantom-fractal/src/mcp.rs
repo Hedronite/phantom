@@ -23,14 +23,22 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// Serves stdin until EOF. `allow_index` offers the `index_repo` tool, and
-/// `roots` are the trees the tools may use: the working directory when
-/// empty. A root that is not a directory stops the server before it reads
-/// a line.
-pub(crate) fn serve(allow_index: bool, roots: &[PathBuf]) -> ExitCode {
+/// What a server may offer beyond the read-only tools.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Allow {
+    /// The `index_repo` tool, which writes the data directory.
+    pub(crate) index: bool,
+    /// The edit and checkpoint tools, which write the tree.
+    pub(crate) edit: bool,
+}
+
+/// Serves stdin until EOF. `allow` offers the writing tools, and `roots` are
+/// the trees the tools may use: the working directory when empty. A root
+/// that is not a directory stops the server before it reads a line.
+pub(crate) fn serve(allow: Allow, roots: &[PathBuf]) -> ExitCode {
     match roots::Roots::new(roots) {
         Ok(roots) => answer(
-            &mut rpc::Server::new(allow_index, roots),
+            &mut rpc::Server::new(allow, roots),
             &mut io::stdin().lock(),
             &mut io::stdout().lock(),
         ),
@@ -81,7 +89,10 @@ mod tests {
 
     fn server() -> rpc::Server {
         rpc::Server::new(
-            false,
+            Allow {
+                index: false,
+                edit: false,
+            },
             roots::Roots::new(&[]).expect("the working directory"),
         )
     }

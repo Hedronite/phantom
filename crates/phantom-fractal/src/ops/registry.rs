@@ -198,21 +198,65 @@ pub(crate) fn root_of_key(text: &Path) -> Option<PathBuf> {
 /// an unknown key `NotFound`, and a held writer lock `LockHeld`: the lock
 /// is taken for the deletion, so no writer can start inside it.
 pub(crate) fn remove(key: &str) -> Result<Reply<Removed>, Failure> {
+    remove_with(key, Removal::RefuseInFlight)
+}
+
+/// What a `repos remove` may overlook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Removal {
+    /// Refuse a key with a checkpoint mid-write or mid-rollback.
+    RefuseInFlight,
+    /// Remove it anyway.
+    Force,
+}
+
+/// [`remove`], with the overwrite rule the caller asked for.
+pub(crate) fn remove_with(key: &str, allowed: Removal) -> Result<Reply<Removed>, Failure> {
+    let dir = removable(key)?;
+    let lock = WriterLock::acquire(&dir.join("graph.db"))?;
+    refuse_in_flight(&dir, allowed)?;
+    fs::remove_dir_all(&dir)
+        .map_err(|_| Failure::new(ErrorKind::Usage, "the index directory could not be removed"))?;
+    drop(lock);
+    Ok(Reply::plain(Removed {
+        key: key.to_owned(),
+        removed: true,
+    }))
+}
+
+/// The index directory `key` names, refused when the key is not one or
+/// the directory is not there.
+fn removable(key: &str) -> Result<PathBuf, Failure> {
     if !is_key(key) {
         return Err(Failure::new(ErrorKind::Usage, NOT_A_KEY));
     }
     let repos =
         repos_dir().ok_or_else(|| Failure::new(ErrorKind::NotFound, "no index has that key"))?;
-    let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
     let dir = repos.join(key);
     if !is_dir(&repos) || !is_dir(&dir) {
         return Err(Failure::new(ErrorKind::NotFound, "no index has that key"));
     }
-    let _lock = WriterLock::acquire(&dir.join("graph.db"))?;
-    fs::remove_dir_all(&dir)
-        .map_err(|_| Failure::new(ErrorKind::Usage, "the index directory could not be removed"))?;
-    Ok(Reply::plain(Removed {
-        key: key.to_owned(),
-        removed: true,
-    }))
+    Ok(dir)
+}
+
+/// True for a real directory, never a symlink.
+fn is_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+/// Refuses an index whose checkpoints include one that a crash left in
+/// flight, since deleting it would delete the only record of a write that
+/// may not have finished.
+fn refuse_in_flight(dir: &Path, allowed: Removal) -> Result<(), Failure> {
+    if allowed == Removal::Force {
+        return Ok(());
+    }
+    let checkpoints = dir.join("checkpoints");
+    if !crate::edit::checkpoint::any_in_flight(&checkpoints) {
+        return Ok(());
+    }
+    Err(Failure::new(
+        ErrorKind::Usage,
+        "a checkpoint is mid-write or mid-rollback; finish it or use --force",
+    ))
 }

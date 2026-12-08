@@ -33,6 +33,7 @@
 
 #![forbid(unsafe_code)]
 
+mod edit;
 mod mcp;
 mod ops;
 mod watch;
@@ -42,7 +43,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use phantom_fractal_analyze::{ImpactOptions, PATH_DEFAULT_DEPTH, PATH_MAX_DEPTH, PATH_MIN_DEPTH};
 use phantom_fractal_git::Window;
 use serde::Serialize;
@@ -184,6 +185,17 @@ enum Command {
         max_tokens: Option<u64>,
     },
 
+    /// Replace, insert after, or delete one symbol's exact byte span, or
+    /// apply a batch spec, behind a checkpoint.
+    Edit {
+        #[command(subcommand)]
+        action: EditAction,
+    },
+    /// List, show, roll back, or prune this tree's checkpoints.
+    Checkpoint {
+        #[command(subcommand)]
+        action: CheckpointAction,
+    },
     /// SQL-capped structural facts for TOPS (seam 1b).
     Facts {
         /// What to return: summary counts or one row stream.
@@ -447,6 +459,9 @@ enum Command {
         /// Also offer the `index_repo` tool, which writes the data directory.
         #[arg(long)]
         allow_index: bool,
+        /// Also offer the edit and checkpoint tools, which write the tree.
+        #[arg(long)]
+        allow_edit: bool,
         /// A tree the tools may read, and `index_repo` may index.
         /// Repeatable. Defaults to the current directory.
         #[arg(long = "root", value_name = "PATH")]
@@ -463,7 +478,236 @@ enum ReposAction {
     Remove {
         /// A key, as `repos list` prints it.
         key: String,
+        /// Remove even a key whose checkpoint is mid-write or mid-rollback.
+        #[arg(long)]
+        force: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum EditAction {
+    /// Replace a symbol's whole span with a body.
+    Replace {
+        #[command(flatten)]
+        args: BodyArgs,
+    },
+    /// Insert a body after a symbol's span.
+    InsertAfter {
+        #[command(flatten)]
+        args: BodyArgs,
+    },
+    /// Delete a symbol's whole span.
+    Delete {
+        #[command(flatten)]
+        args: DeleteArgs,
+    },
+    /// Apply every edit a spec file lists, as one checkpoint.
+    Batch {
+        #[command(flatten)]
+        args: BatchArgs,
+    },
+}
+
+/// The flags every edit subcommand carries.
+#[derive(Debug, Clone, Copy, Args)]
+struct EditFlags {
+    /// Report what would change, and write nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Reindex the tree after the edit.
+    #[arg(long)]
+    reindex: bool,
+}
+
+/// The arguments of an edit that carries a body.
+#[derive(Debug, Args)]
+struct BodyArgs {
+    /// The symbol to edit, by bare or qualified name.
+    symbol: String,
+    /// The text to write over, or after, the span.
+    #[arg(long, conflicts_with = "body_file")]
+    body: Option<String>,
+    /// A file whose text is written over, or after, the span.
+    #[arg(long, value_name = "PATH", conflicts_with = "body")]
+    body_file: Option<PathBuf>,
+    #[command(flatten)]
+    flags: EditFlags,
+    /// Tree that was indexed. Defaults to the current directory.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+}
+
+/// The arguments of `edit delete`.
+#[derive(Debug, Args)]
+struct DeleteArgs {
+    /// The symbol to delete, by bare or qualified name.
+    symbol: String,
+    #[command(flatten)]
+    flags: EditFlags,
+    /// Tree that was indexed. Defaults to the current directory.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+}
+
+/// The arguments of `edit batch`.
+#[derive(Debug, Args)]
+struct BatchArgs {
+    /// The JSON spec: an `edits` array of `op`, `symbol`, and `body`.
+    #[arg(long, value_name = "JSON_PATH")]
+    spec: PathBuf,
+    #[command(flatten)]
+    flags: EditFlags,
+    /// Tree that was indexed. Defaults to the current directory.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+}
+
+impl EditAction {
+    /// This action's `--repo`.
+    fn repo_mut(&mut self) -> &mut PathBuf {
+        match self {
+            Self::Replace { args } | Self::InsertAfter { args } => &mut args.repo,
+            Self::Delete { args } => &mut args.repo,
+            Self::Batch { args } => &mut args.repo,
+        }
+    }
+}
+
+impl CheckpointAction {
+    /// This action's `--repo`.
+    fn repo_mut(&mut self) -> &mut PathBuf {
+        match self {
+            Self::List { repo }
+            | Self::Show { repo, .. }
+            | Self::Rollback { repo, .. }
+            | Self::Prune { repo, .. } => repo,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum CheckpointAction {
+    /// Every checkpoint of this tree's index, newest first.
+    List {
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// One checkpoint, with its files.
+    Show {
+        /// The checkpoint's id.
+        id: String,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Restore one checkpoint's files.
+    Rollback {
+        /// The checkpoint's id.
+        id: String,
+        /// Overlook a moved index, drifted bytes, or a no-op checkpoint.
+        #[arg(long)]
+        force: bool,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Drop the oldest checkpoints beyond the limits.
+    Prune {
+        /// Most checkpoints to keep.
+        #[arg(long)]
+        max_count: Option<u64>,
+        /// Days to keep a checkpoint.
+        #[arg(long)]
+        max_age_days: Option<u64>,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+}
+
+/// The request one `edit` subcommand asks for.
+fn edit_request(action: EditAction) -> edit::EditRequest {
+    match action {
+        EditAction::Replace { args } => body_edit(edit::Operation::Replace, args),
+        EditAction::InsertAfter { args } => body_edit(edit::Operation::InsertAfter, args),
+        EditAction::Delete { args } => plain_edit(edit::Operation::Delete, args),
+        EditAction::Batch { args } => spec_edit(args),
+    }
+}
+
+/// A request whose body comes from `--body` or `--body-file`.
+fn body_edit(operation: edit::Operation, args: BodyArgs) -> edit::EditRequest {
+    edit::EditRequest {
+        operation,
+        symbol: Some(args.symbol),
+        body: args.body,
+        body_file: args.body_file,
+        spec: None,
+        entries: None,
+        dry_run: args.flags.dry_run,
+        reindex: args.flags.reindex,
+        repo: args.repo,
+    }
+}
+
+/// A request with no body at all.
+fn plain_edit(operation: edit::Operation, args: DeleteArgs) -> edit::EditRequest {
+    edit::EditRequest {
+        operation,
+        symbol: Some(args.symbol),
+        body: None,
+        body_file: None,
+        spec: None,
+        entries: None,
+        dry_run: args.flags.dry_run,
+        reindex: args.flags.reindex,
+        repo: args.repo,
+    }
+}
+
+/// A batch request, whose edits a spec file lists.
+fn spec_edit(args: BatchArgs) -> edit::EditRequest {
+    edit::EditRequest {
+        operation: edit::Operation::Batch,
+        symbol: None,
+        body: None,
+        body_file: None,
+        spec: Some(args.spec),
+        entries: None,
+        dry_run: args.flags.dry_run,
+        reindex: args.flags.reindex,
+        repo: args.repo,
+    }
+}
+
+/// The request one `checkpoint` subcommand asks for.
+fn checkpoint_request(action: CheckpointAction) -> edit::CheckpointRequest {
+    match action {
+        CheckpointAction::List { repo } => edit::CheckpointRequest {
+            action: edit::CheckpointAction::List,
+            repo,
+        },
+        CheckpointAction::Show { id, repo } => edit::CheckpointRequest {
+            action: edit::CheckpointAction::Show { id },
+            repo,
+        },
+        CheckpointAction::Rollback { id, force, repo } => edit::CheckpointRequest {
+            action: edit::CheckpointAction::Rollback { id, force },
+            repo,
+        },
+        CheckpointAction::Prune {
+            max_count,
+            max_age_days,
+            repo,
+        } => edit::CheckpointRequest {
+            action: edit::CheckpointAction::Prune {
+                max_count,
+                max_age_days,
+            },
+            repo,
+        },
+    }
 }
 
 impl Command {
@@ -485,6 +729,8 @@ impl Command {
             | Self::Status { repo }
             | Self::Path { repo, .. }
             | Self::Watch { repo, .. } => Some(repo),
+            Self::Edit { action } => Some(action.repo_mut()),
+            Self::Checkpoint { action } => Some(action.repo_mut()),
             Self::Index { .. }
             | Self::Repos { .. }
             | Self::Doctor
@@ -626,6 +872,10 @@ fn main() -> ExitCode {
             max_tokens,
         }),
 
+        Command::Edit { action } => emit(edit::dispatch_edit(&edit_request(action))),
+        Command::Checkpoint { action } => {
+            emit(edit::dispatch_checkpoint(&checkpoint_request(action)))
+        }
         Command::Facts {
             kind,
             lang,
@@ -778,7 +1028,17 @@ fn main() -> ExitCode {
         Command::Repos { action } => repos_command(action),
         Command::Doctor => emit(ops::doctor(&DoctorRequest)),
         Command::Version => emit(ops::version(&VersionRequest)),
-        Command::Mcp { allow_index, root } => mcp::serve(allow_index, &root),
+        Command::Mcp {
+            allow_index,
+            allow_edit,
+            root,
+        } => mcp::serve(
+            mcp::Allow {
+                index: allow_index,
+                edit: allow_edit,
+            },
+            &root,
+        ),
     }
 }
 
@@ -871,7 +1131,11 @@ fn show_command(command: ShowCommand) -> ExitCode {
 fn repos_command(action: Option<ReposAction>) -> ExitCode {
     match action {
         None | Some(ReposAction::List) => emit(ops::registry::list()),
-        Some(ReposAction::Remove { key }) => emit(ops::registry::remove(&key)),
+        Some(ReposAction::Remove { key, force }) => emit(if force {
+            ops::registry::remove_with(&key, ops::registry::Removal::Force)
+        } else {
+            ops::registry::remove(&key)
+        }),
     }
 }
 
