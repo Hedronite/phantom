@@ -116,7 +116,12 @@ fn every_read_surfaces_a_failing_statement() {
             .map(|_| ())
     });
     surfaces(1, || s.canonical_dump().map(|_| ()));
-    // The `cycles` reads: edges, labels, and the call edges.
+}
+
+#[test]
+fn every_cycles_read_surfaces_a_failing_statement() {
+    let (_db, store) = populated("fault-cycles");
+    let s = &store;
     surfaces(1, || s.import_module_edges().map(|_| ()));
     surfaces(1, || s.module_labels().map(|_| ()));
     surfaces(1, || {
