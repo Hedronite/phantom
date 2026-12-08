@@ -520,9 +520,9 @@ struct RenameArgs {
     symbol: String,
     /// The name it becomes.
     new_name: String,
-    /// Write the changes; without this the command only previews them.
-    #[arg(long)]
-    apply: bool,
+    /// The flags that decide whether and when the rename writes.
+    #[command(flatten)]
+    write: RenameWriteFlags,
     /// Also rewrite lexical `text_match` sites.
     #[arg(long)]
     include_text: bool,
@@ -534,13 +534,21 @@ struct RenameArgs {
     /// Allow a Go rename that changes what the package exports.
     #[arg(long)]
     allow_visibility_change: bool,
+    /// Tree that was indexed. Defaults to the current directory.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+}
+
+/// The two flags that decide whether and when `edit rename` writes.
+#[derive(Debug, Args)]
+struct RenameWriteFlags {
+    /// Write the changes; without this the command only previews them.
+    #[arg(long)]
+    apply: bool,
     /// Reindex the tree before planning, when it is stale, and after
     /// applying.
     #[arg(long)]
     reindex: bool,
-    /// Tree that was indexed. Defaults to the current directory.
-    #[arg(long, default_value = ".")]
-    repo: PathBuf,
 }
 
 /// The flags every edit subcommand carries.
@@ -691,11 +699,15 @@ fn rename_edit(args: RenameArgs) -> edit::rename::RenameRequest {
     edit::rename::RenameRequest {
         symbol: args.symbol,
         new_name: args.new_name,
-        apply: args.apply,
-        include_text: args.include_text,
+        apply: args.write.apply,
+        lexical: if args.include_text {
+            edit::rename::Lexical::Write
+        } else {
+            edit::rename::Lexical::Skip
+        },
         min_confidence: args.min_confidence,
         allow_visibility_change: args.allow_visibility_change,
-        reindex: args.reindex,
+        reindex: args.write.reindex,
         repo: args.repo,
     }
 }

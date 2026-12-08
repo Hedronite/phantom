@@ -1031,6 +1031,11 @@ impl crate::Store {
 
     /// Every inbound call edge to `id`, placed by line and byte column,
     /// with the callee as written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails, including a
+    /// stored line or column that does not fit `u32`.
     pub fn call_sites(&self, id: i64) -> Result<Vec<CallSite>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT f.path, r.line, r.col, r.text, r.last_segment, e.confidence
@@ -1044,8 +1049,8 @@ impl crate::Store {
         let queried = statement.query_map([id], |row| {
             Ok(CallSite {
                 file: row.get(0)?,
-                line: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
-                col: u32::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
+                line: row.get(1)?,
+                col: row.get(2)?,
                 text: row.get(3)?,
                 last_segment: row.get(4)?,
                 confidence: row.get(5)?,
@@ -1061,6 +1066,11 @@ impl crate::Store {
     /// imported path, and the `as` name. A TypeScript module import keeps
     /// the module path in `text` and the local binding in `alias`, so the
     /// imported name itself is read from the statement's parse.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails, including a
+    /// stored line that does not fit `u32`.
     pub fn use_refs(&self) -> Result<Vec<ImportSite>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT f.path, r.line, r.text, r.alias
@@ -1071,7 +1081,7 @@ impl crate::Store {
         let queried = statement.query_map([], |row| {
             Ok(ImportSite {
                 file: row.get(0)?,
-                line: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                line: row.get(1)?,
                 text: row.get(2)?,
                 alias: row.get(3)?,
             })
@@ -1084,6 +1094,11 @@ impl crate::Store {
 
     /// Every `import` edge to `id` that carries its `use` ref, as the file,
     /// the ref's line, the imported path, and the `as` name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails, including a
+    /// stored line that does not fit `u32`.
     pub fn import_sites(&self, id: i64) -> Result<Vec<ImportSite>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT f.path, r.line, r.text, r.alias
@@ -1097,7 +1112,7 @@ impl crate::Store {
         let queried = statement.query_map([id], |row| {
             Ok(ImportSite {
                 file: row.get(0)?,
-                line: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                line: row.get(1)?,
                 text: row.get(2)?,
                 alias: row.get(3)?,
             })
@@ -1111,6 +1126,10 @@ impl crate::Store {
     /// The stored reference kinds a name appears under without a resolved
     /// edge: `macro_arg` for a call-shaped name in a macro's token tree,
     /// and `value_ref` for a module-level name read as a value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails.
     pub fn unplaced_ref_kinds(&self, name: &str) -> Result<Vec<String>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT DISTINCT kind FROM refs

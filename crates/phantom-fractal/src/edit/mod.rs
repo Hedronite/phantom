@@ -442,7 +442,7 @@ fn group(
     store: &Store,
     changes: &[plan::Change],
 ) -> Result<Vec<plan::Planned>, Failure> {
-    group_with(root, store, changes, true)
+    group_with(root, store, changes, plan::Freshness::Require)
 }
 
 /// The per-file plan for a preview, which does not refuse a file whose
@@ -452,15 +452,16 @@ pub(crate) fn group_preview(
     store: &Store,
     changes: &[plan::Change],
 ) -> Result<Vec<plan::Planned>, Failure> {
-    group_with(root, store, changes, false)
+    group_with(root, store, changes, plan::Freshness::Tolerate)
 }
 
-/// The per-file plans, refusing a changed file when `fresh` is true.
+/// The per-file plans, refusing a changed file when `freshness` requires
+/// it.
 fn group_with(
     root: &Path,
     store: &Store,
     changes: &[plan::Change],
-    fresh: bool,
+    freshness: plan::Freshness,
 ) -> Result<Vec<plan::Planned>, Failure> {
     let mut paths: Vec<String> = Vec::new();
     for change in changes {
@@ -480,7 +481,7 @@ fn group_with(
                 insert: change.insert.clone(),
             })
             .collect();
-        plans.push(if fresh {
+        plans.push(if freshness == plan::Freshness::Require {
             plan::plan_file(root, store, &path, &file_changes)?
         } else {
             plan::plan_file_preview(root, store, &path, &file_changes)?

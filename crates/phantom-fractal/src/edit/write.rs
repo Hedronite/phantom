@@ -11,40 +11,44 @@
 //! The fault hook is a process-local counter, not an environment variable:
 //! tests arm it to fail file *n*, and no production path reads it.
 
+use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use phantom_fractal_extract::is_secret;
 use phantom_fractal_proto::ErrorKind;
 
 use crate::ops::Failure;
 
-/// The one file whose next write the hook fails, counted from one, or
-/// zero when it is not armed.
-static FAULT_AT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// The one file whose next write the hook fails, counted from one, or
+    /// zero when it is not armed.
+    ///
+    /// It is per thread because `cargo test` runs a binary's tests on
+    /// parallel threads in one process: a process-wide count let two test
+    /// cases arm and consume each other's fault.
+    static FAULT_AT: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Arms the hook: write number `nth` of this edit fails, and every write
 /// before it succeeds. Test builds only, so no production path can set it.
 #[cfg(test)]
 pub(crate) fn arm_fault(nth: usize) {
-    FAULT_AT.store(nth, Ordering::SeqCst);
+    FAULT_AT.with(|fault| fault.set(nth));
 }
 
 /// Counts one write attempt and answers whether the hook fails it.
 fn fault_now() -> bool {
-    let armed = FAULT_AT.load(Ordering::SeqCst);
-    if armed == 0 {
-        return false;
-    }
-    let remaining = armed.saturating_sub(1);
-    if remaining == 0 {
-        FAULT_AT.store(0, Ordering::SeqCst);
-    } else {
-        FAULT_AT.store(remaining, Ordering::SeqCst);
-    }
-    remaining == 0
+    FAULT_AT.with(|fault| {
+        let armed = fault.get();
+        if armed == 0 {
+            return false;
+        }
+        let remaining = armed.saturating_sub(1);
+        fault.set(remaining);
+        remaining == 0
+    })
 }
 
 /// Where an edited file's bytes stand.

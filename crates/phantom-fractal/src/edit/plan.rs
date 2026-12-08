@@ -161,37 +161,47 @@ pub(crate) fn body_of(inline: Option<&str>, file: Option<&Path>) -> Result<Strin
 
 /// Plans one file: reads it, checks its digest, applies its changes, and
 /// answers the bytes it will hold.
+/// Whether a plan refuses a file whose bytes moved since the index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Freshness {
+    /// Refuse the file; every write takes this.
+    Require,
+    /// Splice the changes anyway; a preview writes nothing, so the caller
+    /// names the staleness as a completeness reason instead.
+    Tolerate,
+}
+
 pub(crate) fn plan_file(
     root: &Path,
     store: &Store,
     path: &str,
     changes: &[Change],
 ) -> Result<Planned, Failure> {
-    plan_file_with(root, store, path, changes, true)
+    plan_file_with(root, store, path, changes, Freshness::Require)
 }
 
 /// The per-file plan for a preview: it splices the changes but does not
 /// refuse a file whose bytes moved since the index, because nothing here
-/// writes. The caller names the staleness as a completeness reason instead.
+/// writes.
 pub(crate) fn plan_file_preview(
     root: &Path,
     store: &Store,
     path: &str,
     changes: &[Change],
 ) -> Result<Planned, Failure> {
-    plan_file_with(root, store, path, changes, false)
+    plan_file_with(root, store, path, changes, Freshness::Tolerate)
 }
 
-/// The per-file plan, refusing a changed file when `fresh` is true.
+/// The per-file plan, refusing a changed file when `freshness` requires it.
 fn plan_file_with(
     root: &Path,
     store: &Store,
     path: &str,
     changes: &[Change],
-    fresh: bool,
+    freshness: Freshness,
 ) -> Result<Planned, Failure> {
     let source = write::read_source(root, path)?;
-    if fresh {
+    if freshness == Freshness::Require {
         verify_stored(store, path, &source)?;
     }
     let mut ordered: Vec<&Change> = changes.iter().collect();

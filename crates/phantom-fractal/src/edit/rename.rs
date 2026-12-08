@@ -37,6 +37,16 @@ use crate::ops::{self, Failure, Reply};
 /// The default `--min-confidence`, as the command line spells it.
 pub(crate) const MIN_CONFIDENCE_DEFAULT: f64 = 0.8;
 
+/// Whether a rename writes the lexical sites too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lexical {
+    /// Write only the AST-verified sites; the lexical ones are reported
+    /// and left alone.
+    Skip,
+    /// Write the lexical sites as well, which `--include-text` asks for.
+    Write,
+}
+
 /// What one `edit rename` asks for.
 #[derive(Debug)]
 pub(crate) struct RenameRequest {
@@ -46,8 +56,8 @@ pub(crate) struct RenameRequest {
     pub(crate) new_name: String,
     /// Write the changes, instead of previewing them.
     pub(crate) apply: bool,
-    /// Also rewrite `text_match` sites.
-    pub(crate) include_text: bool,
+    /// Whether the lexical sites are written too.
+    pub(crate) lexical: Lexical,
     /// Lowest edge confidence a reference site may have.
     pub(crate) min_confidence: f64,
     /// Allow a Go leading-case change.
@@ -118,22 +128,25 @@ struct Planned {
     low: Vec<Site>,
     changes: Vec<plan::Change>,
     reasons: BTreeSet<&'static str>,
+    /// Whether the lexical sites are applied.
+    lexical: Lexical,
 }
 
 impl Planned {
-    fn new() -> Self {
+    fn new(lexical: Lexical) -> Self {
         Self {
             high: Vec::new(),
             low: Vec::new(),
             changes: Vec::new(),
             reasons: BTreeSet::new(),
+            lexical,
         }
     }
 
     /// The completeness of the answer this plan supports.
-    fn completeness(&self, include_text: bool) -> Completeness {
+    fn completeness(&self) -> Completeness {
         let mut reasons = self.reasons.clone();
-        if !include_text && !self.low.is_empty() {
+        if self.lexical == Lexical::Skip && !self.low.is_empty() {
             reasons.insert("unapplied_text_match_sites");
         }
         Completeness {
@@ -144,15 +157,19 @@ impl Planned {
 
     /// The sites `--apply` will write: every high site, and the lexical ones
     /// only when `--include-text` asked for them.
-    fn applied(&self, include_text: bool) -> impl Iterator<Item = &Site> {
-        let low: &[Site] = if include_text { &self.low } else { &[] };
+    fn applied(&self) -> impl Iterator<Item = &Site> {
+        let low: &[Site] = if self.lexical == Lexical::Write {
+            &self.low
+        } else {
+            &[]
+        };
         self.high.iter().chain(low.iter())
     }
 
     /// Records the changes for every applied site.
-    fn record_changes(&mut self, old_name: &str, new_name: &str, include_text: bool) {
+    fn record_changes(&mut self, old_name: &str, new_name: &str) {
         let changes: Vec<plan::Change> = self
-            .applied(include_text)
+            .applied()
             .map(|site| change_of(site, old_name, new_name))
             .collect();
         self.changes.extend(changes);
@@ -371,7 +388,7 @@ fn planned(
     refuse_noop(resolved, request)?;
     refuse_collision(store, resolved, request)?;
     let targets = Targets::read(store, resolved, request.min_confidence)?;
-    let mut planned = Planned::new();
+    let mut planned = Planned::new(request.lexical);
     if targets.dropped > 0 {
         // A resolved call fell below `--min-confidence`, so its site is
         // left out on purpose.
@@ -384,7 +401,7 @@ fn planned(
     refuse_visibility(resolved, request, &planned)?;
     refuse_missing_definition(&planned)?;
     refuse_language(&planned, request)?;
-    planned.record_changes(&resolved.name, &request.new_name, request.include_text);
+    planned.record_changes(&resolved.name, &request.new_name);
     Ok(planned)
 }
 
@@ -486,7 +503,7 @@ fn refuse_collision(
 /// Refuses a new name a target file's language cannot hold: `type` is a Go
 /// keyword, `async` a TypeScript one, `match` a Rust one.
 fn refuse_language(planned: &Planned, request: &RenameRequest) -> Result<(), Failure> {
-    for site in planned.applied(request.include_text) {
+    for site in planned.applied() {
         let Some(lang) = language_of(&site.path) else {
             continue;
         };
@@ -1025,9 +1042,7 @@ fn refuse_visibility(
     if request.allow_visibility_change {
         return Ok(());
     }
-    let go = planned
-        .applied(request.include_text)
-        .any(|site| site.path.ends_with(".go"));
+    let go = planned.applied().any(|site| site.path.ends_with(".go"));
     if go && exports_differ(&resolved.name, &request.new_name) {
         return Err(Failure::new(
             ErrorKind::Usage,
@@ -1117,7 +1132,7 @@ fn write_outcome(
         new_name: request.new_name.clone(),
         path: detail.path.clone(),
         kind: detail.kind.clone(),
-        completeness: planned.completeness(request.include_text),
+        completeness: planned.completeness(),
         files: written.files.len(),
         bytes_before: written.bytes_before,
         bytes_after: written.bytes_after,

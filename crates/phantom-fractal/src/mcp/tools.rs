@@ -961,7 +961,11 @@ fn rename_request(
         symbol,
         new_name,
         apply,
-        include_text,
+        lexical: if include_text {
+            edit::rename::Lexical::Write
+        } else {
+            edit::rename::Lexical::Skip
+        },
         min_confidence: min_confidence.unwrap_or(edit::rename::MIN_CONFIDENCE_DEFAULT),
         allow_visibility_change,
         reindex,

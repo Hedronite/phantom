@@ -776,7 +776,7 @@ fn the_rename_tool_is_opt_in_and_previews() -> Probe {
     let preview = mcp_call(
         &tree,
         "rename_symbol",
-        json!({ "symbol": "alpha", "new_name": "gamma" }),
+        &json!({ "symbol": "alpha", "new_name": "gamma" }),
     )?;
     ensure(
         || field(&preview, "applied").ok() == Some(&Value::Bool(false)),
@@ -805,7 +805,7 @@ fn mcp_tools(tree: &Tree, extra: &[&str]) -> Result<Vec<String>, Box<dyn Error>>
 }
 
 /// One `tools/call` on an editing tool, answering its envelope.
-fn mcp_call(tree: &Tree, name: &str, arguments: Value) -> Result<Value, Box<dyn Error>> {
+fn mcp_call(tree: &Tree, name: &str, arguments: &Value) -> Result<Value, Box<dyn Error>> {
     let call = json!({
         "jsonrpc": "2.0",
         "id": 2,
