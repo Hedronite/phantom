@@ -373,6 +373,7 @@ fn tools_list_matches_the_spec_table() {
             "diff_impact",
             "symbol_path",
             "repo_status",
+            "cycles",
             "repos"
         ]
     );
@@ -392,11 +393,12 @@ fn tools_list_matches_the_spec_table() {
             "diff_impact",
             "symbol_path",
             "repo_status",
+            "cycles",
             "repos",
             "index_repo"
         ]
     );
-    assert_eq!(all[..13], read[..]);
+    assert_eq!(all[..14], read[..]);
     let properties = |tool: &Value| -> Vec<String> {
         let mut keys: Vec<String> = tool["inputSchema"]["properties"]
             .as_object()
@@ -407,7 +409,7 @@ fn tools_list_matches_the_spec_table() {
         keys.sort();
         keys
     };
-    let want: [(&str, &[&str], &[&str]); 14] = [
+    let want: [(&str, &[&str], &[&str]); 15] = [
         ("find_symbols", &["max_tokens", "query", "repo"], &["query"]),
         (
             "show_symbol",
@@ -469,6 +471,18 @@ fn tools_list_matches_the_spec_table() {
             &["from", "to"],
         ),
         ("repo_status", &["repo"], &[]),
+        (
+            "cycles",
+            &[
+                "exclude_tests",
+                "kind",
+                "limit",
+                "max_tokens",
+                "min_confidence",
+                "repo",
+            ],
+            &[],
+        ),
         ("repos", &[], &[]),
         (
             "index_repo",
@@ -660,6 +674,31 @@ fn unknown_tools_and_bad_arguments() {
             "{reply}"
         );
     }
+}
+
+/// `tools/call` on `repos` answers the registry's list, so the arm that
+/// reaches it is exercised through the protocol and not only through the
+/// tool catalogue.
+#[test]
+fn the_repos_tool_answers_its_list() {
+    let replies = session(
+        &[],
+        &transcript(&[initialize(1, "2025-11-25"), call(2, "repos", json!({}))]),
+    );
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    let reply = replies.get(1).expect("one reply");
+    let envelope = envelope(reply);
+    assert_eq!(envelope.get("ok"), Some(&json!(true)), "{envelope}");
+    let repos = envelope.get("data").and_then(|data| data.get("repos"));
+    assert!(
+        matches!(repos, Some(Value::Array(_))),
+        "the list is an array: {envelope}"
+    );
+    assert_eq!(
+        repos,
+        Some(&json!([])),
+        "an empty data directory lists no index: {envelope}"
+    );
 }
 
 #[test]

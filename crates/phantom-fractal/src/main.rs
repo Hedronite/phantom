@@ -16,8 +16,10 @@
 //! the index is stale and why. `path FROM TO` finds a call path between
 //! two symbols. `repos` lists the indexes in the data directory and
 //! removes one, and `doctor` checks the install, neither printing a path.
-//! `--repo` takes an index's key as well as a path. `version` says what
-//! this binary is and needs no index. Each prints the JSON envelope from
+//! `cycles` lists the modules or symbols that depend on each other in a
+//! cycle, from the import or the call graph, and writes nothing. `--repo`
+//! takes an index's key as well as a path. `version` says what this binary
+//! is and needs no index. Each prints the JSON envelope from
 //! `phantom-fractal-proto`, whose `meta` says, on every success that read
 //! an index, whether that index is stale. `index` holds the database's
 //! writer lock while it runs. `watch` holds it for as long as it runs,
@@ -46,10 +48,10 @@ use phantom_fractal_git::Window;
 use serde::Serialize;
 
 use crate::ops::{
-    CallsRequest, CochangeRequest, CountRequest, DiffRequest, DoctorRequest, FactsRequest, Failure,
-    FindRequest, GraphKind, GraphRequest, ImpactRequest, IndexRequest, MapRequest, OrderRequest,
-    PathRequest, RankKind, RankRequest, Reply, ShowRequest, StatusRequest, Target, VersionRequest,
-    dispatch_facts, parse_facts_kind,
+    CallsRequest, CochangeRequest, CountRequest, CyclesRequest, DiffRequest, DoctorRequest,
+    FactsRequest, Failure, FindRequest, GraphKind, GraphRequest, ImpactRequest, IndexRequest,
+    MapRequest, OrderRequest, PathRequest, RankKind, RankRequest, Reply, ShowRequest,
+    StatusRequest, Target, VersionRequest, dispatch_cycles, dispatch_facts, parse_facts_kind,
 };
 
 /// Canon exit 1: usage or internal error.
@@ -205,6 +207,27 @@ enum Command {
         /// Most estimated tokens the reply may cost, 1 to 100000.
         #[arg(long, value_parser = max_tokens_range())]
         max_tokens: Option<u64>,
+    },
+    /// Strongly connected components of the import or call graph.
+    Cycles {
+        /// Which graph: imports (the default) or calls.
+        #[arg(long, default_value = "imports")]
+        kind: String,
+        /// Lowest call confidence reported, above 0 and at most 1. Calls only.
+        #[arg(long, value_parser = min_confidence)]
+        min_confidence: Option<f64>,
+        /// Leave test symbols out of the call graph.
+        #[arg(long)]
+        exclude_tests: bool,
+        /// Most components listed, 1 to 100. Above 100 is used as 100.
+        #[arg(long, value_parser = cycles_limit_range())]
+        limit: Option<u64>,
+        /// Most estimated tokens the reply may cost, 1 to 100000.
+        #[arg(long, value_parser = max_tokens_range())]
+        max_tokens: Option<u64>,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
     },
     /// Deterministic advisory ordering for the work-tree diff (TOPS seam 1).
     Order {
@@ -452,6 +475,7 @@ impl Command {
             | Self::Callees { repo, .. }
             | Self::Impact { repo, .. }
             | Self::Facts { repo, .. }
+            | Self::Cycles { repo, .. }
             | Self::Order { repo, .. }
             | Self::Show { repo, .. }
             | Self::Rank { repo, .. }
@@ -533,13 +557,7 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(err) => return clap_exit(&err),
     };
-    // A `--repo` that is an index's key and not a path names that index's
-    // tree.
-    if let Some(repo) = cli.command.repo_mut()
-        && let Some(root) = ops::registry::root_of_key(repo)
-    {
-        *repo = root;
-    }
+    resolve_repo_key(&mut cli.command);
     match cli.command {
         Command::Index {
             path,
@@ -619,6 +637,21 @@ fn main() -> ExitCode {
         } => emit(dispatch_facts_command(
             kind, lang, path, visibility, repo, limit, max_tokens,
         )),
+        Command::Cycles {
+            kind,
+            min_confidence,
+            exclude_tests,
+            limit,
+            max_tokens,
+            repo,
+        } => emit(dispatch_cycles_command(CyclesCommand {
+            kind,
+            min_confidence,
+            exclude_tests,
+            limit,
+            max_tokens,
+            repo,
+        })),
         Command::Order {
             diff,
             against,
@@ -649,19 +682,13 @@ fn main() -> ExitCode {
             repo,
             source,
             max_tokens,
-        } => {
-            // clap admits exactly one of SYMBOL and --id.
-            let target = match id {
-                Some(key) => Target::Id(key),
-                None => Target::Name(symbol.unwrap_or_default()),
-            };
-            emit(ops::show(&ShowRequest {
-                target,
-                repo,
-                source,
-                max_tokens,
-            }))
-        }
+        } => show_command(ShowCommand {
+            symbol,
+            id,
+            repo,
+            source,
+            max_tokens,
+        }),
         Command::Rank {
             files,
             symbols: _,
@@ -748,10 +775,7 @@ fn main() -> ExitCode {
             repo,
             max_tokens,
         })),
-        Command::Repos { action } => match action {
-            None | Some(ReposAction::List) => emit(ops::registry::list()),
-            Some(ReposAction::Remove { key }) => emit(ops::registry::remove(&key)),
-        },
+        Command::Repos { action } => repos_command(action),
         Command::Doctor => emit(ops::doctor(&DoctorRequest)),
         Command::Version => emit(ops::version(&VersionRequest)),
         Command::Mcp { allow_index, root } => mcp::serve(allow_index, &root),
@@ -782,6 +806,75 @@ fn dispatch_facts_command(
         max_tokens,
     })
 }
+fn cycles_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
+    clap::value_parser!(u64).range(1..)
+}
+
+/// The parsed `cycles` flags, kept as one value so the dispatcher takes no
+/// loose booleans.
+struct CyclesCommand {
+    kind: String,
+    min_confidence: Option<f64>,
+    exclude_tests: bool,
+    limit: Option<u64>,
+    max_tokens: Option<u64>,
+    repo: PathBuf,
+}
+
+fn dispatch_cycles_command(
+    command: CyclesCommand,
+) -> Result<Reply<ops::cycles::CyclesResult>, Failure> {
+    dispatch_cycles(&CyclesRequest {
+        kind: ops::cycles::CyclesKind::parse_kind(&command.kind)?,
+        min_confidence: command.min_confidence,
+        exclude_tests: command.exclude_tests,
+        limit: command.limit,
+        max_tokens: command.max_tokens,
+        repo: command.repo,
+    })
+}
+
+/// A `--repo` that is an index's key and not a path names that index's tree.
+fn resolve_repo_key(command: &mut Command) {
+    if let Some(repo) = command.repo_mut()
+        && let Some(root) = ops::registry::root_of_key(repo)
+    {
+        *repo = root;
+    }
+}
+
+/// The parsed `show` flags, kept as one value so the dispatcher takes no
+/// loose booleans.
+struct ShowCommand {
+    symbol: Option<String>,
+    id: Option<String>,
+    repo: PathBuf,
+    source: bool,
+    max_tokens: Option<u64>,
+}
+
+/// `show`: clap admits exactly one of SYMBOL and `--id`.
+fn show_command(command: ShowCommand) -> ExitCode {
+    let target = match command.id {
+        Some(key) => Target::Id(key),
+        None => Target::Name(command.symbol.unwrap_or_default()),
+    };
+    emit(ops::show(&ShowRequest {
+        target,
+        repo: command.repo,
+        source: command.source,
+        max_tokens: command.max_tokens,
+    }))
+}
+
+/// `repos`: no action lists, `list` lists, `remove` removes one key.
+fn repos_command(action: Option<ReposAction>) -> ExitCode {
+    match action {
+        None | Some(ReposAction::List) => emit(ops::registry::list()),
+        Some(ReposAction::Remove { key }) => emit(ops::registry::remove(&key)),
+    }
+}
+
 fn order_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
     clap::value_parser!(u64).range(ops::order::ORDER_LIMIT_MIN..)
 }

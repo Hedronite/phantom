@@ -19,7 +19,7 @@ use support::{Repo, TempDir, history};
 const BIN: &str = env!("CARGO_BIN_EXE_phantom-fractal");
 
 /// The tools that take `repo`.
-const REPO_TOOLS: [&str; 12] = [
+const REPO_TOOLS: [&str; 13] = [
     "find_symbols",
     "show_symbol",
     "callers",
@@ -32,6 +32,7 @@ const REPO_TOOLS: [&str; 12] = [
     "diff_impact",
     "symbol_path",
     "repo_status",
+    "cycles",
 ];
 
 /// Arguments that make a call to `tool` well formed apart from the one
@@ -69,6 +70,7 @@ fn bounds() -> Vec<(&'static str, &'static str, usize)> {
         ("symbol_path", "from", 1024),
         ("symbol_path", "to", 1024),
         ("index_repo", "path", 4096),
+        ("cycles", "kind", 1024),
     ];
     all.extend(REPO_TOOLS.iter().map(|tool| (*tool, "repo", 4096)));
     all.sort();

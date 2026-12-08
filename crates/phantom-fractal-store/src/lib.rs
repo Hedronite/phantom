@@ -16,6 +16,7 @@
 
 mod alias;
 mod cochange;
+mod cycles;
 mod detail;
 mod dirs;
 mod dump;
@@ -41,6 +42,7 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use crate::alias::{AliasRewrite, IndexState, PackageAlias, PathLine, parse_path_line};
 pub use crate::cochange::{CochangeGroup, CochangePartner, CochangeScan, FileRow, PairRow};
+pub use crate::cycles::{CallEdge, ModuleEdge, ModuleLabel, TestFilter};
 pub use crate::detail::SymbolDetail;
 pub use crate::facts::{
     FactsCallRow, FactsFilter, FactsImportEdgeRow, FactsImportRow, FactsItemRow, FactsPage,
@@ -508,7 +510,8 @@ impl Store {
     pub fn read_items(&self, path: &str) -> Result<Vec<Item>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT symbols.kind, symbols.name, symbols.visibility, symbols.start_line,
-                    symbols.end_line, symbols.signature, symbols.doc_summary, symbols.is_test
+                    symbols.end_line, symbols.signature, symbols.doc_summary, symbols.is_test,
+                    symbols.start_byte, symbols.end_byte
              FROM symbols
              JOIN files ON files.id = symbols.file_id
              WHERE files.path = ?1 AND symbols.kind <> 'method'
@@ -524,6 +527,8 @@ impl Store {
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<i64>>(8)?,
+                row.get::<_, Option<i64>>(9)?,
             ))
         })?;
         rows.map(|row| row.map_err(StoreError::from).and_then(rows::item_from_row))

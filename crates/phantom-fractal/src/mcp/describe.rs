@@ -101,6 +101,13 @@ pub(crate) const SYMBOL_PATH: &str = "How does one symbol reach another: a call 
     gives the symbol reached and the edge into it. With no path within `max_depth`, `found` is \
     false and `farthest` names the symbol `from` reaches deepest.";
 
+pub(crate) const CYCLES: &str = "Which modules or symbols depend on each other in a \
+    cycle: the strongly connected components of the import graph (module to module, an import \
+    of a symbol projected to the module that declares it) or of the call graph. Read-only: it \
+    writes nothing. A TypeScript `import type` is a type-only edge and is not in the import \
+    graph, so a type-only pair of files shows no cycle. Use it to find dependency knots before \
+    an edit, not to resolve a name.";
+
 pub(crate) const REPO_STATUS: &str = "Is the index current, and if not, why: how many files an \
     index pass would add, rewrite and remove, whether the workspace manifests changed, HEAD now \
     and at the last pass, the stored counts, versions and epochs, the co-change scan, and \

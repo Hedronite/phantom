@@ -10,7 +10,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use phantom_fractal_lang::{Caller, Extract, Method, ModDecl, RefKind, Reference, Visibility};
+use phantom_fractal_lang::{
+    Caller, Extract, Method, ModDecl, RefKind, Reference, Visibility, span_bytes,
+};
 use tree_sitter::Node;
 
 use crate::macro_args::{CallShape, Receiver, call_shapes};
@@ -430,6 +432,7 @@ fn method(function: Node<'_>, src: &[u8], context: &Context) -> Option<Method> {
         .find(|child| child.kind() == "visibility_modifier")
         .map_or(Visibility::Private, |modifier| visibility(modifier, src));
     let detail = detail::detail(function, src);
+    let (start_byte, end_byte) = span_bytes(src, function.start_byte(), function.end_byte());
     Some(Method {
         owner: owner.clone(),
         owner_path: owner_path.clone(),
@@ -439,6 +442,8 @@ fn method(function: Node<'_>, src: &[u8], context: &Context) -> Option<Method> {
         scope: (*context.scope).clone(),
         start_line: start_line(function),
         end_line: detail.end_line,
+        start_byte,
+        end_byte,
         signature: detail.signature,
         doc_summary: detail.doc_summary,
         is_test: attrs::is_test(function, src, context.in_cfg_test),

@@ -27,3 +27,16 @@ exclusive-fs = { max-threads = 1 }
 [[profile.ci.overrides]]
 filter = 'binary(watch) & test(=a_burst_of_twenty_saves_inside_the_debounce_is_one_batch)'
 retries = 2
+
+# Shared-runner contention, not the code: a fixture-heavy test that runs in
+# ~25 s on a quiet Linux coverage run can pass 30 s when the runner is busy.
+# Both carry wall-clock guards of their own, so give them headroom in ci only.
+# The coverage job runs this profile too, so the override reaches it; without
+# --profile ci the default profile applies and these rows never load.
+[[profile.ci.overrides]]
+filter = 'binary(max_tokens)'
+slow-timeout = { period = "30s", terminate-after = 6 }
+
+[[profile.ci.overrides]]
+filter = 'binary(go_scan_budget_impact)'
+slow-timeout = { period = "30s", terminate-after = 6 }

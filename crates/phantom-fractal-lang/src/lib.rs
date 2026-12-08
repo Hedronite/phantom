@@ -24,6 +24,22 @@ pub use resolve::{
 /// The most chars an [`Item::signature`] keeps before `…`.
 pub const SIGNATURE_CHARS: usize = 256;
 
+/// A node's byte span, cut to `src` and with `start <= end` guaranteed.
+///
+/// Every extractor reports `start_byte` and `end_byte` through this, so no
+/// span can run past the source or come back inverted. Tree-sitter offsets
+/// are already character boundaries in the UTF-8 text it parsed; a caller
+/// that has a `str` may assert that with `src.is_char_boundary` in its own
+/// tests, which the three language crates do.
+pub fn span_bytes(src: &[u8], start: usize, end: usize) -> (u32, u32) {
+    let start = start.min(src.len());
+    let end = end.clamp(start, src.len());
+    (
+        u32::try_from(start).unwrap_or(u32::MAX),
+        u32::try_from(end).unwrap_or(u32::MAX),
+    )
+}
+
 /// The most chars an [`Item::doc_summary`] keeps before `…`.
 pub const DOC_SUMMARY_CHARS: usize = 160;
 
@@ -283,6 +299,10 @@ pub struct Method {
     pub start_line: u32,
     /// See [`Item::end_line`].
     pub end_line: u32,
+    /// Byte offset of the `fn`'s first byte, after any attributes.
+    pub start_byte: u32,
+    /// Byte offset one past the `fn`'s last byte, body included.
+    pub end_byte: u32,
     /// See [`Item::signature`].
     pub signature: String,
     /// See [`Item::doc_summary`].
@@ -317,6 +337,10 @@ pub struct Item {
     pub start_line: u32,
     /// 1-based line of the item's last byte, body included.
     pub end_line: u32,
+    /// Byte offset of the item's first byte, after any attributes.
+    pub start_byte: u32,
+    /// Byte offset one past the item's last byte, body included.
+    pub end_byte: u32,
     /// The item's text from its first token after attributes up to, not
     /// including, its body: the block, field list (tuple fields included),
     /// variant list, or declaration list. Without a body it runs up to the

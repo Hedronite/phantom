@@ -113,6 +113,8 @@ fn method(
         signature: String::new(),
         doc_summary: None,
         is_test: false,
+        start_byte: 0,
+        end_byte: 0,
     }
 }
 
@@ -125,6 +127,8 @@ fn without_detail(methods: Vec<Method>) -> Vec<Method> {
             end_line: 0,
             signature: String::new(),
             doc_summary: None,
+            start_byte: 0,
+            end_byte: 0,
             ..method
         })
         .collect()

@@ -16,6 +16,11 @@ pub struct SymbolDetail {
     pub path: String,
     pub start_line: Option<i64>,
     pub end_line: Option<i64>,
+    /// Byte offset of the symbol's first byte: `None` on a row stored before
+    /// the span columns were filled.
+    pub start_byte: Option<i64>,
+    /// Byte offset one past the symbol's last byte.
+    pub end_byte: Option<i64>,
     pub signature: Option<String>,
     pub doc_summary: Option<String>,
     pub is_test: bool,
@@ -26,7 +31,8 @@ impl crate::Store {
     pub fn symbol_detail(&self, id: i64) -> Result<Option<SymbolDetail>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT s.id, s.stable_key, s.kind, s.name, s.qual_name, s.visibility,
-                    f.path, s.start_line, s.end_line, s.signature, s.doc_summary, s.is_test
+                    f.path, s.start_line, s.end_line, s.signature, s.doc_summary, s.is_test,
+                    s.start_byte, s.end_byte
              FROM symbols s
              JOIN files f ON f.id = s.file_id
              WHERE s.id = ?1",
@@ -50,6 +56,8 @@ impl crate::Store {
                 signature: row.get(9)?,
                 doc_summary: row.get(10)?,
                 is_test: row.get::<_, i64>(11)? != 0,
+                start_byte: row.get(12)?,
+                end_byte: row.get(13)?,
             })),
         }
     }
@@ -76,7 +84,8 @@ impl crate::Store {
     pub fn members(&self, id: i64) -> Result<Vec<SymbolDetail>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT m.id, m.stable_key, m.kind, m.name, m.qual_name, m.visibility,
-                    f.path, m.start_line, m.end_line, m.signature, m.doc_summary, m.is_test
+                    f.path, m.start_line, m.end_line, m.signature, m.doc_summary, m.is_test,
+                    m.start_byte, m.end_byte
              FROM symbols s
              JOIN symbols m ON m.parent_id = s.id AND m.kind = 'method'
              JOIN files f ON f.id = m.file_id
@@ -103,6 +112,8 @@ impl crate::Store {
                 signature: row.get(9)?,
                 doc_summary: row.get(10)?,
                 is_test: row.get::<_, i64>(11)? != 0,
+                start_byte: row.get(12)?,
+                end_byte: row.get(13)?,
             });
         }
         Ok(out)
