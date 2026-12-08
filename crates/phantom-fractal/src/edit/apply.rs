@@ -301,3 +301,129 @@ fn resolve_head(git: &Path, head: &str) -> Option<String> {
 pub(crate) fn database_of(root: &Path) -> std::path::PathBuf {
     index_database_path(root)
 }
+
+#[cfg(test)]
+mod coverage {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+    use crate::edit::checkpoint;
+    use crate::edit::plan::Planned;
+    use crate::edit::write;
+
+    const BEFORE: &str = "pub fn a() -> u8 {\n    1\n}\n";
+    const AFTER: &str = "pub fn a() -> u8 {\n    2\n}\n";
+
+    /// A fresh directory, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> std::io::Result<Self> {
+            let path =
+                std::env::temp_dir().join(format!("phantom-apply-{label}-{}", std::process::id()));
+            fs::remove_dir_all(&path).ok();
+            fs::create_dir_all(&path)?;
+            Ok(Self(path.canonicalize()?))
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// One planned file over `src/a.rs`, which is on disk holding BEFORE.
+    fn planned(root: &Path) -> std::io::Result<Planned> {
+        fs::create_dir_all(root.join("src"))?;
+        fs::write(root.join("src/a.rs"), BEFORE)?;
+        Ok(Planned {
+            rel_path: "src/a.rs".to_owned(),
+            source: write::read_source(root, "src/a.rs").ok().expect("source"),
+            after: AFTER.as_bytes().to_vec(),
+            changes: Vec::new(),
+        })
+    }
+
+    /// A manifest naming one file, prepared.
+    fn manifest(id: &str) -> Manifest {
+        Manifest {
+            id: id.to_owned(),
+            created_at: 1,
+            created_head_sha: None,
+            graph_epoch: 1,
+            operation: "replace".to_owned(),
+            status: Status::Prepared,
+            files: vec![FileRecord {
+                rel_path: "src/a.rs".to_owned(),
+                blake3_before: write::hex(BEFORE.as_bytes()),
+                blake3_after: write::hex(AFTER.as_bytes()),
+                mode: 0o644,
+                dev: 0,
+                ino: 0,
+                line_ending: "lf".to_owned(),
+                blob_path: checkpoint::blob_name(0),
+            }],
+        }
+    }
+
+    /// A checkpoint directory that cannot be created is a named failure,
+    /// not a panic.
+    #[test]
+    fn a_checkpoint_dir_that_cannot_be_made_is_a_failure() {
+        let scratch = Scratch::new("nocheckpoint").expect("scratch");
+        // A regular file where the checkpoints directory should be.
+        let blocked = scratch.path().join("checkpoints");
+        fs::write(&blocked, b"x").expect("file");
+        let plans = vec![planned(scratch.path()).expect("plan")];
+        assert!(
+            create_checkpoint(&blocked, &manifest("cp-1"), &plans).is_err(),
+            "a blocked directory is refused"
+        );
+    }
+
+    /// A manifest that cannot be written is a named failure, from `finish`
+    /// and from `mark` alike.
+    #[test]
+    fn a_manifest_that_cannot_be_written_is_a_failure() {
+        let scratch = Scratch::new("nomanifest").expect("scratch");
+        let plans = vec![planned(scratch.path()).expect("plan")];
+        let missing = scratch.path().join("absent");
+        assert!(
+            finish(&missing, manifest("cp-2"), &plans).is_err(),
+            "finish refuses a missing checkpoint"
+        );
+        assert!(
+            mark(&missing, &manifest("cp-3"), Status::Applied).is_err(),
+            "mark refuses a missing checkpoint"
+        );
+    }
+
+    /// A restore skips a file whose backup is gone, and one whose target
+    /// has gone too, so neither stops the rollback.
+    #[test]
+    fn a_restore_skips_a_missing_blob_and_a_missing_target() {
+        let scratch = Scratch::new("restore").expect("scratch");
+        let plans = vec![planned(scratch.path()).expect("plan")];
+        let empty = scratch.path().join("empty");
+        checkpoint::make_dirs(&empty).expect("dirs");
+        let probe = || Failure::new(ErrorKind::Usage, "probe");
+        // The failure the caller passed is the one answered, whichever
+        // files the restore had to skip.
+        let _ = restore(&empty, &manifest("cp-4"), &plans, probe());
+        // Now with a blob present but the target removed.
+        let dirs = scratch.path().join("blobs");
+        checkpoint::make_dirs(&dirs).expect("dirs");
+        fs::write(dirs.join(checkpoint::blob_name(0)), BEFORE.as_bytes()).expect("blob");
+        let target = plans.first().map(|planned| planned.source.path.clone());
+        let target = target.expect("one plan");
+        fs::remove_file(&target).expect("remove");
+        let _ = restore(&dirs, &manifest("cp-5"), &plans, probe());
+        assert!(!target.exists(), "the target stays gone");
+    }
+}

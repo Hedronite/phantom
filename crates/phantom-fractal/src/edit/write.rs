@@ -545,3 +545,96 @@ mod flags {
         assert_eq!(nofollow_flag(), 0o100000);
     }
 }
+
+#[cfg(test)]
+mod branches {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    /// A fresh directory, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> std::io::Result<Self> {
+            let path =
+                std::env::temp_dir().join(format!("phantom-write-{label}-{}", std::process::id()));
+            fs::remove_dir_all(&path).ok();
+            fs::create_dir_all(&path)?;
+            Ok(Self(path.canonicalize()?))
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// A directory is not a regular file, and a symlink is not one either,
+    /// so both are refused before any read.
+    #[test]
+    fn a_directory_and_a_link_are_not_regular_files() {
+        let root = Scratch::new("regular").expect("scratch");
+        fs::create_dir_all(root.path().join("dir")).expect("dir");
+        let refused = regular_file(&root.path().join("dir"), "dir");
+        assert!(refused.is_err(), "a directory is refused");
+        // The refusal reaches the envelope, which is where a caller sees it.
+        let (line, code) = crate::ops::envelope::<()>(Err(no_file("gone")));
+        assert!(code != 0 && line.is_ok(), "a missing file fails the call");
+        let real = root.path().join("real");
+        fs::write(&real, b"x").expect("file");
+        #[cfg(unix)]
+        {
+            let link = root.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).expect("link");
+            assert!(regular_file(&link, "link").is_err(), "a link is refused");
+            // The read behind the leaf guard refuses a link as well.
+            assert!(read_nofollow(&link).is_err(), "the open refuses a link");
+            // A path with an empty component is walked without complaint.
+            assert!(refuse_link(root.path(), "src//real").is_ok());
+        }
+        assert!(
+            read_nofollow(&root.path().join("dir")).is_err(),
+            "a directory is not a file"
+        );
+    }
+
+    /// A write whose temporary file cannot be made, and one whose target
+    /// disappears, each answer a named failure.
+    #[test]
+    fn a_write_that_cannot_land_is_a_failure() {
+        let root = Scratch::new("land").expect("scratch");
+        let target = root.path().join("target.rs");
+        fs::write(&target, b"before").expect("file");
+        let (dev, ino) = identity(&target).ok().expect("identity");
+        // Block the temporary name with a directory, so the exclusive
+        // create fails.
+        let mut temp = target.file_name().unwrap_or_default().to_os_string();
+        temp.push(format!(".phantom-{}.tmp", std::process::id()));
+        fs::create_dir_all(target.with_file_name(&temp)).expect("blocked");
+        let refused = write_atomic(&target, b"after", 0o644, dev, ino);
+        assert!(refused.is_err(), "a blocked temporary is a failure");
+        fs::remove_dir_all(target.with_file_name(&temp)).ok();
+        // A target that is gone is refused before the write.
+        fs::remove_file(&target).expect("remove");
+        assert!(
+            write_atomic(&target, b"after", 0o644, dev, ino).is_err(),
+            "a gone target is refused"
+        );
+        // And one that is now a link.
+        #[cfg(unix)]
+        {
+            let elsewhere = root.path().join("elsewhere");
+            fs::write(&elsewhere, b"elsewhere").expect("file");
+            std::os::unix::fs::symlink(&elsewhere, &target).expect("link");
+            let refused = write_atomic(&target, b"after", 0o644, dev, ino);
+            assert!(refused.is_err(), "a link is refused");
+        }
+    }
+}
