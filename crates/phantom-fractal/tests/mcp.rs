@@ -373,6 +373,7 @@ fn tools_list_matches_the_spec_table() {
             "diff_impact",
             "symbol_path",
             "repo_status",
+            "cycles",
             "repos"
         ]
     );
@@ -392,11 +393,12 @@ fn tools_list_matches_the_spec_table() {
             "diff_impact",
             "symbol_path",
             "repo_status",
+            "cycles",
             "repos",
             "index_repo"
         ]
     );
-    assert_eq!(all[..13], read[..]);
+    assert_eq!(all[..14], read[..]);
     let properties = |tool: &Value| -> Vec<String> {
         let mut keys: Vec<String> = tool["inputSchema"]["properties"]
             .as_object()
@@ -407,7 +409,7 @@ fn tools_list_matches_the_spec_table() {
         keys.sort();
         keys
     };
-    let want: [(&str, &[&str], &[&str]); 14] = [
+    let want: [(&str, &[&str], &[&str]); 15] = [
         ("find_symbols", &["max_tokens", "query", "repo"], &["query"]),
         (
             "show_symbol",
@@ -469,6 +471,18 @@ fn tools_list_matches_the_spec_table() {
             &["from", "to"],
         ),
         ("repo_status", &["repo"], &[]),
+        (
+            "cycles",
+            &[
+                "exclude_tests",
+                "kind",
+                "limit",
+                "max_tokens",
+                "min_confidence",
+                "repo",
+            ],
+            &[],
+        ),
         ("repos", &[], &[]),
         (
             "index_repo",

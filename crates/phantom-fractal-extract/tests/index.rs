@@ -69,6 +69,8 @@ fn id_codec_is_not_a_key_and_its_symbol_is_stored() {
         signature: String::new(),
         doc_summary: None,
         is_test: false,
+        start_byte: 0,
+        end_byte: 0,
     };
     let items = without_detail(s.store.read_items("src/id_codec.rs").expect("read"));
     assert!(items.contains(&decode_id), "{items:?}");
@@ -89,6 +91,8 @@ fn stored_items_use_repo_relative_paths() {
         signature: String::new(),
         doc_summary: None,
         is_test: false,
+        start_byte: 0,
+        end_byte: 0,
     };
     assert!(items.contains(&open_ledger), "{items:?}");
     let absolute = s.repo.root().join("src/ledger.rs");

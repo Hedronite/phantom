@@ -200,6 +200,8 @@ pub fn without_detail(items: Vec<Item>) -> Vec<Item> {
             end_line: 0,
             signature: String::new(),
             doc_summary: None,
+            start_byte: 0,
+            end_byte: 0,
             ..item
         })
         .collect()

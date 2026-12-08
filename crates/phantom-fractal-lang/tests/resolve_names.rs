@@ -232,6 +232,8 @@ fn language_path_defaults_delegate_to_extract_and_parse_flag() {
                     signature: "fn marked()".into(),
                     doc_summary: None,
                     is_test: false,
+                    start_byte: 0,
+                    end_byte: 0,
                 });
             }
             Ok(out)

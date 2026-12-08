@@ -117,6 +117,7 @@ fn the_tool_sits_after_repo_map_with_the_cli_ranges() {
             "diff_impact",
             "symbol_path",
             "repo_status",
+            "cycles",
             "repos",
             "index_repo"
         ]

@@ -169,6 +169,8 @@ fn index_stores_the_cap_file_and_no_prefix_of_a_longer_one() {
         signature: String::new(),
         doc_summary: None,
         is_test: false,
+        start_byte: 0,
+        end_byte: 0,
     };
     let items = without_detail(store.read_items("edge.rs").expect("read"));
     assert!(items.contains(&edge_symbol), "{items:?}");

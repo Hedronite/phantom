@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use phantom_fractal_lang::{
-    Caller, Extract, Import, Item, ItemKind, Method, RefKind, Reference, Visibility,
+    Caller, Extract, Import, Item, ItemKind, Method, RefKind, Reference, Visibility, span_bytes,
 };
 use tree_sitter::Node;
 
@@ -238,12 +238,15 @@ fn extract_function<'t>(node: Node<'t>, src: &[u8], out: &mut Extract, decls: &m
 }
 
 fn push_fn_item(node: Node<'_>, name: &str, sline: u32, src: &[u8], out: &mut Extract) {
+    let (start_byte, end_byte) = span_bytes(src, node.start_byte(), node.end_byte());
     out.items.push(Item {
         kind: ItemKind::Function,
         name: name.to_owned(),
         visibility: go_visibility(name),
         start_line: sline,
         end_line: end_line(node),
+        start_byte,
+        end_byte,
         signature: signature(node, src),
         doc_summary: doc_summary(node, src),
         is_test: is_go_test_fn(name),
@@ -284,6 +287,7 @@ fn extract_method<'t>(node: Node<'t>, src: &[u8], out: &mut Extract, decls: &mut
     };
     let name = node_text(name_node, src);
     let sline = start_line(node);
+    let (start_byte, end_byte) = span_bytes(src, node.start_byte(), node.end_byte());
     out.methods.push(Method {
         owner: owner.clone(),
         owner_path,
@@ -293,6 +297,8 @@ fn extract_method<'t>(node: Node<'t>, src: &[u8], out: &mut Extract, decls: &mut
         scope: String::new(),
         start_line: sline,
         end_line: end_line(node),
+        start_byte,
+        end_byte,
         signature: signature(node, src),
         doc_summary: doc_summary(node, src),
         is_test: false,
@@ -376,12 +382,15 @@ fn push_type_item(node: Node<'_>, kind: ItemKind, src: &[u8], out: &mut Extract)
     if name == "_" {
         return;
     }
+    let (start_byte, end_byte) = span_bytes(src, node.start_byte(), node.end_byte());
     out.items.push(Item {
         kind,
         name: name.clone(),
         visibility: go_visibility(&name),
         start_line: start_line(node),
         end_line: end_line(node),
+        start_byte,
+        end_byte,
         signature: signature(node, src),
         doc_summary: doc_summary(node, src),
         is_test: false,
@@ -494,6 +503,7 @@ fn push_interface_method(iface_name: &str, child: Node<'_>, src: &[u8], out: &mu
         return;
     };
     let mname = node_text(name_node, src);
+    let (start_byte, end_byte) = span_bytes(src, child.start_byte(), child.end_byte());
     out.methods.push(Method {
         owner: iface_name.to_owned(),
         owner_path: iface_name.to_owned(),
@@ -503,6 +513,8 @@ fn push_interface_method(iface_name: &str, child: Node<'_>, src: &[u8], out: &mu
         scope: String::new(),
         start_line: start_line(child),
         end_line: end_line(child),
+        start_byte,
+        end_byte,
         signature: signature(child, src),
         doc_summary: doc_summary(child, src),
         is_test: false,
@@ -689,12 +701,16 @@ fn assert_call_target_node<'a>(call: Node<'a>, src: &[u8]) -> Option<Node<'a>> {
 }
 
 fn push_val_item(spec: Node<'_>, kind: ItemKind, name: &str, src: &[u8], out: &mut Extract) {
+    // Every name a `var a, b = ...` spec binds shares the spec's span.
+    let (start_byte, end_byte) = span_bytes(src, spec.start_byte(), spec.end_byte());
     out.items.push(Item {
         kind,
         name: name.to_owned(),
         visibility: go_visibility(name),
         start_line: start_line(spec),
         end_line: end_line(spec),
+        start_byte,
+        end_byte,
         signature: signature(spec, src),
         doc_summary: doc_summary(spec, src),
         is_test: false,

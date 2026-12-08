@@ -24,6 +24,7 @@ use crate::ops::budget::{MAX_TOKENS_MAX, MAX_TOKENS_MIN};
 use crate::ops::cochange::{
     self as cochange, DEFAULT_MIN_LIFT, MIN_LIFT_MAX, min_lift_in_range, min_lift_usage,
 };
+use crate::ops::cycles::{CYCLES_LIMIT_CAP, CyclesKind, CyclesRequest};
 use crate::ops::graph::{
     DEPTH_DEFAULT, DEPTH_MAX, GraphKind, GraphRequest, MAX_NODES_DEFAULT, MAX_NODES_MAX,
 };
@@ -401,6 +402,43 @@ pub(crate) fn list(allow_index: bool) -> Vec<Value> {
             "annotations": read,
         }),
         json!({
+            "name": "cycles",
+            "description": describe::CYCLES,
+            "inputSchema": schema(
+                json!({
+                    "kind": {
+                        "type": "string",
+                        "enum": ["imports", "calls"],
+                        "default": "imports",
+                        "description": "Which graph: imports, module to module; or calls, symbol \
+                            to symbol.",
+                    },
+                    "min_confidence": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1,
+                        "description": "Lowest call confidence kept. Calls only.",
+                    },
+                    "exclude_tests": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Leave test symbols out of the call graph.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": CYCLES_LIMIT_CAP,
+                        "description": "Most components listed; above 100 is used as 100 and \
+                            `meta.limit` says so.",
+                    },
+                    "repo": { "type": "string", "description": REPO },
+                    "max_tokens": max_tokens(),
+                }),
+                &[],
+            ),
+            "annotations": read,
+        }),
+        json!({
             "name": "repos",
             "description": describe::REPOS,
             "inputSchema": schema(json!({}), &[]),
@@ -494,6 +532,7 @@ pub(crate) fn call(
         "cochange" => cochange_call(arguments, roots),
         "diff_impact" => run(diff_request(arguments, roots), ops::impact_diff),
         "symbol_path" => run(path_request(arguments, roots), ops::symbol_path),
+        "cycles" => run(cycles_request(arguments, roots), ops::dispatch_cycles),
         "repo_status" => run(status_request(arguments, roots), ops::status),
         "repos" => run(repos_request(arguments, roots), |roots: &Vec<PathBuf>| {
             ops::registry::roots(roots)
@@ -525,6 +564,37 @@ fn graph_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<GraphR
         repo: roots.indexed(repo.as_deref())?,
     })
 }
+fn cycles_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<CyclesRequest, Failure> {
+    let args = Args::new(
+        arguments,
+        &[
+            "kind",
+            "min_confidence",
+            "exclude_tests",
+            "limit",
+            "repo",
+            "max_tokens",
+        ],
+    )?;
+    let kind = args
+        .read(args.choice("kind", CyclesKind::parse, "kind must be imports or calls"))
+        .unwrap_or(CyclesKind::Imports);
+    let min_confidence = args.read(args.min_confidence());
+    let exclude_tests = args.read(args.boolean("exclude_tests")).unwrap_or(false);
+    let limit = args.read(args.integer("limit", 1, CYCLES_LIMIT_CAP));
+    let repo = args.read(args.string("repo"));
+    let max_tokens = args.read(args.max_tokens());
+    args.checked()?;
+    Ok(CyclesRequest {
+        kind,
+        min_confidence,
+        exclude_tests,
+        limit,
+        max_tokens,
+        repo: roots.indexed(repo.as_deref())?,
+    })
+}
+
 fn find_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<FindRequest, Failure> {
     let args = Args::new(arguments, &["query", "repo", "max_tokens"])?;
     let query = args.read(args.required_string("query"));

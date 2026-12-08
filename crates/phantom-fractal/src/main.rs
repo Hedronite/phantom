@@ -16,8 +16,10 @@
 //! the index is stale and why. `path FROM TO` finds a call path between
 //! two symbols. `repos` lists the indexes in the data directory and
 //! removes one, and `doctor` checks the install, neither printing a path.
-//! `--repo` takes an index's key as well as a path. `version` says what
-//! this binary is and needs no index. Each prints the JSON envelope from
+//! `cycles` lists the modules or symbols that depend on each other in a
+//! cycle, from the import or the call graph, and writes nothing. `--repo`
+//! takes an index's key as well as a path. `version` says what this binary
+//! is and needs no index. Each prints the JSON envelope from
 //! `phantom-fractal-proto`, whose `meta` says, on every success that read
 //! an index, whether that index is stale. `index` holds the database's
 //! writer lock while it runs. `watch` holds it for as long as it runs,
@@ -46,10 +48,10 @@ use phantom_fractal_git::Window;
 use serde::Serialize;
 
 use crate::ops::{
-    CallsRequest, CochangeRequest, CountRequest, DiffRequest, DoctorRequest, FactsRequest, Failure,
-    FindRequest, GraphKind, GraphRequest, ImpactRequest, IndexRequest, MapRequest, OrderRequest,
-    PathRequest, RankKind, RankRequest, Reply, ShowRequest, StatusRequest, Target, VersionRequest,
-    dispatch_facts, parse_facts_kind,
+    CallsRequest, CochangeRequest, CountRequest, CyclesRequest, DiffRequest, DoctorRequest,
+    FactsRequest, Failure, FindRequest, GraphKind, GraphRequest, ImpactRequest, IndexRequest,
+    MapRequest, OrderRequest, PathRequest, RankKind, RankRequest, Reply, ShowRequest,
+    StatusRequest, Target, VersionRequest, dispatch_cycles, dispatch_facts, parse_facts_kind,
 };
 
 /// Canon exit 1: usage or internal error.
@@ -205,6 +207,27 @@ enum Command {
         /// Most estimated tokens the reply may cost, 1 to 100000.
         #[arg(long, value_parser = max_tokens_range())]
         max_tokens: Option<u64>,
+    },
+    /// Strongly connected components of the import or call graph.
+    Cycles {
+        /// Which graph: imports (the default) or calls.
+        #[arg(long, default_value = "imports")]
+        kind: String,
+        /// Lowest call confidence reported, above 0 and at most 1. Calls only.
+        #[arg(long, value_parser = min_confidence)]
+        min_confidence: Option<f64>,
+        /// Leave test symbols out of the call graph.
+        #[arg(long)]
+        exclude_tests: bool,
+        /// Most components listed, 1 to 100. Above 100 is used as 100.
+        #[arg(long, value_parser = cycles_limit_range())]
+        limit: Option<u64>,
+        /// Most estimated tokens the reply may cost, 1 to 100000.
+        #[arg(long, value_parser = max_tokens_range())]
+        max_tokens: Option<u64>,
+        /// Tree that was indexed. Defaults to the current directory.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
     },
     /// Deterministic advisory ordering for the work-tree diff (TOPS seam 1).
     Order {
@@ -452,6 +475,7 @@ impl Command {
             | Self::Callees { repo, .. }
             | Self::Impact { repo, .. }
             | Self::Facts { repo, .. }
+            | Self::Cycles { repo, .. }
             | Self::Order { repo, .. }
             | Self::Show { repo, .. }
             | Self::Rank { repo, .. }
@@ -619,6 +643,21 @@ fn main() -> ExitCode {
         } => emit(dispatch_facts_command(
             kind, lang, path, visibility, repo, limit, max_tokens,
         )),
+        Command::Cycles {
+            kind,
+            min_confidence,
+            exclude_tests,
+            limit,
+            max_tokens,
+            repo,
+        } => emit(dispatch_cycles_command(
+            &kind,
+            min_confidence,
+            exclude_tests,
+            limit,
+            max_tokens,
+            repo,
+        )),
         Command::Order {
             diff,
             against,
@@ -782,6 +821,28 @@ fn dispatch_facts_command(
         max_tokens,
     })
 }
+fn cycles_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
+    clap::value_parser!(u64).range(1..)
+}
+
+fn dispatch_cycles_command(
+    kind: &str,
+    min_confidence: Option<f64>,
+    exclude_tests: bool,
+    limit: Option<u64>,
+    max_tokens: Option<u64>,
+    repo: PathBuf,
+) -> Result<Reply<ops::cycles::CyclesResult>, Failure> {
+    dispatch_cycles(&CyclesRequest {
+        kind: ops::cycles::CyclesKind::parse_kind(kind)?,
+        min_confidence,
+        exclude_tests,
+        limit,
+        max_tokens,
+        repo,
+    })
+}
+
 fn order_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
     clap::value_parser!(u64).range(ops::order::ORDER_LIMIT_MIN..)
 }
