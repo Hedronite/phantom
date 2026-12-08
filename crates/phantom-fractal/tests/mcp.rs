@@ -676,6 +676,30 @@ fn unknown_tools_and_bad_arguments() {
     }
 }
 
+/// `tools/call` on `repos` answers the registry's list, so the arm that
+/// reaches it is exercised through the protocol and not only through the
+/// tool catalogue.
+#[test]
+fn the_repos_tool_answers_its_list() {
+    let replies = session(
+        &[],
+        &transcript(&[initialize(1, "2025-11-25"), call(2, "repos", json!({}))]),
+    );
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    let reply = replies.get(1).expect("one reply");
+    let envelope = envelope(reply);
+    assert_eq!(envelope["ok"], json!(true), "{envelope}");
+    assert!(
+        envelope["data"]["repos"].is_array(),
+        "the list is an array: {envelope}"
+    );
+    assert_eq!(
+        envelope["data"]["repos"],
+        json!([]),
+        "an empty data directory lists no index: {envelope}"
+    );
+}
+
 #[test]
 fn top_ranked_and_repo_map_refuse_bad_arguments() {
     let cases = [
