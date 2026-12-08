@@ -14,6 +14,7 @@
 mod apply;
 pub(crate) mod checkpoint;
 mod plan;
+pub(crate) mod rename;
 mod rollback;
 mod write;
 

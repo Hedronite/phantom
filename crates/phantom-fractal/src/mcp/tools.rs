@@ -491,6 +491,7 @@ fn edit_tools() -> Vec<Value> {
     let mut tools = single_edit_tools();
     tools.push(delete_tool());
     tools.push(batch_tool());
+    tools.push(rename_tool());
     tools.push(rollback_tool());
     tools
 }
@@ -612,6 +613,48 @@ fn delete_tool() -> Value {
 }
 
 /// .
+/// `rename_symbol`, which previews unless `apply` is set.
+fn rename_tool() -> Value {
+    json!({
+        "name": "rename_symbol",
+        "description": "Rename a symbol across its AST-verified sites, previewing unless apply is set.",
+        "inputSchema": schema(
+            json!({
+                "symbol": writing_property("symbol"),
+                "new_name": {
+                    "type": "string",
+                    "description": "The name the symbol becomes.",
+                },
+                "apply": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Write the rename; without it the tool only previews.",
+                },
+                "include_text": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Also rewrite lexical text_match sites.",
+                },
+                "min_confidence": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "description": "The lowest edge confidence a reference site may have.",
+                },
+                "allow_visibility_change": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Allow a Go rename that changes what the package exports.",
+                },
+                "reindex": writing_property("reindex"),
+                "repo": writing_property("repo"),
+            }),
+            &["symbol", "new_name"],
+        ),
+        "annotations": write_hints(),
+    })
+}
+
 fn rollback_tool() -> Value {
     json!({
         "name": "rollback_checkpoint",
@@ -727,6 +770,10 @@ fn edit_call(
     }
     match name {
         "batch_edit" => Some(run(batch_request(arguments, roots), edit::dispatch_edit)),
+        "rename_symbol" => Some(run(
+            rename_request(arguments, roots),
+            edit::rename::dispatch_rename,
+        )),
         "rollback_checkpoint" => Some(run(
             rollback_request(arguments, roots),
             edit::dispatch_checkpoint,
@@ -878,6 +925,47 @@ fn entry(item: &Value) -> Result<edit::BatchEntry, Failure> {
         op: op.to_owned(),
         symbol: symbol.to_owned(),
         body: item.get("body").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
+/// A rename's request, which previews unless `apply` is set.
+fn rename_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<edit::rename::RenameRequest, Failure> {
+    let args = Args::new(
+        arguments,
+        &[
+            "symbol",
+            "new_name",
+            "apply",
+            "include_text",
+            "min_confidence",
+            "allow_visibility_change",
+            "reindex",
+            "repo",
+        ],
+    )?;
+    let symbol = args.read(args.required_string("symbol"));
+    let new_name = args.read(args.required_string("new_name"));
+    let apply = args.read(args.boolean("apply")).unwrap_or(false);
+    let include_text = args.read(args.boolean("include_text")).unwrap_or(false);
+    let min_confidence = args.read(args.min_confidence());
+    let allow_visibility_change = args
+        .read(args.boolean("allow_visibility_change"))
+        .unwrap_or(false);
+    let reindex = args.read(args.boolean("reindex")).unwrap_or(false);
+    let repo = args.read(args.string("repo"));
+    args.checked()?;
+    Ok(edit::rename::RenameRequest {
+        symbol,
+        new_name,
+        apply,
+        include_text,
+        min_confidence: min_confidence.unwrap_or(edit::rename::MIN_CONFIDENCE_DEFAULT),
+        allow_visibility_change,
+        reindex,
+        repo: roots.indexed(repo.as_deref())?,
     })
 }
 
@@ -1489,12 +1577,13 @@ mod hints {
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
             .map(str::to_owned)
             .collect();
-        assert_eq!(names.len(), 5, "{names:?}");
+        assert_eq!(names.len(), 6, "{names:?}");
         for name in [
             "replace_symbol",
             "insert_after",
             "delete_symbol",
             "batch_edit",
+            "rename_symbol",
             "rollback_checkpoint",
         ] {
             assert!(names.iter().any(|listed| listed == name), "{name}");

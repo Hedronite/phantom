@@ -610,12 +610,13 @@ fn edit_tools_are_opt_in() -> Probe {
         || "an edit tool was listed without --allow-edit".to_owned(),
     )?;
     let on = mcp_tools(&tree, &["--allow-edit"])?;
-    ensure(|| on.len() == 19, || format!("{} tools: {on:?}", on.len()))?;
+    ensure(|| on.len() == 20, || format!("{} tools: {on:?}", on.len()))?;
     for name in [
         "replace_symbol",
         "insert_after",
         "delete_symbol",
         "batch_edit",
+        "rename_symbol",
         "rollback_checkpoint",
     ] {
         ensure(

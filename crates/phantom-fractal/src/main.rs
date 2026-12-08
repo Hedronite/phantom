@@ -506,6 +506,41 @@ enum EditAction {
         #[command(flatten)]
         args: BatchArgs,
     },
+    /// Rename a symbol, previewing every site unless `--apply` is given.
+    Rename {
+        #[command(flatten)]
+        args: RenameArgs,
+    },
+}
+
+/// The arguments of `edit rename`.
+#[derive(Debug, Args)]
+struct RenameArgs {
+    /// The symbol to rename, by bare or qualified name.
+    symbol: String,
+    /// The name it becomes.
+    new_name: String,
+    /// Write the changes; without this the command only previews them.
+    #[arg(long)]
+    apply: bool,
+    /// Also rewrite lexical `text_match` sites.
+    #[arg(long)]
+    include_text: bool,
+    /// Lowest edge confidence a reference site may have, above 0 and at
+    /// most 1.
+    #[arg(long, default_value_t = crate::edit::rename::MIN_CONFIDENCE_DEFAULT,
+          value_parser = min_confidence)]
+    min_confidence: f64,
+    /// Allow a Go rename that changes what the package exports.
+    #[arg(long)]
+    allow_visibility_change: bool,
+    /// Reindex the tree before planning, when it is stale, and after
+    /// applying.
+    #[arg(long)]
+    reindex: bool,
+    /// Tree that was indexed. Defaults to the current directory.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
 }
 
 /// The flags every edit subcommand carries.
@@ -569,6 +604,7 @@ impl EditAction {
             Self::Replace { args } | Self::InsertAfter { args } => &mut args.repo,
             Self::Delete { args } => &mut args.repo,
             Self::Batch { args } => &mut args.repo,
+            Self::Rename { args } => &mut args.repo,
         }
     }
 }
@@ -629,13 +665,38 @@ enum CheckpointAction {
     },
 }
 
-/// The request one `edit` subcommand asks for.
-fn edit_request(action: EditAction) -> edit::EditRequest {
+/// Runs one `edit` subcommand: a rename has its own engine and reply
+/// shape, and the rest build an edit request and dispatch it.
+fn edit_reply(action: EditAction) -> ExitCode {
     match action {
-        EditAction::Replace { args } => body_edit(edit::Operation::Replace, args),
-        EditAction::InsertAfter { args } => body_edit(edit::Operation::InsertAfter, args),
-        EditAction::Delete { args } => plain_edit(edit::Operation::Delete, args),
-        EditAction::Batch { args } => spec_edit(args),
+        EditAction::Rename { args } => emit(edit::rename::dispatch_rename(&rename_edit(args))),
+        EditAction::Replace { args } => emit(edit::dispatch_edit(&body_edit(
+            edit::Operation::Replace,
+            args,
+        ))),
+        EditAction::InsertAfter { args } => emit(edit::dispatch_edit(&body_edit(
+            edit::Operation::InsertAfter,
+            args,
+        ))),
+        EditAction::Delete { args } => emit(edit::dispatch_edit(&plain_edit(
+            edit::Operation::Delete,
+            args,
+        ))),
+        EditAction::Batch { args } => emit(edit::dispatch_edit(&spec_edit(args))),
+    }
+}
+
+/// A rename request, which previews unless `--apply` is given.
+fn rename_edit(args: RenameArgs) -> edit::rename::RenameRequest {
+    edit::rename::RenameRequest {
+        symbol: args.symbol,
+        new_name: args.new_name,
+        apply: args.apply,
+        include_text: args.include_text,
+        min_confidence: args.min_confidence,
+        allow_visibility_change: args.allow_visibility_change,
+        reindex: args.reindex,
+        repo: args.repo,
     }
 }
 
@@ -880,7 +941,7 @@ fn main() -> ExitCode {
             max_tokens,
         }),
 
-        Command::Edit { action } => emit(edit::dispatch_edit(&edit_request(action))),
+        Command::Edit { action } => edit_reply(action),
         Command::Checkpoint { action } => {
             emit(edit::dispatch_checkpoint(&checkpoint_request(action)))
         }

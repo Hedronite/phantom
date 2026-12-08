@@ -1344,6 +1344,10 @@ dependencies = [
  "phantom-fractal-store",
  "serde",
  "serde_json",
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
 ]
 
 [[package]]
