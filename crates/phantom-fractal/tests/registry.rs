@@ -400,8 +400,11 @@ fn the_mcp_repos_tool_lists_only_indexed_roots() {
         .iter()
         .position(|name| *name == "repos")
         .expect("listed");
-    assert_eq!(names[at - 1], "cycles");
-    assert_eq!(names[at - 2], "repo_status");
+    assert_eq!(names.get(at.wrapping_sub(1)).copied(), Some("cycles"));
+    assert_eq!(
+        names.get(at.saturating_sub(2)).copied(),
+        Some("repo_status")
+    );
     assert_eq!(
         tools[at]["inputSchema"],
         json!({ "type": "object", "properties": {}, "required": [], "additionalProperties": false })

@@ -530,17 +530,32 @@ pub(crate) fn call(
         "repo_map" => run(map_request(arguments, roots), ops::map),
         "repo_graph" => run(graph_request(arguments, roots), ops::graph),
         "cochange" => cochange_call(arguments, roots),
-        "diff_impact" => run(diff_request(arguments, roots), ops::impact_diff),
-        "symbol_path" => run(path_request(arguments, roots), ops::symbol_path),
-        "cycles" => run(cycles_request(arguments, roots), ops::dispatch_cycles),
-        "repo_status" => run(status_request(arguments, roots), ops::status),
-        "repos" => run(repos_request(arguments, roots), |roots: &Vec<PathBuf>| {
-            ops::registry::roots(roots)
-        }),
         "index_repo" if allow_index => run(index_request(arguments, roots), ops::index),
-        _ => return None,
+        _ => return analysis_call(name, arguments, roots),
     };
     Some(outcome)
+}
+
+/// The read tools that answer one analysis of an index: the change impact of
+/// a diff, a call path between two symbols, the cycle listing, the
+/// registry's status, and its list. They are split from [`call`] so its
+/// match stays short; an unknown name still answers `None`.
+fn analysis_call(
+    name: &str,
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Option<Result<Outcome, ()>> {
+    match name {
+        "diff_impact" => Some(run(diff_request(arguments, roots), ops::impact_diff)),
+        "symbol_path" => Some(run(path_request(arguments, roots), ops::symbol_path)),
+        "cycles" => Some(run(cycles_request(arguments, roots), ops::dispatch_cycles)),
+        "repo_status" => Some(run(status_request(arguments, roots), ops::status)),
+        "repos" => Some(run(
+            repos_request(arguments, roots),
+            |roots: &Vec<PathBuf>| ops::registry::roots(roots),
+        )),
+        _ => None,
+    }
 }
 
 fn graph_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<GraphRequest, Failure> {

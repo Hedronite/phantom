@@ -5,21 +5,109 @@
 //! directory, so no probe can touch a live index. A helper answers a `Result`
 //! and each test propagates with `?`, so a missing field is one `Err` naming
 //! the reply rather than a panic.
-mod support;
-
+//!
+//! The scratch directory and the tree fingerprint are private to this file:
+//! a shared `support` module would be compiled once per test binary, and this
+//! one needs only two small helpers.
 use std::error::Error;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
 
 use serde_json::Value;
-use support::{TempDir, snapshot};
 
 const BIN: &str = env!("CARGO_BIN_EXE_phantom-fractal");
 
 /// What a probe answers: a failure is a report, not a panic.
 type Probe = Result<(), Box<dyn Error>>;
+
+/// A fresh directory under the system temp dir, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> io::Result<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "phantom-fractal-cycles-{label}-{}-{}",
+            process_id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        // A leftover from a killed run is not a failure: the create below
+        // reports anything that is.
+        fs::remove_dir_all(&path).ok();
+        fs::create_dir_all(&path)?;
+        Ok(Self(path.canonicalize()?))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+fn process_id() -> u32 {
+    std::process::id()
+}
+
+/// One entry under `root`: its path relative to the root, whether it is a
+/// directory, its length, its mtime, and a file's bytes. Two equal
+/// fingerprints mean nothing was written.
+type Entry = (PathBuf, bool, u64, SystemTime, Vec<u8>);
+
+fn snapshot(root: &Path) -> io::Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let meta = fs::symlink_metadata(&dir)?;
+        out.push((relative(root, &dir)?, true, 0, meta.modified()?, Vec::new()));
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            let meta = fs::symlink_metadata(&path)?;
+            if meta.is_dir() {
+                stack.push(path);
+            } else {
+                out.push((
+                    relative(root, &path)?,
+                    false,
+                    meta.len(),
+                    meta.modified()?,
+                    fs::read(&path).unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn relative(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    path.strip_prefix(root)
+        .map(Path::to_path_buf)
+        .map_err(|error| io::Error::other(error.to_string()))
+}
+
+/// One `graph.db` or `graph.db-wal` entry: its path, its bytes, and its mtime.
+type DatabaseEntry = (PathBuf, Vec<u8>, Option<SystemTime>);
+
+/// The bytes and mtimes of every `graph.db` and `graph.db-wal` under the data
+/// directory `data`. The shared-memory file is left out: readers may touch it.
+fn database(data: &Path) -> io::Result<Vec<DatabaseEntry>> {
+    let mut out = Vec::new();
+    for (path, dir, _, mtime, bytes) in snapshot(data)? {
+        if !dir && (path.ends_with("graph.db") || path.ends_with("graph.db-wal")) {
+            out.push((path, bytes, Some(mtime)));
+        }
+    }
+    Ok(out)
+}
 
 /// A checked expectation. `true` passes, `false` answers the named failure.
 fn ensure(
@@ -64,9 +152,9 @@ struct Tree {
 }
 
 impl Tree {
-    fn new(label: &str) -> Result<Self, io::Error> {
-        let dir = TempDir::new(label);
-        let data = TempDir::new(&format!("{label}-data"));
+    fn new(label: &str) -> io::Result<Self> {
+        let dir = TempDir::new(label)?;
+        let data = TempDir::new(&format!("{label}-data"))?;
         let root = dir.path().join("tree");
         fs::create_dir_all(&root)?;
         Ok(Self {
@@ -462,8 +550,8 @@ fn g1_8_impl_and_embeds_never_enter_the_import_graph() -> Probe {
 fn g1_10_cycles_writes_nothing() -> Probe {
     let tree = cyclic_rust("g1-readonly")?;
     tree.index()?;
-    let before_tree = snapshot(&tree.root);
-    let before_db = support::database(tree.data());
+    let before_tree = snapshot(&tree.root)?;
+    let before_db = database(tree.data())?;
     for args in [
         &["cycles"][..],
         &["cycles", "--kind", "imports"],
@@ -474,11 +562,11 @@ fn g1_10_cycles_writes_nothing() -> Probe {
         tree.ok(args)?;
     }
     ensure(
-        || snapshot(&tree.root) == before_tree,
+        || snapshot(&tree.root).is_ok_and(|after| after == before_tree),
         || "cycles wrote the tree".to_owned(),
     )?;
     ensure(
-        || support::database(tree.data()) == before_db,
+        || database(tree.data()).is_ok_and(|after| after == before_db),
         || "cycles wrote the index".to_owned(),
     )?;
     Ok(())

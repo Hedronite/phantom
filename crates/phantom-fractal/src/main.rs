@@ -557,13 +557,7 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(err) => return clap_exit(&err),
     };
-    // A `--repo` that is an index's key and not a path names that index's
-    // tree.
-    if let Some(repo) = cli.command.repo_mut()
-        && let Some(root) = ops::registry::root_of_key(repo)
-    {
-        *repo = root;
-    }
+    resolve_repo_key(&mut cli.command);
     match cli.command {
         Command::Index {
             path,
@@ -650,14 +644,14 @@ fn main() -> ExitCode {
             limit,
             max_tokens,
             repo,
-        } => emit(dispatch_cycles_command(
-            &kind,
+        } => emit(dispatch_cycles_command(CyclesCommand {
+            kind,
             min_confidence,
             exclude_tests,
             limit,
             max_tokens,
             repo,
-        )),
+        })),
         Command::Order {
             diff,
             against,
@@ -688,19 +682,13 @@ fn main() -> ExitCode {
             repo,
             source,
             max_tokens,
-        } => {
-            // clap admits exactly one of SYMBOL and --id.
-            let target = match id {
-                Some(key) => Target::Id(key),
-                None => Target::Name(symbol.unwrap_or_default()),
-            };
-            emit(ops::show(&ShowRequest {
-                target,
-                repo,
-                source,
-                max_tokens,
-            }))
-        }
+        } => show_command(ShowCommand {
+            symbol,
+            id,
+            repo,
+            source,
+            max_tokens,
+        }),
         Command::Rank {
             files,
             symbols: _,
@@ -787,10 +775,7 @@ fn main() -> ExitCode {
             repo,
             max_tokens,
         })),
-        Command::Repos { action } => match action {
-            None | Some(ReposAction::List) => emit(ops::registry::list()),
-            Some(ReposAction::Remove { key }) => emit(ops::registry::remove(&key)),
-        },
+        Command::Repos { action } => repos_command(action),
         Command::Doctor => emit(ops::doctor(&DoctorRequest)),
         Command::Version => emit(ops::version(&VersionRequest)),
         Command::Mcp { allow_index, root } => mcp::serve(allow_index, &root),
@@ -825,22 +810,69 @@ fn cycles_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
     clap::value_parser!(u64).range(1..)
 }
 
-fn dispatch_cycles_command(
-    kind: &str,
+/// The parsed `cycles` flags, kept as one value so the dispatcher takes no
+/// loose booleans.
+struct CyclesCommand {
+    kind: String,
     min_confidence: Option<f64>,
     exclude_tests: bool,
     limit: Option<u64>,
     max_tokens: Option<u64>,
     repo: PathBuf,
+}
+
+fn dispatch_cycles_command(
+    command: CyclesCommand,
 ) -> Result<Reply<ops::cycles::CyclesResult>, Failure> {
     dispatch_cycles(&CyclesRequest {
-        kind: ops::cycles::CyclesKind::parse_kind(kind)?,
-        min_confidence,
-        exclude_tests,
-        limit,
-        max_tokens,
-        repo,
+        kind: ops::cycles::CyclesKind::parse_kind(&command.kind)?,
+        min_confidence: command.min_confidence,
+        exclude_tests: command.exclude_tests,
+        limit: command.limit,
+        max_tokens: command.max_tokens,
+        repo: command.repo,
     })
+}
+
+/// A `--repo` that is an index's key and not a path names that index's tree.
+fn resolve_repo_key(command: &mut Command) {
+    if let Some(repo) = command.repo_mut()
+        && let Some(root) = ops::registry::root_of_key(repo)
+    {
+        *repo = root;
+    }
+}
+
+/// The parsed `show` flags, kept as one value so the dispatcher takes no
+/// loose booleans.
+struct ShowCommand {
+    symbol: Option<String>,
+    id: Option<String>,
+    repo: PathBuf,
+    source: bool,
+    max_tokens: Option<u64>,
+}
+
+/// `show`: clap admits exactly one of SYMBOL and `--id`.
+fn show_command(command: ShowCommand) -> ExitCode {
+    let target = match command.id {
+        Some(key) => Target::Id(key),
+        None => Target::Name(command.symbol.unwrap_or_default()),
+    };
+    emit(ops::show(&ShowRequest {
+        target,
+        repo: command.repo,
+        source: command.source,
+        max_tokens: command.max_tokens,
+    }))
+}
+
+/// `repos`: no action lists, `list` lists, `remove` removes one key.
+fn repos_command(action: Option<ReposAction>) -> ExitCode {
+    match action {
+        None | Some(ReposAction::List) => emit(ops::registry::list()),
+        Some(ReposAction::Remove { key }) => emit(ops::registry::remove(&key)),
+    }
 }
 
 fn order_limit_range() -> clap::builder::RangedU64ValueParser<u64> {
