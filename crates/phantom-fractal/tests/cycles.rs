@@ -193,6 +193,87 @@ fn g1_2_rust_inline_modules_keep_distinct_nodes() {
 }
 
 /// G1-3: two files that import each other are one component of two modules.
+/// A two-crate workspace where each crate has a module whose path is
+/// `crate`. A graph keyed by that name would fuse the two unrelated modules
+/// into one node and report a cycle that is not there; keyed by the stored
+/// id they stay two nodes and the answer is no cycle.
+#[test]
+fn two_crates_with_a_module_named_crate_are_not_a_cycle() {
+    let tree = Tree::new("g1-two-crates")
+        .file(
+            "alpha/Cargo.toml",
+            "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .file("alpha/src/lib.rs", "pub fn alpha() -> u8 {\n    1\n}\n")
+        .file(
+            "beta/Cargo.toml",
+            "[package]\nname = \"beta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .file("beta/src/lib.rs", "pub fn beta() -> u8 {\n    2\n}\n");
+    tree.index();
+    let data = tree.ok(&["cycles", "--kind", "imports"]);
+    assert_eq!(
+        data["count"], 0,
+        "two same-named modules are not a cycle: {data}"
+    );
+    assert_eq!(
+        data["nodes"].as_u64(),
+        Some(2),
+        "both `crate` modules are nodes of their own: {data}"
+    );
+}
+
+/// A path two crates share prints with its package, so the reply never shows
+/// two nodes that read alike.
+#[test]
+fn a_shared_module_path_is_named_with_its_package() {
+    let tree = Tree::new("g1-shared-path")
+        .file(
+            "alpha/Cargo.toml",
+            "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .file("alpha/src/lib.rs", "pub mod a;\npub mod b;\n")
+        .file(
+            "alpha/src/a.rs",
+            "use crate::b::leaf;\npub fn top() { leaf(); }\n",
+        )
+        .file(
+            "alpha/src/b.rs",
+            "use crate::a::top;\npub fn leaf() { top(); }\n",
+        )
+        .file(
+            "beta/Cargo.toml",
+            "[package]\nname = \"beta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .file("beta/src/lib.rs", "pub fn beta() -> u8 {\n    2\n}\n");
+    tree.index();
+    let data = tree.ok(&["cycles", "--kind", "imports"]);
+    let nodes: Vec<String> = data["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .flat_map(|component| {
+            component["nodes"]
+                .as_array()
+                .expect("nodes")
+                .iter()
+                .map(|node| node.as_str().unwrap_or_default().to_owned())
+                .collect::<Vec<String>>()
+        })
+        .collect();
+    assert_eq!(nodes.len(), 2, "{data}");
+    assert!(
+        nodes.iter().any(|node| node.contains("crate::a")),
+        "the cycle inside alpha is found: {data}"
+    );
+    // A path only one package holds stays bare, so a single-crate tree reads
+    // exactly as it did.
+    assert!(
+        !nodes.iter().any(|node| node.contains('@')),
+        "no package qualifier is needed here: {data}"
+    );
+}
+
 #[test]
 fn g1_3_rust_cross_file_import_cycle() {
     let tree = Tree::new("g1-rust-xfile")

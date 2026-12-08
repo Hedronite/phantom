@@ -116,6 +116,13 @@ fn every_read_surfaces_a_failing_statement() {
             .map(|_| ())
     });
     surfaces(1, || s.canonical_dump().map(|_| ()));
+    // The `cycles` reads: edges, labels, and the call edges.
+    surfaces(1, || s.import_module_edges().map(|_| ()));
+    surfaces(1, || s.module_labels().map(|_| ()));
+    surfaces(1, || {
+        s.call_edges(0.0, crate::TestFilter::ExcludeTests)
+            .map(|_| ())
+    });
 }
 #[test]
 fn every_writer_surfaces_a_failing_statement() {

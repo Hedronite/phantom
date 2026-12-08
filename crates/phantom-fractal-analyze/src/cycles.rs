@@ -7,7 +7,10 @@
 //! depth and cannot overflow the thread's stack.
 //!
 //! Everything here is deterministic: nodes are visited in index order and
-//! each node's successors keep the order the caller gave them.
+//! each node's successors keep the order the caller gave them. Every slot
+//! is read through `get`/`get_mut` rather than indexing, so a malformed
+//! edge can only lose itself, never read or write outside the packed
+//! arrays.
 
 /// A directed graph in compressed sparse row form.
 #[derive(Debug, Clone)]
@@ -22,6 +25,7 @@ impl Csr {
     /// One pass over `edges` counts the out-degree, a prefix sum turns the
     /// counts into offsets, and a second pass fills `targets`. Edges that
     /// name a node outside `0..nodes` are dropped.
+    #[must_use]
     pub fn build(nodes: usize, edges: &[(u32, u32)]) -> Self {
         let kept: Vec<(u32, u32)> = edges
             .iter()
@@ -34,30 +38,47 @@ impl Csr {
     }
 
     /// The node count the graph was built for.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.offsets.len().saturating_sub(1)
     }
 
     /// The graph has no node at all.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// `node`'s successors, in the order the edges were given.
+    /// `node`'s successors, in the order the edges were given. A node index
+    /// outside the graph answers with none.
+    #[must_use]
     pub fn successors(&self, node: u32) -> &[u32] {
-        let at = node as usize;
-        if at + 1 >= self.offsets.len() {
+        let at = usize::try_from(node).ok().unwrap_or(usize::MAX);
+        let Some(start) = self.offsets.get(at) else {
             return &[];
-        }
-        let start = self.offsets[at] as usize;
-        let end = self.offsets[at + 1] as usize;
-        &self.targets[start..end]
+        };
+        let Some(end) = self.offsets.get(at.saturating_add(1)) else {
+            return &[];
+        };
+        let (start, end) = (
+            usize::try_from(*start).unwrap_or(usize::MAX),
+            usize::try_from(*end).unwrap_or(usize::MAX),
+        );
+        self.targets.get(start..end).unwrap_or(&[])
     }
 }
 
 /// True when both ends name a node the graph has.
 fn fits(nodes: usize, src: u32, dst: u32) -> bool {
-    (src as usize) < nodes && (dst as usize) < nodes
+    usize::try_from(src).is_ok_and(|src| src < nodes)
+        && usize::try_from(dst).is_ok_and(|dst| dst < nodes)
+}
+
+/// Add one to `slot`, or nothing when the index is outside `slots`.
+fn bump(slots: &mut [u32], index: usize) {
+    if let Some(slot) = slots.get_mut(index) {
+        *slot = slot.saturating_add(1);
+    }
 }
 
 /// `offsets[i]` is where node `i`'s successors start; `offsets[nodes]` is
@@ -65,10 +86,18 @@ fn fits(nodes: usize, src: u32, dst: u32) -> bool {
 fn offsets_of(nodes: usize, edges: &[(u32, u32)]) -> Vec<u32> {
     let mut offsets = vec![0u32; nodes.saturating_add(1)];
     for &(src, _) in edges {
-        offsets[src as usize + 1] = offsets[src as usize + 1].saturating_add(1);
+        bump(
+            &mut offsets,
+            usize::try_from(src).unwrap_or(usize::MAX).saturating_add(1),
+        );
     }
     for node in 1..=nodes {
-        offsets[node] = offsets[node].saturating_add(offsets[node - 1]);
+        let Some(previous) = offsets.get(node.saturating_sub(1)).copied() else {
+            continue;
+        };
+        if let Some(slot) = offsets.get_mut(node) {
+            *slot = slot.saturating_add(previous);
+        }
     }
     offsets
 }
@@ -76,12 +105,18 @@ fn offsets_of(nodes: usize, edges: &[(u32, u32)]) -> Vec<u32> {
 /// Each node's destinations, written into the slot its offset reserves.
 fn targets_of(offsets: &[u32], edges: &[(u32, u32)]) -> Vec<u32> {
     let mut cursor = offsets.to_vec();
-    let total = offsets.last().copied().unwrap_or(0) as usize;
-    let mut targets = vec![0u32; total];
+    let total = offsets.last().copied().unwrap_or(0);
+    let mut targets = vec![0u32; usize::try_from(total).unwrap_or(usize::MAX)];
     for &(src, dst) in edges {
-        let at = cursor[src as usize] as usize;
-        targets[at] = dst;
-        cursor[src as usize] += 1;
+        let at = usize::try_from(src).unwrap_or(usize::MAX);
+        let Some(slot) = cursor.get(at).copied() else {
+            continue;
+        };
+        let slot = usize::try_from(slot).unwrap_or(usize::MAX);
+        if let Some(cell) = targets.get_mut(slot) {
+            *cell = dst;
+            bump(&mut cursor, at);
+        }
     }
     targets
 }
@@ -117,14 +152,46 @@ impl Tarjan {
         }
     }
 
+    fn slot(node: u32) -> Option<usize> {
+        usize::try_from(node).ok()
+    }
+
+    fn low_of(&self, node: u32) -> u32 {
+        Self::slot(node)
+            .and_then(|at| self.low.get(at).copied())
+            .unwrap_or(0)
+    }
+
+    fn set_low(&mut self, node: u32, value: u32) {
+        if let Some(slot) = Self::slot(node).and_then(|at| self.low.get_mut(at)) {
+            *slot = value;
+        }
+    }
+
+    fn index_of(&self, node: u32) -> u32 {
+        Self::slot(node)
+            .and_then(|at| self.index.get(at).copied())
+            .unwrap_or(u32::MAX)
+    }
+
     /// Start `node`: give it the next index, a matching lowlink, push it on
     /// the pending stack, and open a frame for it.
     fn open(&mut self, node: u32) {
-        self.index[node as usize] = self.next_index;
-        self.low[node as usize] = self.next_index;
+        let Some(at) = Self::slot(node) else {
+            return;
+        };
+        let assigned = self.next_index;
         self.next_index = self.next_index.saturating_add(1);
+        if let Some(slot) = self.index.get_mut(at) {
+            *slot = assigned;
+        }
+        if let Some(slot) = self.low.get_mut(at) {
+            *slot = assigned;
+        }
         self.pending.push(node);
-        self.on_stack[node as usize] = true;
+        if let Some(slot) = self.on_stack.get_mut(at) {
+            *slot = true;
+        }
         self.frames.push(Frame { node, next: 0 });
     }
 
@@ -136,10 +203,14 @@ impl Tarjan {
             let successors = graph.successors(node);
             if let Some(&next) = successors.get(frame.next) {
                 frame.next += 1;
-                if self.index[next as usize] == u32::MAX {
+                if self.index_of(next) == u32::MAX {
                     self.open(next);
-                } else if self.on_stack[next as usize] {
-                    self.low[node as usize] = self.low[node as usize].min(self.low[next as usize]);
+                } else if Self::slot(next)
+                    .and_then(|at| self.on_stack.get(at).copied())
+                    .unwrap_or(false)
+                {
+                    let low = self.low_of(node).min(self.low_of(next));
+                    self.set_low(node, low);
                 }
                 continue;
             }
@@ -152,10 +223,10 @@ impl Tarjan {
     fn close_frame(&mut self, node: u32) {
         self.frames.pop();
         if let Some(parent) = self.frames.last() {
-            self.low[parent.node as usize] =
-                self.low[parent.node as usize].min(self.low[node as usize]);
+            let low = self.low_of(parent.node).min(self.low_of(node));
+            self.set_low(parent.node, low);
         }
-        if self.low[node as usize] == self.index[node as usize] {
+        if self.low_of(node) == self.index_of(node) {
             let member = self.take_component(node);
             self.found.push(member);
         }
@@ -165,7 +236,9 @@ impl Tarjan {
     fn take_component(&mut self, node: u32) -> Vec<u32> {
         let mut member = Vec::new();
         while let Some(popped) = self.pending.pop() {
-            self.on_stack[popped as usize] = false;
+            if let Some(slot) = Self::slot(popped).and_then(|at| self.on_stack.get_mut(at)) {
+                *slot = false;
+            }
             member.push(popped);
             if popped == node {
                 break;
@@ -180,12 +253,14 @@ impl Tarjan {
 /// Components come back in the order Tarjan closes them, and a node's
 /// members in the order they were popped, which is the reverse of their
 /// discovery. [`cycles`] normalises both for output.
+#[must_use]
 pub fn components(graph: &Csr) -> Vec<Vec<u32>> {
     let nodes = graph.len();
     let mut tarjan = Tarjan::new(nodes);
-    for root in 0..nodes as u32 {
-        if tarjan.index[root as usize] == u32::MAX {
-            tarjan.walk(graph, root);
+    for root in 0..nodes {
+        let node = u32::try_from(root).unwrap_or(u32::MAX);
+        if tarjan.index_of(node) == u32::MAX {
+            tarjan.walk(graph, node);
         }
     }
     tarjan.found
@@ -195,6 +270,7 @@ pub fn components(graph: &Csr) -> Vec<Vec<u32>> {
 ///
 /// Each is normalised: members ascending, and the components ordered by
 /// their smallest member, so the same graph always prints the same way.
+#[must_use]
 pub fn cycles(graph: &Csr) -> Vec<Vec<u32>> {
     let mut found: Vec<Vec<u32>> = components(graph)
         .into_iter()
@@ -250,6 +326,19 @@ mod cycle_tests {
     }
 
     #[test]
+    fn only_indices_below_the_node_count_fit() {
+        // `2` is the first index the two-node graph does not have, so the
+        // bound is exclusive: an inclusive one would accept it.
+        assert!(fits(2, 0, 0));
+        assert!(fits(2, 1, 1));
+        assert!(!fits(2, 2, 0), "a source at the count does not fit");
+        assert!(!fits(2, 0, 2), "a destination at the count does not fit");
+        assert!(!fits(2, 9, 0));
+        assert!(!fits(2, 0, 9));
+        assert!(!fits(0, 0, 0), "an empty graph has no node 0");
+    }
+
+    #[test]
     fn out_of_range_edges_are_dropped() {
         // `1` is in range; `2` is exactly one past the two-node graph, on
         // the source side and then on the destination side, and `9` is far
@@ -283,16 +372,17 @@ mod cycle_tests {
     #[test]
     fn a_deep_graph_does_not_overflow_the_stack() {
         const NODES: u32 = 200_000;
-        let mut edges = Vec::with_capacity(NODES as usize);
+        let mut edges = Vec::with_capacity(usize::try_from(NODES).unwrap_or(0));
         for node in 0..NODES - 1 {
             edges.push((node, node + 1));
         }
         edges.push((NODES - 1, NODES - 2));
-        let graph = Csr::build(NODES as usize, &edges);
+        let graph = Csr::build(usize::try_from(NODES).unwrap_or(0), &edges);
         let found = cycles(&graph);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].len(), 2);
-        assert_eq!(&found[0], &[NODES - 2, NODES - 1]);
+        let first = found.first().cloned().unwrap_or_default();
+        assert_eq!(first.len(), 2);
+        assert_eq!(first, [NODES - 2, NODES - 1]);
     }
 
     #[test]

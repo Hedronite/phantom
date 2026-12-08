@@ -42,7 +42,7 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use crate::alias::{AliasRewrite, IndexState, PackageAlias, PathLine, parse_path_line};
 pub use crate::cochange::{CochangeGroup, CochangePartner, CochangeScan, FileRow, PairRow};
-pub use crate::cycles::{CallEdge, ModuleEdge, ModuleLabel};
+pub use crate::cycles::{CallEdge, ModuleEdge, ModuleLabel, TestFilter};
 pub use crate::detail::SymbolDetail;
 pub use crate::facts::{
     FactsCallRow, FactsFilter, FactsImportEdgeRow, FactsImportRow, FactsItemRow, FactsPage,
