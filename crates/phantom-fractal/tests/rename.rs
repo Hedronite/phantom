@@ -487,19 +487,152 @@ fn a_jsx_element_is_a_high_site() -> Probe {
     Ok(())
 }
 
-/// G3-8: a stale index is named as the reason the answer is not exact.
+/// G3-8: a stale index is a named reason in a preview, and a refusal when
+/// the rename would write.
 #[test]
-fn a_stale_index_is_refused() -> Probe {
+fn a_stale_index_is_named_in_a_preview_and_refused_on_apply() -> Probe {
     let tree = rust_tree("stale")?;
     tree.index()?;
     fs::write(
         tree.root.join("src/one.rs"),
         "pub fn alpha() -> u8 {\n    9\n}\n",
     )?;
-    let error = tree.failed(&["edit", "rename", "alpha", "gamma"])?;
+    let data = tree.ok(&["edit", "rename", "alpha", "gamma"])?;
     ensure(
-        || text(&error, "message").is_ok_and(|m| m.contains("stale")),
+        || reasons(&data).is_ok_and(|names| names.iter().any(|name| name == "stale_index")),
+        || format!("{data}"),
+    )?;
+    ensure(
+        || field(&data, "applied").ok() == Some(&Value::Bool(false)),
+        || format!("{data}"),
+    )?;
+    let error = tree.failed(&["edit", "rename", "alpha", "gamma", "--apply"])?;
+    ensure(
+        || text(&error, "message").is_ok_and(|message| message.contains("stale")),
         || format!("{error}"),
+    )?;
+    Ok(())
+}
+
+/// G3-1: an import of another module's same-named symbol is untouched.
+#[test]
+fn an_unrelated_import_of_the_same_name_is_untouched() -> Probe {
+    let tree = rust_tree("unrelated")?.file(
+        "src/three.rs",
+        "use other::alpha;\npub fn run() -> u8 {\n    alpha()\n}\n",
+    )?;
+    tree.index()?;
+    tree.ok(&["edit", "rename", "alpha", "gamma", "--apply"])?;
+    let three = tree.read("src/three.rs")?;
+    ensure(
+        || three.contains("use other::alpha;"),
+        || format!("an unrelated import was rewritten: {three}"),
+    )?;
+    Ok(())
+}
+
+/// G3-5: two occurrences on one line keep the unplaced one, and a multibyte
+/// prefix does not shift the placed one.
+#[test]
+fn a_same_line_collision_keeps_the_local() -> Probe {
+    let tree = rust_tree("same-line")?
+        .file(
+            "src/two.rs",
+            "use crate::one::alpha;\npub fn beta() -> u8 {\n    let alpha = 3;\n    alpha + crate::one::alpha()\n}\n",
+        )?
+        .file(
+            "src/four.rs",
+            "use crate::one::alpha;\npub fn four() -> u8 {\n    let _ = \"é\"; alpha()\n}\n",
+        )?
+        .file("src/lib.rs", "pub mod four;\npub mod one;\npub mod two;\n")?
+        .file(
+            "src/one.rs",
+            "pub fn alpha() -> u8 {\n    1\n}\n",
+        )?;
+    tree.index()?;
+    tree.ok(&["edit", "rename", "alpha", "gamma", "--apply"])?;
+    let two = tree.read("src/two.rs")?;
+    ensure(
+        || two.contains("let alpha = 3;"),
+        || format!("the local was renamed: {two}"),
+    )?;
+    ensure(
+        || two.contains("crate::one::gamma()"),
+        || format!("the placed call was not renamed: {two}"),
+    )?;
+    ensure(
+        || two.contains("alpha + "),
+        || format!("the local read was renamed: {two}"),
+    )?;
+    let four = tree.read("src/four.rs")?;
+    ensure(
+        || four.contains("gamma()"),
+        || format!("a multibyte prefix shifted the site: {four}"),
+    )?;
+    Ok(())
+}
+
+/// G3-6: a comment that mentions the name is a lexical site.
+#[test]
+fn a_comment_mentioning_the_name_is_low_only() -> Probe {
+    let text = "// alpha is called here\npub fn alpha() -> u8 {\n    1\n}\n";
+    let preview = Tree::new("comment")?.rust()?.file("src/lib.rs", text)?;
+    preview.index()?;
+    let data = preview.ok(&["edit", "rename", "alpha", "gamma"])?;
+    let low = table(&data, "low")?;
+    ensure(
+        || low.iter().any(|site| site.get("line") == Some(&json!(1))),
+        || format!("the comment is not a lexical site: {data}"),
+    )?;
+    preview.ok(&["edit", "rename", "alpha", "gamma", "--apply"])?;
+    ensure(
+        || {
+            preview
+                .read("src/lib.rs")
+                .is_ok_and(|now| now.contains("// alpha is called here"))
+        },
+        || "a lexical site was written without --include-text".to_owned(),
+    )?;
+
+    let applied = Tree::new("comment-text")?
+        .rust()?
+        .file("src/lib.rs", text)?;
+    applied.index()?;
+    applied.ok(&[
+        "edit",
+        "rename",
+        "alpha",
+        "gamma",
+        "--include-text",
+        "--apply",
+    ])?;
+    ensure(
+        || {
+            applied
+                .read("src/lib.rs")
+                .is_ok_and(|now| now.contains("// gamma is called here"))
+        },
+        || "--include-text did not rewrite the comment".to_owned(),
+    )?;
+    Ok(())
+}
+
+/// G3-4: a keyword only refuses when a file that would be written speaks
+/// the language that reserves it.
+#[test]
+fn a_keyword_in_an_unapplied_language_does_not_refuse() -> Probe {
+    let tree = Tree::new("keyword-scope")?
+        .rust()?
+        .file(
+            "main.go",
+            "package main\n\n// alpha does the work.\nfunc run() int {\n\treturn 1\n}\n",
+        )?
+        .file("src/lib.rs", "pub fn alpha() -> u8 {\n    1\n}\n")?;
+    tree.index()?;
+    let data = tree.ok(&["edit", "rename", "alpha", "func"])?;
+    ensure(
+        || field(&data, "high").is_ok_and(|high| !high.is_null()),
+        || format!("{data}"),
     )?;
     Ok(())
 }
@@ -564,6 +697,45 @@ fn a_call_below_the_threshold_is_named() -> Probe {
                 .is_ok_and(|high| kinds(high).is_ok_and(|k| k.iter().any(|k| k == "reference")))
         },
         || format!("a call below the threshold stayed high: {data}"),
+    )?;
+    Ok(())
+}
+
+/// `--reindex` alone refreshes a stale tree and writes nothing.
+#[test]
+fn reindex_refreshes_without_applying() -> Probe {
+    let tree = rust_tree("reindex-only")?;
+    tree.index()?;
+    fs::write(
+        tree.root.join("src/one.rs"),
+        "pub fn alpha() -> u8 {\n    9\n}\n",
+    )?;
+    let data = tree.ok(&["edit", "rename", "alpha", "gamma", "--reindex"])?;
+    ensure(
+        || field(&data, "reindexed").ok() == Some(&Value::Bool(true)),
+        || format!("{data}"),
+    )?;
+    ensure(
+        || field(&data, "applied").ok() == Some(&Value::Bool(false)),
+        || format!("{data}"),
+    )?;
+    let again = tree.ok(&["edit", "rename", "alpha", "gamma"])?;
+    ensure(
+        || reasons(&again).is_ok_and(|names| !names.iter().any(|name| name == "stale_index")),
+        || format!("the tree is still stale: {again}"),
+    )?;
+    Ok(())
+}
+
+/// `--apply` without `--reindex` says it did not reindex.
+#[test]
+fn apply_without_reindex_reports_no_reindex() -> Probe {
+    let tree = rust_tree("apply-no-reindex")?;
+    tree.index()?;
+    let data = tree.ok(&["edit", "rename", "alpha", "gamma", "--apply"])?;
+    ensure(
+        || field(&data, "reindexed").ok() == Some(&Value::Bool(false)),
+        || format!("{data}"),
     )?;
     Ok(())
 }

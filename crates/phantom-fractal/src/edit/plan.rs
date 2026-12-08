@@ -167,8 +167,33 @@ pub(crate) fn plan_file(
     path: &str,
     changes: &[Change],
 ) -> Result<Planned, Failure> {
+    plan_file_with(root, store, path, changes, true)
+}
+
+/// The per-file plan for a preview: it splices the changes but does not
+/// refuse a file whose bytes moved since the index, because nothing here
+/// writes. The caller names the staleness as a completeness reason instead.
+pub(crate) fn plan_file_preview(
+    root: &Path,
+    store: &Store,
+    path: &str,
+    changes: &[Change],
+) -> Result<Planned, Failure> {
+    plan_file_with(root, store, path, changes, false)
+}
+
+/// The per-file plan, refusing a changed file when `fresh` is true.
+fn plan_file_with(
+    root: &Path,
+    store: &Store,
+    path: &str,
+    changes: &[Change],
+    fresh: bool,
+) -> Result<Planned, Failure> {
     let source = write::read_source(root, path)?;
-    verify_stored(store, path, &source)?;
+    if fresh {
+        verify_stored(store, path, &source)?;
+    }
     let mut ordered: Vec<&Change> = changes.iter().collect();
     ordered.sort_by_key(|change| change.start);
     refuse_overlap(path, &ordered)?;

@@ -442,6 +442,26 @@ fn group(
     store: &Store,
     changes: &[plan::Change],
 ) -> Result<Vec<plan::Planned>, Failure> {
+    group_with(root, store, changes, true)
+}
+
+/// The per-file plan for a preview, which does not refuse a file whose
+/// bytes moved since the index, because it writes nothing.
+pub(crate) fn group_preview(
+    root: &Path,
+    store: &Store,
+    changes: &[plan::Change],
+) -> Result<Vec<plan::Planned>, Failure> {
+    group_with(root, store, changes, false)
+}
+
+/// The per-file plans, refusing a changed file when `fresh` is true.
+fn group_with(
+    root: &Path,
+    store: &Store,
+    changes: &[plan::Change],
+    fresh: bool,
+) -> Result<Vec<plan::Planned>, Failure> {
     let mut paths: Vec<String> = Vec::new();
     for change in changes {
         if !paths.iter().any(|path| path == &change.path) {
@@ -460,7 +480,11 @@ fn group(
                 insert: change.insert.clone(),
             })
             .collect();
-        plans.push(plan::plan_file(root, store, &path, &file_changes)?);
+        plans.push(if fresh {
+            plan::plan_file(root, store, &path, &file_changes)?
+        } else {
+            plan::plan_file_preview(root, store, &path, &file_changes)?
+        });
     }
     Ok(plans)
 }
