@@ -1,3 +1,7 @@
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 //! The two symbol insert sites persist an exact byte span, and
 //! [`SymbolDetail`] hands it back (SPEC-w22 G1a).
 use super::{TempDb, assert_outside_workspace};

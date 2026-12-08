@@ -1,3 +1,7 @@
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 //! Exact byte spans for Rust items and methods (SPEC-w22 G1a).
 
 use phantom_fractal_lang::{Item, Language, Method};

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 //! `fract cycles` probes (SPEC-w22 G1a, rows G1-1 to G1-10).
 //!
 //! Every tree is written into a scratch directory and indexed with the

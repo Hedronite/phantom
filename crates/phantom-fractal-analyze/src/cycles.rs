@@ -251,11 +251,23 @@ mod cycle_tests {
 
     #[test]
     fn out_of_range_edges_are_dropped() {
-        let graph = Csr::build(2, &[(0, 1), (1, 9), (9, 0)]);
+        // `1` is in range; `2` is exactly one past the two-node graph, on
+        // the source side and then on the destination side, and `9` is far
+        // past it. An inclusive bound would keep `2` and write outside the
+        // packed arrays.
+        let graph = Csr::build(2, &[(0, 1), (1, 9), (9, 0), (2, 0), (0, 2)]);
         assert!(cycles(&graph).is_empty());
+        assert_eq!(graph.successors(0), &[1]);
         assert_eq!(graph.successors(1), &[] as &[u32]);
         // A node index one past the end answers with no successors.
         assert_eq!(graph.successors(2), &[] as &[u32]);
+    }
+
+    #[test]
+    fn a_graph_with_nodes_is_not_empty() {
+        assert!(!Csr::build(1, &[]).is_empty());
+        assert!(!Csr::build(2, &[(0, 1)]).is_empty());
+        assert!(Csr::build(0, &[]).is_empty());
     }
 
     #[test]
