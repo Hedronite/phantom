@@ -1,4 +1,4 @@
-use phantom_fractal_lang::{Extract, Item, ItemKind, Method, ModDecl, Visibility};
+use phantom_fractal_lang::{Extract, Item, ItemKind, Method, ModDecl, Visibility, span_bytes};
 use tree_sitter::Node;
 
 use super::detail::{callable_value_node, end_line, node_text, start_line};
@@ -166,12 +166,15 @@ fn single_item_kind(kind: &str) -> Option<ItemKind> {
 
 fn push_item(seed: ItemSeed, node: Node<'_>, src: &[u8], scope: &str, out: &mut Extract) {
     let line = start_line(node);
+    let (start_byte, end_byte) = span_bytes(src, node.start_byte(), node.end_byte());
     out.items.push(Item {
         kind: seed.kind,
         name: seed.name.clone(),
         visibility: Visibility::Public,
         start_line: line,
         end_line: end_line(node),
+        start_byte,
+        end_byte,
         signature: node_text(node, src).chars().take(240).collect(),
         doc_summary: None,
         is_test: false,
@@ -327,12 +330,15 @@ fn try_emit_identifier_declarator(
         return;
     }
     let line = start_line(declarator);
+    let (start_byte, end_byte) = span_bytes(src, declarator.start_byte(), declarator.end_byte());
     out.items.push(Item {
         kind: ItemKind::Var,
         name,
         visibility: Visibility::Public,
         start_line: line,
         end_line: end_line(declarator),
+        start_byte,
+        end_byte,
         signature: node_text(declarator, src).chars().take(240).collect(),
         doc_summary: None,
         is_test: false,
@@ -368,12 +374,15 @@ fn push_callable_function(
     out: &mut Extract,
 ) {
     let line = start_line(callable);
+    let (start_byte, end_byte) = span_bytes(src, callable.start_byte(), callable.end_byte());
     out.items.push(Item {
         kind: ItemKind::Function,
         name: name.clone(),
         visibility: Visibility::Public,
         start_line: line,
         end_line: end_line(callable),
+        start_byte,
+        end_byte,
         signature: node_text(callable, src).chars().take(240).collect(),
         doc_summary: None,
         is_test: false,
@@ -391,6 +400,7 @@ fn push_owned_callable(
     out: &mut Extract,
 ) {
     let line = start_line(callable);
+    let (start_byte, end_byte) = span_bytes(src, callable.start_byte(), callable.end_byte());
     out.methods.push(Method {
         owner: owner.to_owned(),
         owner_path: owner.to_owned(),
@@ -400,6 +410,8 @@ fn push_owned_callable(
         scope: scope.to_owned(),
         start_line: line,
         end_line: end_line(callable),
+        start_byte,
+        end_byte,
         signature: node_text(callable, src).chars().take(240).collect(),
         doc_summary: None,
         is_test: false,
@@ -421,6 +433,7 @@ fn push_owned_method(
     src: &[u8],
     out: &mut Extract,
 ) {
+    let (start_byte, end_byte) = span_bytes(src, member.start_byte(), member.end_byte());
     out.methods.push(Method {
         owner: owner.to_owned(),
         owner_path: owner.to_owned(),
@@ -430,6 +443,8 @@ fn push_owned_method(
         scope: scope.to_owned(),
         start_line: start_line(member),
         end_line: end_line(member),
+        start_byte,
+        end_byte,
         signature: node_text(member, src).chars().take(240).collect(),
         doc_summary: None,
         is_test: false,

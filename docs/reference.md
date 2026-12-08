@@ -864,7 +864,7 @@ Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory
 `phantom-fractal version` prints one line and exits 0:
 
 ```
-{"ok":true,"data":{"name":"phantom-fractal","version":"0.2.0","git_sha":"<40 lowercase hex, or null>","extractor_version":20,"store_schema":6},"error":null,"schema":1}
+{"ok":true,"data":{"name":"phantom-fractal","version":"0.2.0","git_sha":"<40 lowercase hex, or null>","extractor_version":22,"store_schema":6},"error":null,"schema":1}
 ```
 
 `phantom-fractal --json version`, `phantom-fractal version --json`, and `fract version` print the same line. `data` holds these fields, in this order:

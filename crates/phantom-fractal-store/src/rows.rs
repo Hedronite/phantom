@@ -141,8 +141,10 @@ pub(crate) fn insert_symbols(
     let mut method_statement = conn.prepare(
         "INSERT INTO symbols(
             file_id, kind, name, qual_name, stable_key, visibility, start_line, end_line,
-            signature, doc_summary, scope, owner, owner_path, trait_name, is_test, module_id
-         ) VALUES (?1, 'method', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL)",
+            signature, doc_summary, scope, owner, owner_path, trait_name, is_test, module_id,
+            start_byte, end_byte
+         ) VALUES (?1, 'method', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL,
+                   ?15, ?16)",
     )?;
     for (position, method) in extract.methods.iter().enumerate() {
         let ordinal = extract.methods[..position]
@@ -166,6 +168,8 @@ pub(crate) fn insert_symbols(
             &method.owner_path,
             &method.trait_name,
             i64::from(method.is_test),
+            i64::from(method.start_byte),
+            i64::from(method.end_byte),
         ))?;
         index.entries.push((
             Some(method.owner.clone()),
@@ -260,8 +264,8 @@ fn insert_items(
     let mut statement = conn.prepare(
         "INSERT INTO symbols(
             file_id, kind, name, qual_name, stable_key, visibility, start_line, end_line,
-            signature, doc_summary, scope, owner, is_test
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            signature, doc_summary, scope, owner, is_test, start_byte, end_byte
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
     )?;
     for (position, item) in extract.items.iter().enumerate() {
         let owner = extract.item_owners.get(position).and_then(Option::as_deref);
@@ -289,6 +293,8 @@ fn insert_items(
             scope.clone(),
             owner,
             i64::from(item.is_test),
+            i64::from(item.start_byte),
+            i64::from(item.end_byte),
         ))?;
         index.entries.push((
             None,
@@ -381,11 +387,24 @@ type ItemColumns = (
     Option<String>,
     Option<String>,
     Option<i64>,
+    Option<i64>,
+    Option<i64>,
 );
 
 /// Stored item from a read of the detail columns.
 pub(crate) fn item_from_row(row: ItemColumns) -> Result<Item, StoreError> {
-    let (kind, name, visibility, start_line, end_line, signature, doc_summary, is_test) = row;
+    let (
+        kind,
+        name,
+        visibility,
+        start_line,
+        end_line,
+        signature,
+        doc_summary,
+        is_test,
+        start_byte,
+        end_byte,
+    ) = row;
     let start_line = start_line.ok_or(StoreError::UnreadableStamp)?;
     let start_line = u32::try_from(start_line).map_err(|_| StoreError::UnreadableStamp)?;
     let end_line = end_line.ok_or(StoreError::UnreadableStamp)?;
@@ -396,10 +415,19 @@ pub(crate) fn item_from_row(row: ItemColumns) -> Result<Item, StoreError> {
         visibility: visibility_from_text(&visibility)?,
         start_line,
         end_line,
+        start_byte: stored_byte(start_byte),
+        end_byte: stored_byte(end_byte),
         signature: signature.ok_or(StoreError::UnreadableStamp)?,
         doc_summary,
         is_test: is_test.unwrap_or(0) != 0,
     })
+}
+
+/// A stored byte offset, `0` when the row has none.
+pub(crate) fn stored_byte(value: Option<i64>) -> u32 {
+    value
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(0)
 }
 
 /// Stored item kind from text.

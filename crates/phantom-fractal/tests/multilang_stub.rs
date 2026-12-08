@@ -57,6 +57,8 @@ fn store_impact_source_reads_go_lang_value_refs_and_source_skipped() {
                         signature: "func Hook()".to_owned(),
                         doc_summary: None,
                         is_test: false,
+                        start_byte: 0,
+                        end_byte: 0,
                     },
                     Item {
                         kind: ItemKind::Struct,
@@ -67,6 +69,8 @@ fn store_impact_source_reads_go_lang_value_refs_and_source_skipped() {
                         signature: "type T struct".to_owned(),
                         doc_summary: None,
                         is_test: false,
+                        start_byte: 0,
+                        end_byte: 0,
                     },
                 ],
                 item_scopes: vec![String::new(), String::new()],
@@ -83,6 +87,8 @@ fn store_impact_source_reads_go_lang_value_refs_and_source_skipped() {
                     signature: "func (T) Do()".to_owned(),
                     doc_summary: None,
                     is_test: false,
+                    start_byte: 0,
+                    end_byte: 0,
                 }],
                 refs: vec![Reference {
                     kind: RefKind::ValueRef,

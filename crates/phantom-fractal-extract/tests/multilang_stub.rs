@@ -116,6 +116,8 @@ fn toy_item(kind: ItemKind, name: &str, visibility: Visibility, line: u32) -> It
         signature: format!("{} {name}", kind.as_str()),
         doc_summary: None,
         is_test: false,
+        start_byte: 0,
+        end_byte: 0,
     }
 }
 

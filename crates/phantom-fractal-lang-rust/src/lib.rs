@@ -25,7 +25,9 @@ mod std_methods;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use phantom_fractal_lang::{Extract, ExtractError, Item, ItemKind, Language, Visibility};
+use phantom_fractal_lang::{
+    Extract, ExtractError, Item, ItemKind, Language, Visibility, span_bytes,
+};
 
 /// Maximum nested inner `fn` depth indexed under an enclosing function or method.
 pub const MAX_NESTED_FN_DEPTH: usize = 16;
@@ -357,12 +359,15 @@ fn record(found: Found<'_>, src: &[u8], contexts: &HashMap<usize, NodeContext>, 
     match (record, found.name, found.argument) {
         (Record::Item(kind), Some(name), _) => {
             let detail = detail::detail(node, src);
+            let (start_byte, end_byte) = span_bytes(src, node.start_byte(), node.end_byte());
             out.items.push(Item {
                 kind,
                 name: compact(name, src),
                 visibility,
                 start_line,
                 end_line: detail.end_line,
+                start_byte,
+                end_byte,
                 signature: detail.signature,
                 doc_summary: detail.doc_summary,
                 is_test: attrs::is_test(node, src, ctx.in_cfg_test),

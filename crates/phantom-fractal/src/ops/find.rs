@@ -232,6 +232,8 @@ mod tests {
                     signature: "type Decoder struct".to_owned(),
                     doc_summary: None,
                     is_test: false,
+                    start_byte: 0,
+                    end_byte: 0,
                 }],
                 item_scopes: vec![String::new()],
                 item_owners: vec![None],
@@ -247,6 +249,8 @@ mod tests {
                     signature: "func (Decoder) Decode()".to_owned(),
                     doc_summary: None,
                     is_test: false,
+                    start_byte: 0,
+                    end_byte: 0,
                 }],
                 ..Extract::default()
             })

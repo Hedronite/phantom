@@ -929,6 +929,8 @@ pub(super) fn go_item(
         signature: String::new(),
         doc_summary: None,
         is_test: false,
+        start_byte: 0,
+        end_byte: 0,
     }
 }
 
@@ -2070,6 +2072,8 @@ fn symbols_matching_display_rewrites_typescript_dots() {
             signature: String::new(),
             doc_summary: None,
             is_test: false,
+            start_byte: 0,
+            end_byte: 0,
         }],
         item_scopes: vec![String::new()],
         item_owners: vec![Some("Class".to_owned())],

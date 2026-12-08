@@ -13,6 +13,7 @@
 //! [`MapSource`].
 #![forbid(unsafe_code)]
 
+mod cycles;
 mod estimate;
 mod map;
 mod namespace;
@@ -24,6 +25,7 @@ mod walk;
 
 use phantom_fractal_store::{CallHit, ModuleUse, Store, StoreError, SymbolFacts, SymbolMatch};
 
+pub use cycles::{Csr, components, cycles};
 pub use estimate::estimate_tokens;
 pub use map::{
     ALSO_CHANGES_MIN_LIFT, ALSO_CHANGES_PARTNERS, Detail, Map, MapError, MapRequest, MapSource,
