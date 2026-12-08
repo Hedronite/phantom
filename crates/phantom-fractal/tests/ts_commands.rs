@@ -2,6 +2,10 @@
 //!
 //! A TS name uses `.` for qualification: `pkg.Func`, `Type.method`,
 //! `@scope/pkg::Symbol`, `dir/f.ts::Type.method`, and `dir/f.ts:LINE`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

@@ -1,5 +1,9 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! Impact and graph exactness with macro-token callers (W17 P2).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

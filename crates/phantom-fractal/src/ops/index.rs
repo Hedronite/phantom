@@ -342,6 +342,10 @@ fn resolve(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod index_gate_tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use super::*;
     use crate::ops::envelope;
     use phantom_fractal_git::Window;

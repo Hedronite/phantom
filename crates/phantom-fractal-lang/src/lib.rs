@@ -6,6 +6,10 @@
 //! to a callee, or scores confidence. The [`resolve`] types are the contract
 //! between the store and a resolver, with no logic of their own.
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 pub mod resolve;
 

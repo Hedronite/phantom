@@ -1,4 +1,8 @@
 //! Filesystem-backed TypeScript module resolution for the resolver.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -362,6 +366,10 @@ fn candidate_rel_paths(rel: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod module_ctx_tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use phantom_fractal_lang::{
         Module, ResolveInput, Symbol, SymbolKind, Target, TargetKind, UseBinding,
     };

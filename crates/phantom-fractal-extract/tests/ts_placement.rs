@@ -1,5 +1,9 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! SymbolIndex placement for W19 TS callable shapes (`fixtures/ts-placement`).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

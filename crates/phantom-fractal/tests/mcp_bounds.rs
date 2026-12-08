@@ -1,6 +1,10 @@
 //! The bounds on MCP arguments (SPEC-w10 G0b): `maxLength` on every string
 //! argument, checked by the server before any store read, and the
 //! `min_lift` maximum the command line shares.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

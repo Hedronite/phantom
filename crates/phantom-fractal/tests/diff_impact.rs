@@ -5,6 +5,10 @@
 //! checked against values computed here; the walk is `impact`'s, so its
 //! hits are checked against `fract impact` on the same symbol. A diff must
 //! write nothing: not the tree, not `.git`, not the database or its WAL.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

@@ -11,6 +11,10 @@
 //! so no hook, outside config or host-name lookup runs.
 //! Phantom itself never runs `git`.
 #![allow(dead_code)]
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fmt::Write as _;
 use std::fs;

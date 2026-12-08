@@ -1,6 +1,10 @@
 //! `mine` on synthetic repositories (SPEC-w8 G1c): counts, decay, lift,
 //! renames, bulk and merge skips, the window, the top-20 cut, the `None`
 //! cases, determinism, and no write to the tree or `.git`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

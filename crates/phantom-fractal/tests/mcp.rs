@@ -1,6 +1,10 @@
 //! `mcp` driven by a scripted client: the lifecycle, every protocol error,
 //! the tool list, bad arguments, and stdout carrying only JSON-RPC lines
 //! (SPEC-w6 G2a, G2b, G2c).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::io::Write;

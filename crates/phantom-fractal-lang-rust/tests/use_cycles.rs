@@ -6,6 +6,10 @@
 //! minutes. Each shape below resolves exactly as before. The `_in_time`
 //! cases reach counts that took minutes before; a regression shows as the
 //! test runner's time limit.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

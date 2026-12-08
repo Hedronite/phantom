@@ -1,6 +1,10 @@
 //! The `root` and `index_head` meta setters (W9 D4): a set writes only
 //! on change, and the `index_head` of a git-less root stores as the
 //! empty string and reads back as `None`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::Path;

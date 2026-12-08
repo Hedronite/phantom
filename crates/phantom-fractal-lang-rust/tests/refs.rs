@@ -1,5 +1,9 @@
 //! Call references over `fixtures/extract/refs.rs` and inline sources
 //! (SPEC-w3 G0a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Caller, Extract, Language, RefKind, Reference};
 use phantom_fractal_lang_rust::RustLanguage;

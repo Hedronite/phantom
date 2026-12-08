@@ -3,6 +3,10 @@
 //! under the data directory changes, and nothing is repaired. After the
 //! checks, `agents` says whether `nu` and the skill are found (SPEC-w14
 //! G2c), and never changes `ok`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

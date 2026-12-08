@@ -410,6 +410,10 @@ fn diff_failure(err: DiffError) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use phantom_fractal_extract::{FileOnly, Registry, RustDriver};
     use phantom_fractal_git::FileChange;
 

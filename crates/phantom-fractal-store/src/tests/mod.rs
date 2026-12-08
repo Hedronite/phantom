@@ -3,6 +3,10 @@
 //! directory work, `writes` the replace/remove/persist rows, `graph`
 //! the crate-graph API rows, `lock` the W9 writer lock, `meta` the W9
 //! meta setters, and `dump` the canonical dump.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

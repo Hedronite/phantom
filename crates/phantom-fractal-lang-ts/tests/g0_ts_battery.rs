@@ -1,5 +1,9 @@
 #![allow(clippy::too_many_lines, unused_imports, unused_variables)]
 //! Integration battery for [[foundry/phantom/evidence/w18/G0-ts-exact-battery]] rows 1-47.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

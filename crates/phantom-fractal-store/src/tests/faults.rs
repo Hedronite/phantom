@@ -3,6 +3,10 @@
 //! and the call answers a store error the way a real database fault
 //! makes it. The seam is `cfg(test)` only, so no non-test build carries
 //! it and no behaviour moves.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 use super::{TempDb, assert_outside_workspace};
 use crate::{Store, fault};
 use phantom_fractal_lang::{Module, Target, TargetKind};

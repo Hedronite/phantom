@@ -24,6 +24,10 @@
 //!
 //! [`timings_run_once_on_the_fixtures`] runs the same harness once on
 //! `fixtures/` in CI, and asserts no time.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

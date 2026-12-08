@@ -8,6 +8,10 @@
 //! line byte for byte, and `structuredContent` must parse equal to it. A
 //! `repo` that is not an indexed root is the server's own uniform failure
 //! (SPEC-w8 G0b), so those cases are in `mcp_roots.rs`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::io::Write;

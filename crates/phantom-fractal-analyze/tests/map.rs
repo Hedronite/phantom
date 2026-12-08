@@ -4,6 +4,10 @@
 //!
 //! Each golden is `tests/goldens/map/<fixture>-<detail>-<budget>.txt`.
 //! `PHANTOM_BLESS=1` rewrites them from the current output.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::io::ErrorKind;

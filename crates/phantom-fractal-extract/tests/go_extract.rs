@@ -1,6 +1,10 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! Crate-level integration tests for Go extraction, build-excluded metadata,
 //! mixed Rust+Go resolution, and multi-manifest graphs inside `phantom-fractal-extract`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

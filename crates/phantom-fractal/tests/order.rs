@@ -1,4 +1,8 @@
 //! Seam 1 `fract order --diff` probes (SPEC-w19 G2b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

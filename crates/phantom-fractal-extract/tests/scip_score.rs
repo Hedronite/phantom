@@ -5,6 +5,10 @@
 //! `index`, scores the two against each other, and prints one
 //! deterministic, path-free JSON object. Two runs print the same
 //! bytes; the baseline evidence records them.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 #[path = "scip/mod.rs"]
 mod scip;

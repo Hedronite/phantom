@@ -5,6 +5,10 @@
 //! `symbol_roles`'s Definition bit. Unknown fields are skipped by wire
 //! type; malformed input is an error and never a panic; every length
 //! is bounded by the bytes of the input.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 /// One source range, half-open `[start, end)`, 0-based. The deprecated
 /// field and the typed encoders carry three or four 0-based values:

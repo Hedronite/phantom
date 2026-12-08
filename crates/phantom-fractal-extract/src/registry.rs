@@ -795,6 +795,10 @@ pub(crate) fn has_ext(path: &str, exts: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use super::*;
     use phantom_fractal_lang::RefKind;
     use phantom_fractal_lang::resolve::{CallRef, Module, Symbol, SymbolKind, Target, TargetKind};

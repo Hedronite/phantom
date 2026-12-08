@@ -2,6 +2,10 @@
 //! The rank does not depend on the row ids a build gave the graph
 //! (SPEC-w9 G1): `fract watch` re-indexes files into new ids, and its
 //! database must equal a fresh index's, rank scores to the last bit.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeMap;
 

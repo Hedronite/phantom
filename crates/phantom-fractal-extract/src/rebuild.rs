@@ -535,6 +535,10 @@ fn kept_manifests(manifests: &[ManifestRead]) -> Vec<Manifest> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use super::*;
     use phantom_fractal_lang::resolve::{Module, Target, TargetKind};
 

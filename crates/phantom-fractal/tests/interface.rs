@@ -4,6 +4,10 @@
 //!
 //! `fixtures/impact` and a small crate written here are copied to temp
 //! directories and indexed into a temp data directory.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

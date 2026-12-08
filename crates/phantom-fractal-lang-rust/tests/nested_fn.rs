@@ -1,4 +1,8 @@
 //! Nested inner `fn` extraction and scoped call resolution (SPEC-w16 G2).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{
     CallRef, Extract, Id, Language, Module, Reason, ResolveInput, Symbol, SymbolKind, Target,

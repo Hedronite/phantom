@@ -5,6 +5,10 @@
 //! Nushell comes from `PHANTOM_NU`, else `nu` on `PATH`. It is never
 //! downloaded: without it each test prints why and passes (D5). A
 //! `PHANTOM_NU` that names no file is an error, not a skip.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

@@ -1,4 +1,8 @@
 //! Extra resolver wiring tests for mutation coverage (W18 PF1).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{
     CallRef, Module, Reason, RefKind, ResolveInput, Resolver, Symbol, SymbolKind, Target,

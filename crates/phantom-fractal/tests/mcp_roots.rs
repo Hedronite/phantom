@@ -5,6 +5,10 @@
 //! with no index, an indexed tree `outside` that is not a root, a plain
 //! directory and a file. Every way of naming something that is not an
 //! indexed root must give the same reply, byte for byte, with no path.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::io::Write;

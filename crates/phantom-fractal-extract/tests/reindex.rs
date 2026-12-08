@@ -12,6 +12,10 @@
 //!   the mark after that module stopped being one (`impact` without
 //!   `engine/src/lib.rs`, whose `#[cfg(test)] mod tests;` made
 //!   `engine/src/tests.rs` a test module).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 mod fixture;

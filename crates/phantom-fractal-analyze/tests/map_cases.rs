@@ -15,6 +15,10 @@
 //! HEAD and random partner sets with lifts around the `also-changes:`
 //! cut, drawn from a second generator so every case without a scan is
 //! the W7 case unchanged.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_analyze::{
     Detail, EdgeKind, Map, MapError, MapRequest, MapSource, RankEdge, RankNode, RankSource,

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 use phantom_fractal_lang::{Link, LinkKind, LinkReason, Node, ResolveInput, UseBinding};
 
 use super::context::TsIndex;

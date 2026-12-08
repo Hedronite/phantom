@@ -103,6 +103,10 @@ impl Reading {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use std::io::{BufReader, Cursor, Read};
 
     use super::*;

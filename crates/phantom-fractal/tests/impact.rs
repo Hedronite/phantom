@@ -1,5 +1,9 @@
 //! `impact` against a temp copy of `fixtures/impact`, whose targets its
 //! `EXPECTED.md` lists, with the data directory in a second temp directory.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeSet;
 use std::fs;

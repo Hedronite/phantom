@@ -1,6 +1,10 @@
 //! The W14 find reads: `symbols_named` over items and methods, the
 //! module method spelling as a fallback, `did_you_mean`, and the
 //! shared-name regression.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 use super::graph::{language, put};
 use super::{TempDb, assert_outside_workspace};
 use crate::{Package, Store};

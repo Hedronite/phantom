@@ -1,5 +1,9 @@
 //! Receiver hints from return types and same-file fields (SPEC-w12 G2a,
 //! D6 (a)–(c)), as extracted.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Language, RefKind};
 use phantom_fractal_lang_rust::RustLanguage;

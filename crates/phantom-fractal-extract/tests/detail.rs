@@ -1,6 +1,10 @@
 #![allow(unused_variables, dead_code, unused_imports)]
 //! `fixtures/detail` against its `EXPECTED.md`: the end line, signature,
 //! and doc summary of every item and method (SPEC-w6 G0a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::path::Path;
 

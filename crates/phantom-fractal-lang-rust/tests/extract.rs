@@ -1,4 +1,8 @@
 //! Extraction over the pack fixtures in `fixtures/extract/` (SPEC-extract G2).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Extract, Import, Item, ItemKind, Language, Visibility};
 use phantom_fractal_lang_rust::RustLanguage;

@@ -2,6 +2,10 @@
 //! The workspace fingerprint decides a rebuild (SPEC-w5 G0b). Each case
 //! runs a first pass over a scratch workspace, makes one edit, and runs a
 //! second pass.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 mod fixture;

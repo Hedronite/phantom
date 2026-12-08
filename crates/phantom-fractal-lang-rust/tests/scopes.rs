@@ -1,5 +1,9 @@
 //! Scopes, methods, and module declarations over
 //! `fixtures/extract/scopes.rs` (SPEC-w3 G0b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Extract, Language, Method, ModDecl, Visibility};
 use phantom_fractal_lang_rust::RustLanguage;

@@ -4,6 +4,10 @@
 //!
 //! Each reply is checked against `phantom_fractal_analyze::path` run on the
 //! same store, and each tool result against the command line's line.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

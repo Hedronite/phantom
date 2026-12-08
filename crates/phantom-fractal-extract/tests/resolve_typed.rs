@@ -8,6 +8,10 @@
 //! hints and signatures filled from the extractor, as G2b fills them, and
 //! the index pass is checked on every other line. The full end-to-end test
 //! is G2b's acceptance.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 mod fixture;

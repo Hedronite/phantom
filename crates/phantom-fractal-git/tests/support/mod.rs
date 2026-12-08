@@ -8,6 +8,10 @@
 //! an explicit author and committer identity, and `core.hooksPath=/dev/null`,
 //! so no hook or outside config runs (W13 R9).
 #![allow(dead_code)]
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

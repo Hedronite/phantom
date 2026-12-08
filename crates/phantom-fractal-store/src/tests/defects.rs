@@ -2,6 +2,10 @@
 //! rather than framing, and references whose target row left. The
 //! canonical dump must escape the first and name the second, and it
 //! must do both deterministically.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 use super::{TempDb, assert_outside_workspace};
 use crate::Store;
 use phantom_fractal_lang_rust::RustLanguage;

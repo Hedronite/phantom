@@ -1,5 +1,9 @@
 //! The W1/W2 store rows that W3 must not regress, updated where the
 //! schema stamp moved to 3.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::time::SystemTime;

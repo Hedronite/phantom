@@ -1,5 +1,9 @@
 //! `commit_time` reads the committer time of a stored commit, and nothing
 //! else: no repo, an unborn HEAD, or an unknown id is `None`.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};

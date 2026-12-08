@@ -1,6 +1,10 @@
 //! Query-time raw co-change counts (W14 G3a, A7): tracked paths from the
 //! in-process history walk, no decay, no lift floor, the bulk skip kept
 //! and reported, sorted by count then path, deterministic, and no write.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 mod support;
 
 use phantom_fractal_git::{CountScan, GitError, Window, cochange_counts};

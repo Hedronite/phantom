@@ -9,6 +9,10 @@
 //! defaults are checked by the usage tests. Git histories are built by
 //! the `git` CLI in `support`, in temp dirs, with fixed times and
 //! identity, no system or global config, a temp `HOME` and no hooks.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

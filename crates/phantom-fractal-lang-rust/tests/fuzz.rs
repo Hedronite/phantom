@@ -24,6 +24,10 @@
 //! path-free summary. `PHANTOM_FUZZ_CORPUS` is a path list; the corpus is
 //! read and never written. A mutation case replays over the same corpus,
 //! whose file count and digest the summary prints.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod splitmix;
 

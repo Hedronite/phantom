@@ -5,6 +5,10 @@
 //! A lookup in any of those rows answers from the first, so the file's
 //! items resolve from every claiming root by the existing tiers and
 //! reasons.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

@@ -4,6 +4,10 @@
 //! Every tree is a fixture copy indexed into one shared data directory.
 //! `remove` must delete exactly `<data>/repos/KEY/` and nothing else, and
 //! no reply may hold a path.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

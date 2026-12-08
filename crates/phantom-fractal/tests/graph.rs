@@ -1,6 +1,10 @@
 //! `fract graph`: the shared snapshot, its exact edges, dispatch tiers,
 //! aggregation, focus, truncation, staleness, determinism, and the shared
 //! type's own deserializer.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};

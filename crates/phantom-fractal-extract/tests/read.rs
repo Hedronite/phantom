@@ -1,5 +1,9 @@
 #![allow(unused_variables, dead_code)]
 //! The bounded, no-follow read (SPEC-w1 G0, SPEC-w2 G0a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod common;
 

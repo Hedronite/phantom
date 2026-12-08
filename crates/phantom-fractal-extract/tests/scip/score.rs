@@ -11,6 +11,10 @@
 //! its pair is in the truth set. The report is one JSON object built
 //! from sorted keys and fixed-width numbers, so two runs of the same
 //! tree print the same bytes.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

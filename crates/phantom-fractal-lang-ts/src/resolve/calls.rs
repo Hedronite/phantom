@@ -601,6 +601,10 @@ fn ambiguous_method(input: &ResolveInput, module: Id, name: &str, call_ref: &Cal
 }
 #[cfg(test)]
 mod call_tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use super::*;
     use phantom_fractal_lang::{
         CallRef, Id, Module, RefKind, Symbol, SymbolKind, Target, TargetKind,

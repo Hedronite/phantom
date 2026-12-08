@@ -1,4 +1,8 @@
 //! Rank store and map-row tests (SPEC-w7 G1a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Edge, Reason, RefKind, SymbolKind};
 use phantom_fractal_lang_rust::RustLanguage;

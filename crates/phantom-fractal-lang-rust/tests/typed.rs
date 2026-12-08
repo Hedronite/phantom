@@ -1,4 +1,8 @@
 //! The `typed-method` tier over hand-built inputs (SPEC-w10 G2a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

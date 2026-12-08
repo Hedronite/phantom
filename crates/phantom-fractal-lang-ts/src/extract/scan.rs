@@ -1233,6 +1233,10 @@ fn last_segment(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use super::*;
     use crate::extract::TsLanguage;
     use phantom_fractal_lang::Language;

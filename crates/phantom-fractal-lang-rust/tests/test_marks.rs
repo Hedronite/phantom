@@ -1,5 +1,9 @@
 //! `is_test` on items and methods, and `cfg_test` on `mod` declarations
 //! (SPEC-w5 G1a).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{Extract, Language};
 use phantom_fractal_lang_rust::RustLanguage;

@@ -452,6 +452,10 @@ fn join_scope(parent: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "intentional invariant panics whose expect messages document the reason"
+    )]
     use crate::extract::TsLanguage;
     use phantom_fractal_lang::{ItemKind, Language};
 

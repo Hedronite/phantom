@@ -10,6 +10,10 @@
 //! `max_depth`, it names the farthest node `from` reaches instead.
 //!
 //! It reads through [`PathSource`] and never writes.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 

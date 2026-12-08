@@ -1,4 +1,8 @@
 //! Completeness reasons and the risk level (SPEC-w5 G2c).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::collections::BTreeSet;
 

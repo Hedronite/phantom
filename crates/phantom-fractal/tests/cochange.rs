@@ -7,6 +7,10 @@
 //! `cochange_of`. `index` must run no `git`, write nothing in the tree or
 //! `.git`, and mine only when HEAD or the window moved; every read must
 //! leave the database and its WAL as they were.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 mod support;
 

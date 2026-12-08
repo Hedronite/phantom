@@ -1,4 +1,8 @@
 //! Replace and remove rows (G1a) and the persist rows (G1b).
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::Language;
 use phantom_fractal_lang_rust::RustLanguage;

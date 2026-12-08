@@ -1,5 +1,9 @@
 //! W16 G1a store tests: `<crate>::` alias resolution, exact `path:line`
 //! lookup with `IndexState::Stale` refusal, and `atomic_batch` rollback.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use phantom_fractal_lang::{
     Edge, Link, LinkKind, LinkReason, Module, Node, Reason, Target, TargetKind,

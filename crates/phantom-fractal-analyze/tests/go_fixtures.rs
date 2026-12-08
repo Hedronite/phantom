@@ -1,6 +1,10 @@
 #![allow(unused_variables)]
 //! Verifies `fixtures/go-basic`, `fixtures/go-embed-iface`, and `fixtures/go-testpkg`
 //! against their `EXPECTED.md` ground truth at default options.
+#![expect(
+    clippy::expect_used,
+    reason = "intentional invariant panics whose expect messages document the reason"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
