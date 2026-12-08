@@ -86,11 +86,37 @@ pub(crate) fn read_source(root: &Path, rel_path: &str) -> Result<Source, Failure
 
 /// The bytes of a UTF-8 file, and the line ending it uses.
 fn read_text(path: &Path, rel_path: &str) -> Result<(Vec<u8>, LineEnding), Failure> {
-    let bytes = fs::read(path).map_err(|_| no_file(rel_path))?;
+    let bytes = read_nofollow(path).map_err(|_| no_file(rel_path))?;
     let ending = std::str::from_utf8(&bytes)
         .map(LineEnding::of)
         .map_err(|_| refuse_path(rel_path, "is not UTF-8"))?;
     Ok((bytes, ending))
+}
+
+/// The bytes of a regular file, opened with `O_NOFOLLOW` where the
+/// platform has it, so the handle is the file that was checked and not
+/// whatever a link may have swapped in.
+pub(crate) fn read_nofollow(path: &Path) -> io::Result<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nofollow_flag());
+    }
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut file, &mut bytes)?;
+    Ok(bytes)
 }
 
 /// Refuses a path an edit may not touch: a `.git` entry or a secret.
@@ -127,11 +153,20 @@ fn no_file(rel_path: &str) -> Failure {
 /// A link is checked where the index names it, so a link inside the root
 /// cannot pass by canonicalizing to a file that is real.
 fn refuse_link(root: &Path, rel_path: &str) -> Result<(), Failure> {
-    let named = root.join(rel_path);
-    match fs::symlink_metadata(&named) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(refuse_path(rel_path, "is a symlink")),
-        _ => Ok(()),
+    let mut walked = root.to_path_buf();
+    for part in rel_path.split('/') {
+        if part.is_empty() {
+            continue;
+        }
+        walked.push(part);
+        match fs::symlink_metadata(&walked) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(refuse_path(rel_path, "is a symlink"));
+            }
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 /// `rel_path` under `root`, canonicalized, refused when it escapes.
@@ -365,12 +400,13 @@ const fn nofollow_flag() -> i32 {
     {
         0x0100
     }
-    #[cfg(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         0o400000
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        0o100000
     }
 }
 
@@ -503,7 +539,9 @@ mod flags {
     fn the_nofollow_flag_is_the_headers_number() {
         #[cfg(target_os = "macos")]
         assert_eq!(nofollow_flag(), 0x0100);
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         assert_eq!(nofollow_flag(), 0o400000);
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        assert_eq!(nofollow_flag(), 0o100000);
     }
 }

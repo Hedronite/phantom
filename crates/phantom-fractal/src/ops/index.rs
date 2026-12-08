@@ -160,8 +160,20 @@ pub(crate) fn index(request: &IndexRequest) -> Result<Reply<IndexSummary>, Failu
     // so it is closed before the lock is released.
     let _lock = WriterLock::acquire(&database)?;
     let mut store = Store::open(&database)?;
-    let pass = pass(&root, &mut store, request.window)?;
-    let meta = fresh::meta(&root, &store)?;
+    index_locked(&root, &mut store, request.window)
+}
+
+/// One index pass over the canonical `root` into `store`, whose writer
+/// lock the caller already holds. It is the body of [`index`] without the
+/// acquire, so a caller that must hold the lock across more than one step
+/// (an edit and its reindex) keeps it.
+pub(crate) fn index_locked(
+    root: &Path,
+    store: &mut Store,
+    window: Window,
+) -> Result<Reply<IndexSummary>, Failure> {
+    let pass = pass(root, store, window)?;
+    let meta = fresh::meta(root, store)?;
     let summary = IndexSummary {
         cochange: pass.cochange,
         ..IndexSummary::new(&pass.report, &pass.graph)

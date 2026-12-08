@@ -183,8 +183,9 @@ fn restore(checkpoint: &Path, manifest: &Manifest, plans: &[Planned], failure: F
         };
         let source = &planned.source;
         // The file holds the new bytes if its write landed, so compare what
-        // is on disk now, not what it held before.
-        let current = std::fs::read(&source.path).unwrap_or_default();
+        // is on disk now, not what it held before. The read refuses a link,
+        // like every other read on this path.
+        let current = write::read_nofollow(&source.path).unwrap_or_default();
         let Ok((dev, ino)) = write::identity(&source.path) else {
             continue;
         };

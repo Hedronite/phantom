@@ -129,8 +129,9 @@ fn shares_span(store: &Store, resolved: &Resolved, id: i64) -> Result<bool, Fail
     let Some(other) = store.symbol_detail(id)? else {
         return Ok(false);
     };
-    Ok(other.start_byte == Some(resolved.start as i64)
-        && other.end_byte == Some(resolved.end as i64))
+    let start = i64::try_from(resolved.start).ok();
+    let end = i64::try_from(resolved.end).ok();
+    Ok(other.start_byte == start && other.end_byte == end)
 }
 
 /// The `ambiguous_span` refusal two symbols sharing a span answer.
@@ -160,8 +161,14 @@ pub(crate) fn body_of(inline: Option<&str>, file: Option<&Path>) -> Result<Strin
 
 /// Plans one file: reads it, checks its digest, applies its changes, and
 /// answers the bytes it will hold.
-pub(crate) fn plan_file(root: &Path, path: &str, changes: &[Change]) -> Result<Planned, Failure> {
+pub(crate) fn plan_file(
+    root: &Path,
+    store: &Store,
+    path: &str,
+    changes: &[Change],
+) -> Result<Planned, Failure> {
     let source = write::read_source(root, path)?;
+    verify_stored(store, path, &source)?;
     let mut ordered: Vec<&Change> = changes.iter().collect();
     ordered.sort_by_key(|change| change.start);
     refuse_overlap(path, &ordered)?;
@@ -172,6 +179,21 @@ pub(crate) fn plan_file(root: &Path, path: &str, changes: &[Change]) -> Result<P
         after,
         changes: ordered.into_iter().cloned().collect(),
     })
+}
+
+/// Refuses a file whose bytes are not the bytes the index stored. A
+/// freshness probe compares time and size, which a same-size rewrite at
+/// the same timestamp (or a post-index hardlink) does not move, so the
+/// digest is compared here as well.
+fn verify_stored(store: &Store, path: &str, source: &Source) -> Result<(), Failure> {
+    let stored = store.stored_blake3(path)?;
+    if stored.as_deref() == Some(blake3::hash(&source.bytes).as_bytes().as_slice()) {
+        return Ok(());
+    }
+    Err(Failure::new(
+        ErrorKind::Usage,
+        format!("{path} changed since the index; reindex first"),
+    ))
 }
 
 /// Refuses two changes whose spans overlap, which cannot both apply.

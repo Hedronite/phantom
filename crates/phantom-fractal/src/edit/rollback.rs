@@ -38,6 +38,15 @@ pub(crate) struct RollbackOutcome {
     pub(crate) forced: bool,
 }
 
+/// Whether a run is finishing an interrupted rollback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resume {
+    /// A crashed run left at least one file restored.
+    Yes,
+    /// Every file must still be the one the edit wrote.
+    No,
+}
+
 /// What the caller allows a rollback to overlook.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Permissions {
@@ -49,6 +58,16 @@ impl Permissions {
     /// True when `--force` was given.
     fn forced(self) -> bool {
         self.force
+    }
+
+    /// Whether this run is finishing a rollback a crash left unfinished,
+    /// the one case where a file may already be back.
+    fn resume(self, manifest: &Manifest) -> Resume {
+        if self.force && manifest.status == Status::RollingBack {
+            Resume::Yes
+        } else {
+            Resume::No
+        }
     }
 }
 
@@ -143,26 +162,67 @@ fn check_noop(manifest: &Manifest, allowed: Permissions) -> Result<(), Failure> 
 /// Refuses a target that is gone, is a symlink, or is another file now,
 /// whatever `--force` says; and a target whose bytes drifted unless forced.
 fn check_targets(root: &Path, manifest: &Manifest, allowed: Permissions) -> Result<(), Failure> {
+    let resume = allowed.resume(manifest);
     for record in &manifest.files {
-        let source = write::read_source(root, &record.rel_path).map_err(|_| {
-            Failure::new(
-                ErrorKind::NotFound,
-                format!("{} is missing; refusing a partial restore", record.rel_path),
-            )
-        })?;
-        if (source.dev, source.ino) != (record.dev, record.ino) {
-            return Err(Failure::new(
-                ErrorKind::Usage,
-                format!("{} is not the file the edit wrote", record.rel_path),
-            ));
-        }
-        let drifted = write::hex(&source.bytes) != record.blake3_after;
-        if drifted && !allowed.forced() {
-            return Err(Failure::new(
-                ErrorKind::Usage,
-                format!("{} changed since the edit; use --force", record.rel_path),
-            ));
-        }
+        check_one(root, record, allowed, resume)?;
+    }
+    Ok(())
+}
+
+/// One target: present, regular, not a link, the file the edit wrote
+/// (unless this run is resuming), and holding the bytes the edit left
+/// (unless it was forced).
+fn check_one(
+    root: &Path,
+    record: &checkpoint::FileRecord,
+    allowed: Permissions,
+    resume: Resume,
+) -> Result<(), Failure> {
+    let source = present(root, record)?;
+    let digits = write::hex(&source.bytes);
+    // A resumed run finds a file its crashed predecessor already put back,
+    // with the inode its rename produced, so the identity check is the one
+    // step a resume skips; the bytes are checked the same way either way.
+    same_target(&source, record, resume)?;
+    unchanged(&digits, record, allowed)
+}
+
+/// The file the record names, or a refusal that says it is missing.
+fn present(root: &Path, record: &checkpoint::FileRecord) -> Result<write::Source, Failure> {
+    write::read_source(root, &record.rel_path).map_err(|_| {
+        Failure::new(
+            ErrorKind::NotFound,
+            format!("{} is missing; refusing a partial restore", record.rel_path),
+        )
+    })
+}
+
+/// Refuses a target that is another file, unless the run is resuming.
+fn same_target(
+    source: &write::Source,
+    record: &checkpoint::FileRecord,
+    resume: Resume,
+) -> Result<(), Failure> {
+    if resume == Resume::No && (source.dev, source.ino) != (record.dev, record.ino) {
+        return Err(Failure::new(
+            ErrorKind::Usage,
+            format!("{} is not the file the edit wrote", record.rel_path),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a target whose bytes drifted, unless it was forced.
+fn unchanged(
+    digits: &str,
+    record: &checkpoint::FileRecord,
+    allowed: Permissions,
+) -> Result<(), Failure> {
+    if digits != record.blake3_after && !allowed.forced() {
+        return Err(Failure::new(
+            ErrorKind::Usage,
+            format!("{} changed since the edit; use --force", record.rel_path),
+        ));
     }
     Ok(())
 }
@@ -175,15 +235,33 @@ fn restore_all(
 ) -> Result<Vec<String>, Failure> {
     let mut restored = Vec::with_capacity(manifest.files.len());
     for (index, record) in manifest.files.iter().enumerate() {
-        let bytes = checkpoint::read_blob(checkpoint, index).ok_or_else(|| {
-            Failure::new(
-                ErrorKind::Usage,
-                format!("the backup of {} is gone", record.rel_path),
-            )
-        })?;
-        let source = write::read_source(root, &record.rel_path)?;
-        write::write_atomic(&source.path, &bytes, record.mode, record.dev, record.ino)?;
-        restored.push(record.rel_path.clone());
+        if let Some(path) = restore_one(root, checkpoint, index, record)? {
+            restored.push(path);
+        }
     }
     Ok(restored)
+}
+
+/// Puts one file back, or answers nothing when it is already back.
+fn restore_one(
+    root: &Path,
+    checkpoint: &Path,
+    index: usize,
+    record: &checkpoint::FileRecord,
+) -> Result<Option<String>, Failure> {
+    let bytes = checkpoint::read_blob(checkpoint, index).ok_or_else(|| {
+        Failure::new(
+            ErrorKind::Usage,
+            format!("the backup of {} is gone", record.rel_path),
+        )
+    })?;
+    let source = write::read_source(root, &record.rel_path)?;
+    if write::hex(&source.bytes) == record.blake3_before {
+        // Already back, so restoring it again would only churn an inode.
+        return Ok(None);
+    }
+    // The identity is the one just verified, which on a resumed rollback is
+    // the file this run found rather than the edit's.
+    write::write_atomic(&source.path, &bytes, record.mode, source.dev, source.ino)?;
+    Ok(Some(record.rel_path.clone()))
 }

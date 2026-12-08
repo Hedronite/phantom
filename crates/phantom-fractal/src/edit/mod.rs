@@ -25,7 +25,7 @@ use phantom_fractal_proto::ErrorKind;
 use phantom_fractal_store::{Store, WriterLock};
 use serde::{Deserialize, Serialize};
 
-use crate::ops::{self, Failure, IndexRequest, Reply};
+use crate::ops::{self, Failure, Reply};
 
 pub(crate) use apply::EditOutcome;
 pub(crate) use rollback::{Permissions, RollbackOutcome};
@@ -104,6 +104,8 @@ pub(crate) enum CheckpointAction {
         id: String,
         /// Overlook drift.
         force: bool,
+        /// Reindex the tree after the restore.
+        reindex: bool,
     },
     /// Drop checkpoints beyond the limits.
     Prune {
@@ -192,11 +194,13 @@ pub(crate) fn dispatch_edit(request: &EditRequest) -> Result<Reply<EditOutcome>,
 fn locked_edit(root: &Path, dir: &Path, request: &EditRequest) -> Result<EditOutcome, Failure> {
     let database = apply::database_of(root);
     let lock = WriterLock::acquire(&database)?;
-    let store = Store::open(&database)?;
+    let mut store = Store::open(&database)?;
     let outcome = run_edit(root, &store, dir, request)?;
+    // The reindex runs under the same lock and store, so the critical
+    // section has no gap another writer could use.
+    after_edit(root, request, &mut store)?;
     drop(store);
     drop(lock);
-    after_edit(root, request)?;
     Ok(outcome)
 }
 
@@ -217,9 +221,9 @@ fn run_edit(
 }
 
 /// Reindexes when the request asked for it, which takes the lock itself.
-fn after_edit(root: &Path, request: &EditRequest) -> Result<(), Failure> {
+fn after_edit(root: &Path, request: &EditRequest, store: &mut Store) -> Result<(), Failure> {
     if request.reindex && !request.dry_run {
-        return reindex(root);
+        ops::index_locked(root, store, Window::default())?;
     }
     Ok(())
 }
@@ -244,9 +248,14 @@ fn answered(root: &Path, action: &CheckpointAction) -> Result<CheckpointReply, F
     match action {
         CheckpointAction::List => Ok(listing(root)),
         CheckpointAction::Show { id } => show(root, id),
-        CheckpointAction::Rollback { id, force } => {
-            rolling_back(root, id, Permissions { force: *force })
-        }
+        CheckpointAction::Rollback { id, force, reindex } => rolling_back(
+            root,
+            id,
+            Undo {
+                force: *force,
+                reindex: *reindex,
+            },
+        ),
         CheckpointAction::Prune {
             max_count,
             max_age_days,
@@ -285,15 +294,6 @@ fn require_fresh(root: &Path, store: &Store) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Reindexes one tree after an edit, taking the lock itself.
-fn reindex(root: &Path) -> Result<(), Failure> {
-    ops::index(&IndexRequest {
-        path: root.to_path_buf(),
-        window: Window::default(),
-    })?;
-    Ok(())
-}
-
 /// The per-file plan for a request.
 fn planned(
     root: &Path,
@@ -301,7 +301,7 @@ fn planned(
     request: &EditRequest,
 ) -> Result<Vec<plan::Planned>, Failure> {
     let changes = changes_for(root, store, request)?;
-    group(root, &changes)
+    group(root, store, &changes)
 }
 
 /// The changes a request asks for, in the order it listed them.
@@ -384,8 +384,8 @@ fn batch_changes(
     let mut changes = Vec::with_capacity(entries.len());
     for entry in entries {
         let operation = parse_op(&entry.op)?;
-        let body = entry.body.unwrap_or_default();
-        changes.push(one_change(root, store, operation, &entry.symbol, &body)?);
+        let body = entry_body(operation, entry)?;
+        changes.push(one_change(root, store, operation, &body.0, &body.1)?);
     }
     Ok(changes)
 }
@@ -406,6 +406,22 @@ pub(crate) fn batch_entries(request: &EditRequest) -> Result<Vec<BatchEntry>, Fa
     Ok(parsed.edits)
 }
 
+/// An entry's body. `replace` and `insert-after` must name one; a missing
+/// body is a refusal, never an edit that blanks the span.
+fn entry_body(operation: Operation, entry: BatchEntry) -> Result<(String, String), Failure> {
+    let symbol = entry.symbol;
+    if operation == Operation::Delete {
+        return Ok((symbol, String::new()));
+    }
+    match entry.body {
+        Some(body) => Ok((symbol, body)),
+        None => Err(Failure::new(
+            ErrorKind::Usage,
+            format!("{symbol} needs a body for {}", operation.as_str()),
+        )),
+    }
+}
+
 /// One `op` a spec entry may name.
 fn parse_op(text: &str) -> Result<Operation, Failure> {
     match text {
@@ -420,7 +436,11 @@ fn parse_op(text: &str) -> Result<Operation, Failure> {
 }
 
 /// Groups changes by file and plans each file once.
-fn group(root: &Path, changes: &[plan::Change]) -> Result<Vec<plan::Planned>, Failure> {
+fn group(
+    root: &Path,
+    store: &Store,
+    changes: &[plan::Change],
+) -> Result<Vec<plan::Planned>, Failure> {
     let mut paths: Vec<String> = Vec::new();
     for change in changes {
         if !paths.iter().any(|path| path == &change.path) {
@@ -439,7 +459,7 @@ fn group(root: &Path, changes: &[plan::Change]) -> Result<Vec<plan::Planned>, Fa
                 insert: change.insert.clone(),
             })
             .collect();
-        plans.push(plan::plan_file(root, &path, &file_changes)?);
+        plans.push(plan::plan_file(root, store, &path, &file_changes)?);
     }
     Ok(plans)
 }
@@ -477,11 +497,15 @@ fn show(root: &Path, id: &str) -> Result<CheckpointReply, Failure> {
 }
 
 /// The `checkpoint rollback` reply.
-fn rolling_back(root: &Path, id: &str, allowed: Permissions) -> Result<CheckpointReply, Failure> {
+fn rolling_back(root: &Path, id: &str, undo: Undo) -> Result<CheckpointReply, Failure> {
+    let allowed = Permissions { force: undo.force };
     let database = apply::database_of(root);
     let lock = WriterLock::acquire(&database)?;
-    let store = Store::open(&database)?;
+    let mut store = Store::open(&database)?;
     let outcome = rollback::rollback(root, &store, id, allowed)?;
+    if undo.reindex {
+        ops::index_locked(root, &mut store, Window::default())?;
+    }
     drop(store);
     drop(lock);
     Ok(CheckpointReply {
@@ -514,6 +538,15 @@ fn pruning(
         kept: Some(pruned.kept),
         rollback: None,
     })
+}
+
+/// What a rollback may overlook, and whether it reindexes after.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Undo {
+    /// Overlook a moved index, drifted bytes, or a no-op checkpoint.
+    pub(crate) force: bool,
+    /// Reindex the tree once the restore is done.
+    pub(crate) reindex: bool,
 }
 
 /// How much of a manifest a reply carries.
@@ -617,9 +650,10 @@ mod tests {
         indexed(root)
     }
     /// Both files planned, each replacing its whole content.
-    fn two_plans(root: &Path) -> Vec<plan::Planned> {
+    fn two_plans(root: &Path, store: &phantom_fractal_store::Store) -> Vec<plan::Planned> {
         let one = plan::plan_file(
             root,
+            store,
             "src/one.rs",
             &[whole_file(
                 "src/one.rs",
@@ -631,6 +665,7 @@ mod tests {
         .expect("plan one");
         let two = plan::plan_file(
             root,
+            store,
             "src/two.rs",
             &[whole_file(
                 "src/two.rs",
@@ -650,7 +685,7 @@ mod tests {
         let root = scratch.path();
         let store = two_files(root);
         let dir = scratch.path().join("checkpoints");
-        let plans = two_plans(root);
+        let plans = two_plans(root, &store);
         write::arm_fault(2);
         let failed = apply::apply(
             root,
@@ -731,6 +766,7 @@ mod tests {
         let plans = vec![
             plan::plan_file(
                 root,
+                &store,
                 "src/one.rs",
                 &[whole_file(
                     "src/one.rs",

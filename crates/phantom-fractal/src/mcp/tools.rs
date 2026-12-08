@@ -624,6 +624,7 @@ fn rollback_tool() -> Value {
                     "default": false,
                     "description": "Overlook a moved index, drifted bytes, or a no-op checkpoint.",
                 },
+                "reindex": writing_property("reindex"),
                 "repo": writing_property("repo"),
             }),
             &["id"],
@@ -885,13 +886,14 @@ fn rollback_request(
     arguments: &Map<String, Value>,
     roots: &Roots,
 ) -> Result<edit::CheckpointRequest, Failure> {
-    let args = Args::new(arguments, &["id", "force", "repo"])?;
+    let args = Args::new(arguments, &["id", "force", "reindex", "repo"])?;
     let id = args.read(args.required_string("id"));
     let force = args.read(args.boolean("force")).unwrap_or(false);
+    let reindex = args.read(args.boolean("reindex")).unwrap_or(false);
     let repo = args.read(args.string("repo"));
     args.checked()?;
     Ok(edit::CheckpointRequest {
-        action: edit::CheckpointAction::Rollback { id, force },
+        action: edit::CheckpointAction::Rollback { id, force, reindex },
         repo: roots.indexed(repo.as_deref())?,
     })
 }

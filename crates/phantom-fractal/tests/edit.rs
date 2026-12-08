@@ -1167,3 +1167,150 @@ fn a_checkpoint_takes_the_index_key_as_its_repo() -> Probe {
     )?;
     Ok(())
 }
+
+/// A same-size rewrite at the same timestamp is still a change: the stored
+/// digest, not the probe, decides.
+#[test]
+fn a_same_size_tamper_is_refused() -> Probe {
+    let tree = rust_tree("tamper")?;
+    tree.index()?;
+    let path = tree.path_of("src/lib.rs");
+    let before = fs::read(&path)?;
+    let stamp = fs::metadata(&path)?.modified()?;
+    let mut tampered = before.clone();
+    if let Some(byte) = tampered.iter_mut().find(|byte| **byte == b'2') {
+        *byte = b'3';
+    }
+    fs::write(&path, &tampered)?;
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(stamp)?;
+    ensure(
+        || {
+            fs::metadata(&path)
+                .is_ok_and(|meta| meta.len() == u64::try_from(before.len()).unwrap_or(0))
+        },
+        || "the tamper keeps the size".to_owned(),
+    )?;
+    let error = tree.failed(&["edit", "replace", "item_here", "--body", "x"])?;
+    ensure(
+        || {
+            text(&error, "message")
+                .is_ok_and(|m| m.contains("stale") || m.contains("since the index"))
+        },
+        || format!("{error}"),
+    )?;
+    Ok(())
+}
+
+/// An ancestor directory swapped for a symlink inside the root is refused,
+/// not walked through.
+#[test]
+fn a_symlinked_ancestor_is_refused() -> Probe {
+    let tree = Tree::new("ancestor")?
+        .rust()?
+        .file("src/lib.rs", "pub mod inner;\n")?
+        .file("src/inner.rs", "pub fn deep() -> u8 {\n    2\n}\n")?;
+    tree.index()?;
+    let real = tree.root.join("real");
+    fs::create_dir_all(&real)?;
+    fs::rename(tree.root.join("src"), real.join("src"))?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(real.join("src"), tree.root.join("src"))?;
+    #[cfg(not(unix))]
+    fs::rename(real.join("src"), tree.root.join("src"))?;
+    let error = tree.failed(&[
+        "edit",
+        "replace",
+        "deep",
+        "--body",
+        "pub fn deep() -> u8 {\n    3\n}",
+    ])?;
+    ensure(
+        || {
+            text(&error, "message").is_ok_and(|m| {
+                m.contains("symlink") || m.contains("not under") || m.contains("stale")
+            })
+        },
+        || format!("{error}"),
+    )?;
+    Ok(())
+}
+
+/// A rollback a crash left half done finishes with `--force`: the file it
+/// already restored has a new inode but the bytes before the edit.
+#[test]
+fn a_crashed_rollback_finishes_with_force() -> Probe {
+    let tree = two_file_tree("resume")?;
+    tree.index()?;
+    let before = fingerprint(&tree.root)?;
+    fs::write(
+        tree.path_of("spec.json"),
+        json!({
+            "edits": [
+                { "op": "replace", "symbol": "alpha", "body": "pub fn alpha() -> u8 {\n    8\n}" },
+                { "op": "replace", "symbol": "beta", "body": "pub fn beta() -> u8 {\n    9\n}" },
+            ]
+        })
+        .to_string(),
+    )?;
+    tree.ok(&["edit", "batch", "--spec", "spec.json"])?;
+    let id = tree.checkpoint_id()?;
+    // Simulate the crash: file one is back, with the inode a rename gave
+    // it, and the manifest still says rolling_back.
+    tree.set_manifest(&id, "status", json!("rolling_back"))?;
+    let first = tree.path_of("src/one.rs");
+    fs::write(&first, "pub fn alpha() -> u8 {\n    1\n}\n")?;
+    let error = tree.failed(&["checkpoint", "rollback", &id])?;
+    ensure(
+        || text(&error, "message").is_ok_and(|m| m.contains("mid-rollback")),
+        || format!("{error}"),
+    )?;
+    let done = tree.ok(&["checkpoint", "rollback", &id, "--force"])?;
+    let rollback = field(&done, "rollback")?;
+    ensure(
+        || field(rollback, "status").ok() == Some(&Value::from("rolled_back")),
+        || format!("{done}"),
+    )?;
+    fs::remove_file(tree.path_of("spec.json"))?;
+    ensure(
+        || fingerprint(&tree.root).is_ok_and(|after| after == before),
+        || "the resumed rollback left a file behind".to_owned(),
+    )?;
+    Ok(())
+}
+
+/// A batch entry that carries no body is refused rather than blanking the
+/// span.
+#[test]
+fn a_batch_entry_needs_its_body() -> Probe {
+    let tree = rust_tree("batch-body")?;
+    tree.index()?;
+    fs::write(
+        tree.path_of("spec.json"),
+        json!({ "edits": [{ "op": "replace", "symbol": "item_here" }] }).to_string(),
+    )?;
+    let error = tree.failed(&["edit", "batch", "--spec", "spec.json"])?;
+    ensure(
+        || text(&error, "message").is_ok_and(|m| m.contains("needs a body")),
+        || format!("{error}"),
+    )?;
+    Ok(())
+}
+
+/// `checkpoint rollback --reindex` leaves a fresh index behind.
+#[test]
+fn a_rollback_can_reindex() -> Probe {
+    let tree = rust_tree("rollback-reindex")?;
+    tree.index()?;
+    tree.replace_once("item_here", "pub fn item_here() -> u8 {\n    31\n}")?;
+    let id = tree.checkpoint_id()?;
+    tree.ok(&["checkpoint", "rollback", &id, "--reindex"])?;
+    let status = tree.ok(&["status"])?;
+    ensure(
+        || field(&status, "stale").ok() == Some(&Value::Bool(false)),
+        || format!("{status}"),
+    )?;
+    Ok(())
+}

@@ -608,6 +608,9 @@ enum CheckpointAction {
         /// Overlook a moved index, drifted bytes, or a no-op checkpoint.
         #[arg(long)]
         force: bool,
+        /// Reindex the tree after the restore.
+        #[arg(long)]
+        reindex: bool,
         /// Tree that was indexed. Defaults to the current directory.
         #[arg(long, default_value = ".")]
         repo: PathBuf,
@@ -692,8 +695,13 @@ fn checkpoint_request(action: CheckpointAction) -> edit::CheckpointRequest {
             action: edit::CheckpointAction::Show { id },
             repo,
         },
-        CheckpointAction::Rollback { id, force, repo } => edit::CheckpointRequest {
-            action: edit::CheckpointAction::Rollback { id, force },
+        CheckpointAction::Rollback {
+            id,
+            force,
+            reindex,
+            repo,
+        } => edit::CheckpointRequest {
+            action: edit::CheckpointAction::Rollback { id, force, reindex },
             repo,
         },
         CheckpointAction::Prune {
