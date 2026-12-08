@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 
 use super::describe;
 use super::roots::Roots;
+use crate::edit;
 use crate::ops::budget::{MAX_TOKENS_MAX, MAX_TOKENS_MIN};
 use crate::ops::cochange::{
     self as cochange, DEFAULT_MIN_LIFT, MIN_LIFT_MAX, min_lift_in_range, min_lift_usage,
@@ -63,8 +64,9 @@ const MAX_TOKENS: &str = "The most estimated tokens the reply may cost. List ent
     estimate and the count dropped.";
 
 /// The tool definitions `tools/list` returns. `index_repo` is listed only
-/// when `allow_index` is set.
-pub(crate) fn list(allow_index: bool) -> Vec<Value> {
+/// when the server may index, and the edit and checkpoint tools only when
+/// it may edit; neither is listed by default.
+pub(crate) fn list(allow: super::Allow) -> Vec<Value> {
     let defaults = ImpactOptions::default();
     let read = json!({ "readOnlyHint": true, "idempotentHint": true });
     let mut tools = vec![
@@ -445,7 +447,7 @@ pub(crate) fn list(allow_index: bool) -> Vec<Value> {
             "annotations": read,
         }),
     ];
-    if allow_index {
+    if allow.index {
         tools.push(json!({
             "name": "index_repo",
             "description": describe::INDEX_REPO,
@@ -477,7 +479,158 @@ pub(crate) fn list(allow_index: bool) -> Vec<Value> {
             "annotations": { "readOnlyHint": false, "destructiveHint": false },
         }));
     }
+    if allow.edit {
+        tools.extend(edit_tools());
+    }
     tools
+}
+
+/// The tools that write the tree. They are listed only under
+/// `--allow-edit`, and every one of them is a checkpoint away from undo.
+fn edit_tools() -> Vec<Value> {
+    let mut tools = single_edit_tools();
+    tools.push(delete_tool());
+    tools.push(batch_tool());
+    tools.push(rollback_tool());
+    tools
+}
+
+/// The annotations every writing tool carries.
+fn write_hints() -> Value {
+    json!({ "readOnlyHint": false, "destructiveHint": true })
+}
+
+/// The shared property definitions of the writing tools.
+fn writing_properties() -> Value {
+    json!({
+        "symbol": { "type": "string", "description": SYMBOL },
+        "body": {
+            "type": "string",
+            "description": "The text written over, or after, the symbol's span.",
+        },
+        "dry_run": {
+            "type": "boolean",
+            "default": false,
+            "description": "Report what would change, and write nothing.",
+        },
+        "reindex": {
+            "type": "boolean",
+            "default": false,
+            "description": "Reindex the tree after the edit.",
+        },
+        "repo": { "type": "string", "description": REPO },
+    })
+}
+
+/// The property  of [].
+fn writing_property(name: &str) -> Value {
+    let properties = writing_properties();
+    properties.get(name).cloned().unwrap_or(Value::Null)
+}
+
+///  and .
+fn single_edit_tools() -> Vec<Value> {
+    let mut tools = Vec::with_capacity(2);
+    for (name, description) in [
+        (
+            "replace_symbol",
+            "Replace one symbol's exact byte span with a body, behind a checkpoint.",
+        ),
+        (
+            "insert_after",
+            "Insert a body after one symbol's span, behind a checkpoint.",
+        ),
+    ] {
+        tools.push(json!({
+            "name": name,
+            "description": description,
+            "inputSchema": schema(
+                json!({
+                    "symbol": writing_property("symbol"),
+                    "body": writing_property("body"),
+                    "dry_run": writing_property("dry_run"),
+                    "reindex": writing_property("reindex"),
+                    "repo": writing_property("repo"),
+                }),
+                &["symbol", "body"],
+            ),
+            "annotations": write_hints(),
+        }));
+    }
+    tools
+}
+
+/// .
+fn batch_tool() -> Value {
+    json!({
+        "name": "batch_edit",
+        "description": "Apply a list of edits as one checkpoint, or none of them.",
+        "inputSchema": schema(
+            json!({
+                "edits": {
+                    "type": "array",
+                    "description": "One entry per edit: op, symbol, and body.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "op": {
+                                "type": "string",
+                                "enum": ["replace", "insert-after", "delete"],
+                            },
+                            "symbol": { "type": "string", "description": SYMBOL },
+                            "body": { "type": "string" },
+                        },
+                        "required": ["op", "symbol"],
+                    },
+                },
+                "dry_run": writing_property("dry_run"),
+                "reindex": writing_property("reindex"),
+                "repo": writing_property("repo"),
+            }),
+            &["edits"],
+        ),
+        "annotations": write_hints(),
+    })
+}
+
+/// .
+fn delete_tool() -> Value {
+    json!({
+        "name": "delete_symbol",
+        "description": "Delete one symbol's exact byte span, behind a checkpoint.",
+        "inputSchema": schema(
+            json!({
+                "symbol": writing_property("symbol"),
+                "dry_run": writing_property("dry_run"),
+                "reindex": writing_property("reindex"),
+                "repo": writing_property("repo"),
+            }),
+            &["symbol"],
+        ),
+        "annotations": write_hints(),
+    })
+}
+
+/// .
+fn rollback_tool() -> Value {
+    json!({
+        "name": "rollback_checkpoint",
+        "description": "Restore one checkpoint's files, refusing drift unless forced.",
+        "inputSchema": schema(
+            json!({
+                "id": { "type": "string", "description": "The checkpoint id." },
+                "force": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Overlook a moved index, drifted bytes, or a no-op checkpoint.",
+                },
+                "reindex": writing_property("reindex"),
+                "repo": writing_property("repo"),
+            }),
+            &["id"],
+        ),
+        "annotations": write_hints(),
+    })
 }
 
 fn max_tokens() -> Value {
@@ -517,7 +670,7 @@ fn schema(mut properties: Value, required: &[&str]) -> Value {
 pub(crate) fn call(
     name: &str,
     arguments: &Map<String, Value>,
-    allow_index: bool,
+    allow: super::Allow,
     roots: &Roots,
 ) -> Option<Result<Outcome, ()>> {
     let outcome = match name {
@@ -533,8 +686,11 @@ pub(crate) fn call(
         "repos" => run(repos_request(arguments, roots), |roots: &Vec<PathBuf>| {
             ops::registry::roots(roots)
         }),
-        "index_repo" if allow_index => run(index_request(arguments, roots), ops::index),
-        _ => return analysis_call(name, arguments, roots),
+        "index_repo" if allow.index => run(index_request(arguments, roots), ops::index),
+        _ => {
+            return analysis_call(name, arguments, roots)
+                .or_else(|| edit_call(name, arguments, allow, roots));
+        }
     };
     Some(outcome)
 }
@@ -555,6 +711,191 @@ fn analysis_call(
         "repo_status" => Some(run(status_request(arguments, roots), ops::status)),
         _ => None,
     }
+}
+
+/// The tools that write the tree: the three single edits, the batch, and
+/// the rollback. They answer `None` unless the server was started with
+/// `--allow-edit`, so a client cannot reach one by guessing its name.
+fn edit_call(
+    name: &str,
+    arguments: &Map<String, Value>,
+    allow: super::Allow,
+    roots: &Roots,
+) -> Option<Result<Outcome, ()>> {
+    if !allow.edit {
+        return None;
+    }
+    match name {
+        "batch_edit" => Some(run(batch_request(arguments, roots), edit::dispatch_edit)),
+        "rollback_checkpoint" => Some(run(
+            rollback_request(arguments, roots),
+            edit::dispatch_checkpoint,
+        )),
+        _ => single_edit_call(name, arguments, roots),
+    }
+}
+
+/// The three tools that edit one symbol, or `None` for any other name.
+fn single_edit_call(
+    name: &str,
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Option<Result<Outcome, ()>> {
+    let kind = EditKind::parse(name)?;
+    Some(run(
+        edit_request(arguments, roots, kind),
+        edit::dispatch_edit,
+    ))
+}
+
+/// Which single edit an MCP tool asks for.
+#[derive(Debug, Clone, Copy)]
+enum EditKind {
+    /// `replace_symbol`.
+    Replace,
+    /// `insert_after`.
+    InsertAfter,
+    /// `delete_symbol`.
+    Delete,
+}
+
+impl EditKind {
+    /// The kind `name` asks for, or `None` for any other tool name.
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "replace_symbol" => Some(Self::Replace),
+            "insert_after" => Some(Self::InsertAfter),
+            "delete_symbol" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+
+    /// The operation this tool performs.
+    fn operation(self) -> edit::Operation {
+        match self {
+            Self::Replace => edit::Operation::Replace,
+            Self::InsertAfter => edit::Operation::InsertAfter,
+            Self::Delete => edit::Operation::Delete,
+        }
+    }
+
+    /// The arguments this tool takes.
+    fn names(self) -> &'static [&'static str] {
+        match self {
+            Self::Delete => &["symbol", "dry_run", "reindex", "repo"],
+            Self::Replace | Self::InsertAfter => &["symbol", "body", "dry_run", "reindex", "repo"],
+        }
+    }
+}
+
+/// One single edit's request.
+fn edit_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+    kind: EditKind,
+) -> Result<edit::EditRequest, Failure> {
+    let args = Args::new(arguments, kind.names())?;
+    let symbol = args.read(args.required_string("symbol"));
+    let deleting = kind.operation() == edit::Operation::Delete;
+    let body = if deleting {
+        None
+    } else {
+        Some(args.read(args.required_string("body")))
+    };
+    let dry_run = args.read(args.boolean("dry_run")).unwrap_or(false);
+    let reindex = args.read(args.boolean("reindex")).unwrap_or(false);
+    let repo = args.read(args.string("repo"));
+    args.checked()?;
+    Ok(edit::EditRequest {
+        operation: kind.operation(),
+        symbol: Some(symbol),
+        body,
+        body_file: None,
+        spec: None,
+        entries: None,
+        dry_run,
+        reindex,
+        repo: roots.indexed(repo.as_deref())?,
+    })
+}
+
+/// A batch edit's request.
+fn batch_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<edit::EditRequest, Failure> {
+    let args = Args::new(arguments, &["edits", "dry_run", "reindex", "repo"])?;
+    let entries = args.read(batch_entries(arguments));
+    let dry_run = args.read(args.boolean("dry_run")).unwrap_or(false);
+    let reindex = args.read(args.boolean("reindex")).unwrap_or(false);
+    let repo = args.read(args.string("repo"));
+    args.checked()?;
+    Ok(edit::EditRequest {
+        operation: edit::Operation::Batch,
+        symbol: None,
+        body: None,
+        body_file: None,
+        spec: None,
+        entries: Some(entries),
+        dry_run,
+        reindex,
+        repo: roots.indexed(repo.as_deref())?,
+    })
+}
+
+/// The `edits` array of a batch.
+fn batch_entries(arguments: &Map<String, Value>) -> Result<Vec<edit::BatchEntry>, Failure> {
+    let Some(value) = arguments.get("edits") else {
+        return Err(usage("edits is required"));
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| usage("edits must be an array"))?;
+    let mut entries = Vec::with_capacity(items.len());
+    for item in items {
+        entries.push(entry(item)?);
+    }
+    Ok(entries)
+}
+
+/// One `edits` entry.
+fn entry(item: &Value) -> Result<edit::BatchEntry, Failure> {
+    let op = item
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or_else(|| usage("each edit needs a string op"))?;
+    let symbol = item
+        .get("symbol")
+        .and_then(Value::as_str)
+        .filter(|symbol| !symbol.is_empty())
+        .ok_or_else(|| usage("each edit needs a string symbol"))?;
+    match item.get("body") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(_)) => {}
+        Some(_) => return Err(usage("an edit body must be a string")),
+    }
+    Ok(edit::BatchEntry {
+        op: op.to_owned(),
+        symbol: symbol.to_owned(),
+        body: item.get("body").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
+/// A rollback's request.
+fn rollback_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<edit::CheckpointRequest, Failure> {
+    let args = Args::new(arguments, &["id", "force", "reindex", "repo"])?;
+    let id = args.read(args.required_string("id"));
+    let force = args.read(args.boolean("force")).unwrap_or(false);
+    let reindex = args.read(args.boolean("reindex")).unwrap_or(false);
+    let repo = args.read(args.string("repo"));
+    args.checked()?;
+    Ok(edit::CheckpointRequest {
+        action: edit::CheckpointAction::Rollback { id, force, reindex },
+        repo: roots.indexed(repo.as_deref())?,
+    })
 }
 
 fn graph_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<GraphRequest, Failure> {
@@ -1117,6 +1458,46 @@ impl<'a> Args<'a> {
             None => Err(usage(
                 "min_confidence must be a number above 0 and at most 1",
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod hints {
+    use super::*;
+
+    /// A writing tool is marked destructive and not read-only, and the
+    /// editing tools are exactly the five the spec names.
+    #[test]
+    fn the_writing_tools_say_what_they_do() {
+        let hints = write_hints();
+        assert_eq!(hints.get("readOnlyHint"), Some(&Value::Bool(false)));
+        assert_eq!(hints.get("destructiveHint"), Some(&Value::Bool(true)));
+        let properties = writing_properties();
+        for name in ["symbol", "body", "dry_run", "reindex", "repo"] {
+            assert!(
+                properties
+                    .get(name)
+                    .is_some_and(|property| property.get("type").is_some()),
+                "{name} is described"
+            );
+            assert!(writing_property(name).get("type").is_some(), "{name}");
+        }
+        assert_eq!(writing_property("absent"), Value::Null);
+        let names: Vec<String> = edit_tools()
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(names.len(), 5, "{names:?}");
+        for name in [
+            "replace_symbol",
+            "insert_after",
+            "delete_symbol",
+            "batch_edit",
+            "rollback_checkpoint",
+        ] {
+            assert!(names.iter().any(|listed| listed == name), "{name}");
         }
     }
 }

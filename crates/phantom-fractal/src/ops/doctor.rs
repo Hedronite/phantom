@@ -164,7 +164,8 @@ fn data_dir(repos: Option<&Path>, keys: &[String]) -> Check {
                 members.push(file);
             }
         }
-        members.push(dir);
+        members.push(dir.clone());
+        checkpoints(&dir, &mut problems, &mut members);
     }
     let data_owner = owner(data);
     if members.iter().any(|path| owner(path) != data_owner) {
@@ -183,6 +184,59 @@ fn data_dir(repos: Option<&Path>, keys: &[String]) -> Check {
         )
     } else {
         check(false, problems.join("; "))
+    }
+}
+
+/// The checkpoints under one index: its `checkpoints/` directory and each
+/// checkpoint directory are `0700`, and their files are `0600`. They are
+/// members of the same owner check as the rest of the data directory.
+fn checkpoints(dir: &Path, problems: &mut Vec<String>, members: &mut Vec<PathBuf>) {
+    let root = dir.join("checkpoints");
+    if fs::symlink_metadata(&root).is_err() {
+        return;
+    }
+    if !private_dir(&root) {
+        problems.push(format!(
+            "a checkpoints directory is {:04o}, not 0700",
+            mode(&root).unwrap_or(0)
+        ));
+    }
+    members.push(root.clone());
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let checkpoint = entry.path();
+        if !private_dir(&checkpoint) {
+            problems.push(format!(
+                "a checkpoint is {:04o}, not 0700",
+                mode(&checkpoint).unwrap_or(0)
+            ));
+        }
+        members.push(checkpoint.clone());
+        insecure_files(&checkpoint, problems, members);
+    }
+}
+
+/// A checkpoint's manifest and backups are `0600`.
+fn insecure_files(checkpoint: &Path, problems: &mut Vec<String>, members: &mut Vec<PathBuf>) {
+    for file in ["manifest.json", "before"] {
+        let path = checkpoint.join(file);
+        if fs::symlink_metadata(&path).is_err() {
+            continue;
+        }
+        if file == "manifest.json" {
+            manifest_mode(&path, problems);
+        }
+        members.push(path);
+    }
+}
+
+/// A manifest readable by group or others is a problem.
+fn manifest_mode(path: &Path, problems: &mut Vec<String>) {
+    let mode = mode(path).unwrap_or(0);
+    if mode & 0o077 != 0 {
+        problems.push(format!("a checkpoint manifest is {mode:04o}, not 0600"));
     }
 }
 
@@ -304,5 +358,46 @@ fn git(databases: &[(String, PathBuf)]) -> Check {
         } else {
             details.join("; ")
         },
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_modes {
+    use super::*;
+
+    /// A loose manifest is a problem, a private one is not, and the
+    /// checkpoint walk reaches both.
+    #[test]
+    fn a_checkpoint_manifest_is_judged_by_its_mode() {
+        let root = std::env::temp_dir().join(format!("phantom-doctor-cp-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("root");
+        let manifest = root.join("manifest.json");
+        fs::write(&manifest, b"{}").expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&manifest, fs::Permissions::from_mode(0o600)).expect("mode");
+            let mut problems = Vec::new();
+            manifest_mode(&manifest, &mut problems);
+            assert!(problems.is_empty(), "0600 is private: {problems:?}");
+            fs::set_permissions(&manifest, fs::Permissions::from_mode(0o644)).expect("mode");
+            manifest_mode(&manifest, &mut problems);
+            assert_eq!(problems.len(), 1, "0644 is a problem");
+            // The walk reports the loose file through its parent.
+            let checkpoint = root.join("cp-1");
+            fs::create_dir_all(&checkpoint).expect("checkpoint");
+            fs::write(checkpoint.join("manifest.json"), b"{}").expect("manifest");
+            fs::set_permissions(
+                checkpoint.join("manifest.json"),
+                fs::Permissions::from_mode(0o644),
+            )
+            .expect("mode");
+            let mut problems = Vec::new();
+            let mut members = Vec::new();
+            insecure_files(&checkpoint, &mut problems, &mut members);
+            assert_eq!(problems.len(), 1, "the walk sees the loose manifest");
+            assert!(!members.is_empty(), "the walk lists the members");
+        }
+        fs::remove_dir_all(&root).ok();
     }
 }

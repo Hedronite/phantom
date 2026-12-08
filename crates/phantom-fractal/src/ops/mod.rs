@@ -51,7 +51,7 @@ pub(crate) use facts::{FactsRequest, dispatch_facts, parse_facts_kind};
 pub(crate) use find::{FindRequest, find};
 pub(crate) use graph::{GraphKind, GraphRequest, graph};
 pub(crate) use impact::{ImpactRequest, impact};
-pub(crate) use index::{IndexRequest, index};
+pub(crate) use index::{IndexRequest, index, index_locked};
 pub(crate) use map::{MapRequest, map};
 pub(crate) use order::{OrderRequest, dispatch_order};
 pub(crate) use path::{PathRequest, symbol_path};

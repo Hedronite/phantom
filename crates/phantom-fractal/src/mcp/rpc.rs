@@ -21,7 +21,7 @@ const NOT_INITIALIZED: i64 = -32002;
 
 /// One server's state across messages.
 pub(crate) struct Server {
-    allow_index: bool,
+    allow: super::Allow,
     /// The trees the tools may use.
     roots: Roots,
     /// Set once an `initialize` request has been answered.
@@ -29,9 +29,9 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    pub(crate) fn new(allow_index: bool, roots: Roots) -> Self {
+    pub(crate) fn new(allow: super::Allow, roots: Roots) -> Self {
         Self {
-            allow_index,
+            allow,
             roots,
             initialized: false,
         }
@@ -123,7 +123,7 @@ impl Server {
                 result(id, &initialize(params))
             }
             "ping" => result(id, &json!({})),
-            "tools/list" => result(id, &json!({ "tools": tools::list(self.allow_index) })),
+            "tools/list" => result(id, &json!({ "tools": tools::list(self.allow) })),
             "tools/call" => self.call(id, params),
             _ => error(id, METHOD_NOT_FOUND, "method not found"),
         }
@@ -137,10 +137,7 @@ impl Server {
         let Some(arguments) = object(params.get("arguments"), &empty) else {
             return error(id, INVALID_PARAMS, "arguments must be an object");
         };
-        tool_reply(
-            id,
-            tools::call(name, arguments, self.allow_index, &self.roots),
-        )
+        tool_reply(id, tools::call(name, arguments, self.allow, &self.roots))
     }
 }
 
