@@ -4,6 +4,10 @@
     clippy::expect_used,
     reason = "intentional invariant panics whose expect messages document the reason"
 )]
+#![expect(
+    clippy::panic_in_result_fn,
+    reason = "a test's assertion is how it reports failure, even when the test returns Result so ? can carry an error"
+)]
 
 use std::collections::BTreeSet;
 
@@ -602,148 +606,151 @@ fn callers_callees_and_unresolved_counts_agree() {
     assert!(store.callees(999999).expect("none").is_empty());
 }
 
-#[test]
-fn call_sites_place_columns_and_imports_name_their_refs() {
-    let db = TempDb::new("sites");
+/// The id of the stored symbol named `name`.
+fn symbol_id(input: &ResolveInput, name: &str) -> Result<i64, Box<dyn std::error::Error>> {
+    input
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == name)
+        .map(|symbol| symbol.id)
+        .ok_or_else(|| format!("no symbol {name}").into())
+}
+
+/// A store in which `pick` is called from `outer`, with its call edge
+/// written, and the id the call resolves to.
+fn called_store(db: &TempDb) -> Result<(Store, i64), Box<dyn std::error::Error>> {
     assert_outside_workspace(db.path());
-    let mut store = Store::open(db.path()).expect("open");
+    let mut store = Store::open(db.path())?;
     let language = language();
-    let source = "pub fn pick() -> u8 { 1 }\npub fn outer() { pick(); }\n";
-    store
-        .put_source("src/flow.rs", source, 0, &language)
-        .expect("put");
+    store.put_source(
+        "src/flow.rs",
+        "pub fn pick() -> u8 { 1 }\npub fn outer() { pick(); }\n",
+        0,
+        &language,
+    )?;
     write_graph(&mut store, "src/flow.rs", 1);
-    let input = store.resolve_input().expect("input");
-    let outer = input
-        .symbols
-        .iter()
-        .find(|symbol| symbol.name == "outer")
-        .expect("outer")
-        .id;
-    let pick = input
-        .symbols
-        .iter()
-        .find(|symbol| symbol.name == "pick")
-        .expect("pick")
-        .id;
+    let input = store.resolve_input()?;
+    let outer = symbol_id(&input, "outer")?;
+    let pick = symbol_id(&input, "pick")?;
     let call_ref = input
         .refs
         .iter()
         .find(|reference| reference.text == "pick" && reference.from == Some(outer))
-        .expect("call ref")
+        .ok_or("no call ref")?
         .id;
-    store
-        .replace_edges(&[Edge {
-            ref_id: call_ref,
-            source: outer,
-            target: pick,
-            confidence: 0.75,
-            reason: Reason::PathExact,
-        }])
-        .expect("edge");
+    store.replace_edges(&[Edge {
+        ref_id: call_ref,
+        source: outer,
+        target: pick,
+        confidence: 0.75,
+        reason: Reason::PathExact,
+    }])?;
+    Ok((store, pick))
+}
 
-    // The call site is placed by line and by the callee's byte column.
-    let sites = store.call_sites(pick).expect("call sites");
+#[test]
+fn call_sites_place_a_call_by_line_and_byte_column() -> Result<(), Box<dyn std::error::Error>> {
+    let db = TempDb::new("sites");
+    let (store, pick) = called_store(&db)?;
+    let sites = store.call_sites(pick)?;
     assert_eq!(sites.len(), 1, "{sites:?}");
-    assert_eq!(sites[0].file, "src/flow.rs");
-    assert_eq!(sites[0].line, 2);
-    let column = source
-        .lines()
-        .nth(1)
-        .and_then(|line| line.find("pick"))
-        .expect("the call on line 2");
-    assert_eq!(sites[0].col, u32::try_from(column + 1).expect("column"));
-    assert_eq!(sites[0].text, "pick");
-    assert_eq!(sites[0].last_segment, "pick");
-    assert_eq!(sites[0].confidence, 0.75);
-    assert!(store.call_sites(999_999).expect("no symbol").is_empty());
+    let site = sites.first().ok_or("no call site")?;
+    assert_eq!(site.file, "src/flow.rs", "{}", site.file);
+    assert_eq!(site.line, 2, "{}", site.line);
+    assert_eq!(site.col, 18, "{}", site.col);
+    assert_eq!(site.text, "pick", "{}", site.text);
+    assert_eq!(site.last_segment, "pick", "{}", site.last_segment);
+    assert_eq!(site.confidence, 0.75, "{}", site.confidence);
+    assert!(
+        store.call_sites(999_999)?.is_empty(),
+        "an unknown symbol has no call sites"
+    );
+    Ok(())
+}
 
-    // An import edge carries its use ref, so the import is placed on the
-    // ref's line and the module path is kept whole.
-    store
-        .put_source("src/uses.rs", "use crate::pick;\n", 0, &language)
-        .expect("put uses");
+/// One `write_links` pass replaces the whole set, so both links go in
+/// together: the symbol import, and a module import that must not read back
+/// as an import of the symbol.
+fn import_links(module: i64, pick: i64, use_ref: i64) -> Vec<phantom_fractal_lang::Link> {
+    let import = |target: phantom_fractal_lang::Node, ref_id| phantom_fractal_lang::Link {
+        kind: phantom_fractal_lang::LinkKind::Import,
+        source: phantom_fractal_lang::Node::Module(module),
+        target,
+        confidence: 1.0,
+        reason: phantom_fractal_lang::LinkReason::Local,
+        ref_id,
+    };
+    vec![
+        import(phantom_fractal_lang::Node::Symbol(pick), Some(use_ref)),
+        import(phantom_fractal_lang::Node::Module(module), None),
+    ]
+}
+
+#[test]
+fn import_sites_place_an_import_and_use_refs_hold_every_use()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = TempDb::new("imports");
+    let (mut store, pick) = called_store(&db)?;
+    let language = language();
+    store.put_source("src/uses.rs", "use crate::pick;\n", 0, &language)?;
     write_graph(&mut store, "src/uses.rs", 1);
-    let input = store.resolve_input().expect("second input");
-    let module = input.modules.first().expect("module").id;
+    let input = store.resolve_input()?;
+    let module = input.modules.first().ok_or("no module")?.id;
     let use_ref = input
         .uses
         .iter()
         .find(|binding| binding.path.ends_with("pick"))
-        .expect("use ref")
+        .ok_or("no use ref")?
         .id;
-    // One `write_links` pass replaces the whole set, so both links go in
-    // together: the symbol import, and a module import that must not read
-    // back as an import of the symbol.
-    store
-        .write_links(&[
-            phantom_fractal_lang::Link {
-                kind: phantom_fractal_lang::LinkKind::Import,
-                source: phantom_fractal_lang::Node::Module(module),
-                target: phantom_fractal_lang::Node::Symbol(pick),
-                confidence: 1.0,
-                reason: phantom_fractal_lang::LinkReason::Local,
-                ref_id: Some(use_ref),
-            },
-            phantom_fractal_lang::Link {
-                kind: phantom_fractal_lang::LinkKind::Import,
-                source: phantom_fractal_lang::Node::Module(module),
-                target: phantom_fractal_lang::Node::Module(module),
-                confidence: 1.0,
-                reason: phantom_fractal_lang::LinkReason::Local,
-                ref_id: None,
-            },
-        ])
-        .expect("import links");
-    let imports = store.import_sites(pick).expect("import sites");
+    store.write_links(&import_links(module, pick, use_ref))?;
+    let imports = store.import_sites(pick)?;
     assert_eq!(imports.len(), 1, "{imports:?}");
-    assert_eq!(imports[0].file, "src/uses.rs");
-    assert_eq!(imports[0].line, 1);
-    assert_eq!(imports[0].text, "crate::pick");
-    assert_eq!(imports[0].alias, None);
-    assert!(store.import_sites(999_999).expect("no symbol").is_empty());
-
-    // Every use ref answers, and a call ref never leaks into them.
-    let refs = store.use_refs().expect("use refs");
-    assert_eq!(refs.len(), 1, "{refs:?}");
-    assert_eq!(refs[0].file, "src/uses.rs");
-    assert_eq!(refs[0].line, 1);
-    assert_eq!(refs[0].text, "crate::pick");
-    assert_eq!(refs[0].alias, None);
-    assert!(refs.iter().all(|reference| reference.file != "src/flow.rs"));
-
-    // A resolved call is not unplaced; a macro argument is.
-    assert!(store.unplaced_ref_kinds("pick").expect("none").is_empty());
-    store
-        .put_source(
-            "src/macro.rs",
-            "pub fn outer() { probe!(pick()); }\n",
-            0,
-            &language,
-        )
-        .expect("put macro");
-    assert_eq!(
-        store.unplaced_ref_kinds("pick").expect("kinds"),
-        vec!["macro_arg".to_owned()]
+    let site = imports.first().ok_or("no import")?;
+    assert_eq!(site.file, "src/uses.rs", "{}", site.file);
+    assert_eq!(site.line, 1, "{}", site.line);
+    assert_eq!(site.text, "crate::pick", "{}", site.text);
+    assert_eq!(site.alias, None, "a plain use has no alias");
+    assert!(
+        store.import_sites(999_999)?.is_empty(),
+        "an unknown symbol has no imports"
     );
-    store
-        .put_source(
-            "src/twice.rs",
-            "pub fn outer() { probe!(pick()); }\n",
-            0,
-            &language,
-        )
-        .expect("put twice");
+    let refs = store.use_refs()?;
+    assert_eq!(refs.len(), 1, "{refs:?}");
+    let only = refs.first().ok_or("no use ref")?;
+    assert_eq!(only.file, "src/uses.rs", "{}", only.file);
+    assert_eq!(only.line, 1, "{}", only.line);
+    assert_eq!(only.text, "crate::pick", "{}", only.text);
+    assert_eq!(only.alias, None, "a plain use has no alias");
+    Ok(())
+}
+
+#[test]
+fn unplaced_ref_kinds_report_a_macro_argument_once() -> Result<(), Box<dyn std::error::Error>> {
+    let db = TempDb::new("unplaced");
+    let (mut store, _) = called_store(&db)?;
+    assert!(
+        store.unplaced_ref_kinds("pick")?.is_empty(),
+        "a resolved call is placed"
+    );
+    let language = language();
+    let macro_source = "pub fn outer() { probe!(pick()); }\n";
+    store.put_source("src/macro.rs", macro_source, 0, &language)?;
     assert_eq!(
-        store.unplaced_ref_kinds("pick").expect("distinct"),
-        vec!["macro_arg".to_owned()]
+        store.unplaced_ref_kinds("pick")?,
+        vec!["macro_arg".to_owned()],
+        "one macro argument"
+    );
+    store.put_source("src/twice.rs", macro_source, 0, &language)?;
+    assert_eq!(
+        store.unplaced_ref_kinds("pick")?,
+        vec!["macro_arg".to_owned()],
+        "DISTINCT collapses two rows"
     );
     assert!(
-        store
-            .unplaced_ref_kinds("absent")
-            .expect("absent")
-            .is_empty()
+        store.unplaced_ref_kinds("absent")?.is_empty(),
+        "an absent name has no rows"
     );
+    Ok(())
 }
 
 fn write_graph(store: &mut Store, file: &str, module_input_id: i64) {
