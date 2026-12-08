@@ -70,6 +70,7 @@ mod legacy;
 mod lift;
 mod lock;
 mod meta;
+mod module_uses;
 mod rank;
 mod readonly;
 mod reads;

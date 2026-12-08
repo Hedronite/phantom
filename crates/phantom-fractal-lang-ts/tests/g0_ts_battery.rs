@@ -404,7 +404,11 @@ fn row_08_bracket_string_no_exact() {
     let snippet = r#"class C { m(){} } const k = 0; obj[k](); obj["m"]();"#;
     let ext = lang.extract_path("a.ts", snippet).unwrap();
     assert_eq!(ext.refs.len(), 2);
-    assert!(ext.refs.iter().all(|r| r.last_segment == "__ts_dynamic__"));
+    assert!(
+        ext.refs
+            .iter()
+            .all(|r| r.last_segment == "__ts_dynamic_computed__")
+    );
     let input = build_input(&[TsFile {
         path: "a.ts".into(),
         content: snippet.into(),

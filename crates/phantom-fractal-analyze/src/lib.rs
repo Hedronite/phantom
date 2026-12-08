@@ -16,13 +16,14 @@
 mod cycles;
 mod estimate;
 mod map;
+mod namespace;
 mod order;
 mod path;
 mod rank;
 mod risk;
 mod walk;
 
-use phantom_fractal_store::{CallHit, Store, StoreError, SymbolFacts, SymbolMatch};
+use phantom_fractal_store::{CallHit, ModuleUse, Store, StoreError, SymbolFacts, SymbolMatch};
 
 pub use cycles::{Csr, components, cycles};
 pub use estimate::estimate_tokens;
@@ -77,6 +78,16 @@ pub trait ImpactSource {
     }
     /// Owning target name (`targets.name`) for symbol `id`, or none.
     fn target_name(&self, _id: i64) -> Result<Option<String>, StoreError> {
+        Ok(None)
+    }
+    /// Every TypeScript import that binds a value, or none when the source
+    /// cannot list them, which reads as an import no target can be ruled
+    /// out of.
+    ///
+    /// # Errors
+    ///
+    /// A failed read of the source.
+    fn ts_module_uses(&self) -> Result<Option<Vec<ModuleUse>>, StoreError> {
         Ok(None)
     }
     /// `(unresolved, macro_args, value_refs)` summed over `names`. The
@@ -159,6 +170,10 @@ impl ImpactSource for Store {
 
     fn target_name(&self, id: i64) -> Result<Option<String>, StoreError> {
         Store::target_name(self, id)
+    }
+
+    fn ts_module_uses(&self) -> Result<Option<Vec<ModuleUse>>, StoreError> {
+        Store::ts_module_uses(self).map(Some)
     }
 }
 
@@ -263,13 +278,18 @@ pub struct Impact {
     pub reasons: Vec<ReasonCount>,
     /// True only when `reasons` is empty.
     pub exact: bool,
+    /// True when no reason but `external_users_possible` applies: every
+    /// user inside the indexed tree is seen, though code outside it may
+    /// call the target too.
+    pub intra_repo_exact: bool,
     pub risk: Risk,
 }
 
 /// What breaks if `target` changes, at `options`.
 ///
 /// A target with no row (the index changed after the caller found it)
-/// gives no hits, no reasons, `exact` false, and risk `unknown`.
+/// gives no hits, no reasons, `exact` and `intra_repo_exact` false, and
+/// risk `unknown`.
 pub fn impact(
     source: &impl ImpactSource,
     target: i64,
@@ -283,6 +303,7 @@ pub fn impact(
             counts: Counts::default(),
             reasons: Vec::new(),
             exact: false,
+            intra_repo_exact: false,
             risk: Risk::Unknown,
         });
     };
@@ -295,6 +316,7 @@ pub fn impact(
         tests: walked.tests,
         counts: walked.counts,
         exact: reasons.is_empty(),
+        intra_repo_exact: risk::intra_repo_exact(&reasons),
         reasons,
         risk,
     })
@@ -328,6 +350,9 @@ pub struct ManyImpact {
     pub reasons: Vec<ReasonCount>,
     /// True only when `reasons` is empty.
     pub exact: bool,
+    /// True when no reason but `external_users_possible` applies, as
+    /// [`Impact::intra_repo_exact`].
+    pub intra_repo_exact: bool,
     pub risk: Risk,
 }
 
@@ -353,7 +378,7 @@ pub fn impact_many(
     }
     targets.sort_by(walk::order);
     let walked = walk::walk(source, &targets, options)?;
-    let reasons = risk::reasons_of(source, &targets, diff)?;
+    let reasons = risk::impact_reasons(source, &targets, diff)?;
     let risk = risk::risk(&walked.counts, &reasons);
     Ok(ManyImpact {
         sources: targets,
@@ -361,6 +386,7 @@ pub fn impact_many(
         tests: walked.tests,
         counts: walked.counts,
         exact: reasons.is_empty(),
+        intra_repo_exact: risk::intra_repo_exact(&reasons),
         reasons,
         risk,
     })

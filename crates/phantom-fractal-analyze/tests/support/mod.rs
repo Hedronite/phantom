@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use phantom_fractal_analyze::{Impact, ImpactOptions, ImpactSource, impact};
-use phantom_fractal_store::{CallHit, StoreError, SymbolFacts};
+use phantom_fractal_store::{CallHit, ModuleUse, StoreError, SymbolFacts};
 
 pub struct Graph {
     symbols: BTreeMap<i64, SymbolFacts>,
@@ -21,6 +21,7 @@ pub struct Graph {
     pub build_excluded: Option<u64>,
     pub langs: HashMap<String, String>,
     pub target_names: HashMap<i64, String>,
+    pub ts_uses: Option<Vec<ModuleUse>>,
 }
 
 impl Graph {
@@ -36,6 +37,7 @@ impl Graph {
             build_excluded: None,
             langs: HashMap::new(),
             target_names: HashMap::new(),
+            ts_uses: Some(Vec::new()),
         }
     }
 
@@ -133,6 +135,10 @@ impl ImpactSource for Graph {
 
     fn target_name(&self, id: i64) -> Result<Option<String>, StoreError> {
         Ok(self.target_names.get(&id).cloned())
+    }
+
+    fn ts_module_uses(&self) -> Result<Option<Vec<ModuleUse>>, StoreError> {
+        Ok(self.ts_uses.clone())
     }
 }
 

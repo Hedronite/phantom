@@ -26,6 +26,7 @@ mod graph;
 mod impact;
 mod lock;
 mod meta;
+mod module_uses;
 mod rank;
 mod reexport;
 mod rows;
@@ -50,6 +51,7 @@ pub use crate::facts::{
 };
 pub use crate::graph::{CallHit, EdgeRow, FindRow, GraphFile, GraphSymbol, Package, SymbolMatch};
 pub use crate::lock::{LockState, WriterLock, lock_state};
+pub use crate::module_uses::ModuleUse;
 pub use crate::rank::{MapFile, MapRow, RankEdge, RankImportEdge, RankSymbolRow};
 pub use crate::rows::FileStat;
 pub use crate::scoring::{ModuleRow, ScoreCallRef, UseRow};
