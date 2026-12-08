@@ -688,14 +688,15 @@ fn the_repos_tool_answers_its_list() {
     assert_eq!(replies.len(), 2, "{replies:?}");
     let reply = replies.get(1).expect("one reply");
     let envelope = envelope(reply);
-    assert_eq!(envelope["ok"], json!(true), "{envelope}");
+    assert_eq!(envelope.get("ok"), Some(&json!(true)), "{envelope}");
+    let repos = envelope.get("data").and_then(|data| data.get("repos"));
     assert!(
-        envelope["data"]["repos"].is_array(),
+        matches!(repos, Some(Value::Array(_))),
         "the list is an array: {envelope}"
     );
     assert_eq!(
-        envelope["data"]["repos"],
-        json!([]),
+        repos,
+        Some(&json!([])),
         "an empty data directory lists no index: {envelope}"
     );
 }
