@@ -49,7 +49,9 @@ pub use crate::facts::{
     FactsCallRow, FactsFilter, FactsImportEdgeRow, FactsImportRow, FactsItemRow, FactsPage,
     FactsSummaryCounts,
 };
-pub use crate::graph::{CallHit, EdgeRow, FindRow, GraphFile, GraphSymbol, Package, SymbolMatch};
+pub use crate::graph::{
+    CallHit, CallSite, EdgeRow, FindRow, GraphFile, GraphSymbol, ImportSite, Package, SymbolMatch,
+};
 pub use crate::lock::{LockState, WriterLock, lock_state};
 pub use crate::module_uses::ModuleUse;
 pub use crate::rank::{MapFile, MapRow, RankEdge, RankImportEdge, RankSymbolRow};

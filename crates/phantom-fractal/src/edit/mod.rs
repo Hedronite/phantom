@@ -14,6 +14,7 @@
 mod apply;
 pub(crate) mod checkpoint;
 mod plan;
+pub(crate) mod rename;
 mod rollback;
 mod write;
 
@@ -441,6 +442,27 @@ fn group(
     store: &Store,
     changes: &[plan::Change],
 ) -> Result<Vec<plan::Planned>, Failure> {
+    group_with(root, store, changes, plan::Freshness::Require)
+}
+
+/// The per-file plan for a preview, which does not refuse a file whose
+/// bytes moved since the index, because it writes nothing.
+pub(crate) fn group_preview(
+    root: &Path,
+    store: &Store,
+    changes: &[plan::Change],
+) -> Result<Vec<plan::Planned>, Failure> {
+    group_with(root, store, changes, plan::Freshness::Tolerate)
+}
+
+/// The per-file plans, refusing a changed file when `freshness` requires
+/// it.
+fn group_with(
+    root: &Path,
+    store: &Store,
+    changes: &[plan::Change],
+    freshness: plan::Freshness,
+) -> Result<Vec<plan::Planned>, Failure> {
     let mut paths: Vec<String> = Vec::new();
     for change in changes {
         if !paths.iter().any(|path| path == &change.path) {
@@ -459,7 +481,11 @@ fn group(
                 insert: change.insert.clone(),
             })
             .collect();
-        plans.push(plan::plan_file(root, store, &path, &file_changes)?);
+        plans.push(if freshness == plan::Freshness::Require {
+            plan::plan_file(root, store, &path, &file_changes)?
+        } else {
+            plan::plan_file_preview(root, store, &path, &file_changes)?
+        });
     }
     Ok(plans)
 }

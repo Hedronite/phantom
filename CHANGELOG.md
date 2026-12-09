@@ -6,6 +6,7 @@ All notable changes to the Phantom workspace are documented in this file.
 
 ### Added
 
+- **Rename (W22):** `fract edit rename <SYMBOL> <NEW_NAME> [--apply] [--include-text] [--min-confidence 0.8] [--allow-visibility-change] [--reindex]` previews a rename before it writes: the definition token inside the symbol's stored span, every resolved call site at or above `--min-confidence`, and every `use`/`import`/`export` specifier are high sites; a comment, a macro argument, a TypeScript shorthand property or a dynamic-import string is a `text_match` low site, written only with `--include-text`. `completeness.reasons` names `dynamic_call`, `macro_arg`, `typescript_dynamic_import`, `unapplied_text_match_sites`, `unparsed_file`, `unverified_ast_ref` and `value_reference`, so an inexact answer says why. A Go leading-case change needs `--allow-visibility-change`; a keyword in any target language, a no-op, and a same-file collision are refused. `--apply` writes one checkpoint under the writer lock, and `--reindex` rescues a stale index or refreshes the tree after the write. The MCP `rename_symbol` tool is listed only under `--allow-edit` and previews unless `apply` is true.
 - **Impact:** `intra_repo_exact` beside `exact` in `impact`, `impact --diff` and the MCP `impact` and `diff_impact` replies: true when no reason but `external_users_possible` applies, so every user inside the indexed tree is seen. `exact` and the envelope (`schema` 1) are unchanged.
 
 ### Changed

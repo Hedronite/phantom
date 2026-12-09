@@ -105,6 +105,46 @@ pub struct CallHit {
     pub reason: String,
 }
 
+/// One inbound call site, placed by line and byte column.
+///
+/// [`Store::call_sites`](crate::Store::call_sites) answers it: `col` is the
+/// 1-based byte column of the callee's first token, and `text` is the
+/// callee as written with whitespace removed, so its last segment can be
+/// placed even in a qualified call such as `a::f`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallSite {
+    /// The repo-relative file the call sits in.
+    pub file: String,
+    /// The 1-based call-site line.
+    pub line: u32,
+    /// The 1-based byte column of the callee's first token.
+    pub col: u32,
+    /// The callee as written, whitespace removed.
+    pub text: String,
+    /// The callee's last segment, without generic arguments.
+    pub last_segment: String,
+    /// The edge's confidence.
+    pub confidence: f64,
+}
+
+/// One inbound import, as the `use` ref that carries it.
+///
+/// [`Store::import_sites`](crate::Store::import_sites) answers it for the
+/// imports an `import` edge resolved to a symbol. The ref's line places the
+/// statement; `text` is the imported path and `alias` the `as` name, when
+/// the source has one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportSite {
+    /// The repo-relative file the import sits in.
+    pub file: String,
+    /// The 1-based line the `use` ref sits on.
+    pub line: u32,
+    /// The imported path as written.
+    pub text: String,
+    /// The `as` name, when the source gives one.
+    pub alias: Option<String>,
+}
+
 /// 64 lowercase hex characters for one fingerprint's bytes.
 fn hex_lower(bytes: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -987,6 +1027,120 @@ impl crate::Store {
             |row| row.get(0),
         )?;
         Ok(u64::try_from(n).unwrap_or(0))
+    }
+
+    /// Every inbound call edge to `id`, placed by line and byte column,
+    /// with the callee as written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails, including a
+    /// stored line or column that does not fit `u32`.
+    pub fn call_sites(&self, id: i64) -> Result<Vec<CallSite>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT f.path, r.line, r.col, r.text, r.last_segment, e.confidence
+             FROM edges e
+             JOIN refs r ON r.id = e.ref_id
+             JOIN files f ON f.id = r.file_id
+             WHERE e.dst_id = ?1 AND e.src_kind = 'symbol' AND e.dst_kind = 'symbol'
+               AND e.kind = 'call' AND r.line IS NOT NULL AND r.col IS NOT NULL
+             ORDER BY f.path, r.line, r.col",
+        )?;
+        let queried = statement.query_map([id], |row| {
+            Ok(CallSite {
+                file: row.get(0)?,
+                line: row.get(1)?,
+                col: row.get(2)?,
+                text: row.get(3)?,
+                last_segment: row.get(4)?,
+                confidence: row.get(5)?,
+            })
+        });
+        let queried = queried?;
+        queried
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    /// Every `use` ref in the index, as the file, the ref's line, the
+    /// imported path, and the `as` name. A TypeScript module import keeps
+    /// the module path in `text` and the local binding in `alias`, so the
+    /// imported name itself is read from the statement's parse.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails, including a
+    /// stored line that does not fit `u32`.
+    pub fn use_refs(&self) -> Result<Vec<ImportSite>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT f.path, r.line, r.text, r.alias
+             FROM refs r JOIN files f ON f.id = r.file_id
+             WHERE r.kind = 'use' AND r.line IS NOT NULL
+             ORDER BY f.path, r.line",
+        )?;
+        let queried = statement.query_map([], |row| {
+            Ok(ImportSite {
+                file: row.get(0)?,
+                line: row.get(1)?,
+                text: row.get(2)?,
+                alias: row.get(3)?,
+            })
+        });
+        let queried = queried?;
+        queried
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    /// Every `import` edge to `id` that carries its `use` ref, as the file,
+    /// the ref's line, the imported path, and the `as` name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails, including a
+    /// stored line that does not fit `u32`.
+    pub fn import_sites(&self, id: i64) -> Result<Vec<ImportSite>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT f.path, r.line, r.text, r.alias
+             FROM edges e
+             JOIN refs r ON r.id = e.ref_id
+             JOIN files f ON f.id = r.file_id
+             WHERE e.kind = 'import' AND e.dst_kind = 'symbol' AND e.dst_id = ?1
+               AND r.line IS NOT NULL
+             ORDER BY f.path, r.line",
+        )?;
+        let queried = statement.query_map([id], |row| {
+            Ok(ImportSite {
+                file: row.get(0)?,
+                line: row.get(1)?,
+                text: row.get(2)?,
+                alias: row.get(3)?,
+            })
+        });
+        let queried = queried?;
+        queried
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    /// The stored reference kinds a name appears under without a resolved
+    /// edge: `macro_arg` for a call-shaped name in a macro's token tree,
+    /// and `value_ref` for a module-level name read as a value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlite`] when the query fails.
+    pub fn unplaced_ref_kinds(&self, name: &str) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT kind FROM refs
+             WHERE last_segment = ?1 AND kind IN ('macro_arg', 'value_ref')
+             ORDER BY kind",
+        )?;
+        let queried = statement.query_map([name], |row| row.get::<_, String>(0));
+        let queried = queried?;
+        queried
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     /// Every edge from the symbol `id`, as the callee's row id, the
