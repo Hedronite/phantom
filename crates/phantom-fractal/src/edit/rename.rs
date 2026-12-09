@@ -290,16 +290,25 @@ fn call_targets(
     id: i64,
     min_confidence: f64,
 ) -> Result<(BTreeMap<String, Vec<CallSite>>, usize), Failure> {
+    Ok(split_by_confidence(store.call_sites(id)?, min_confidence))
+}
+
+/// The call sites at or above `min_confidence`, by file, and how many fell
+/// below it.
+fn split_by_confidence(
+    sites: Vec<CallSite>,
+    min_confidence: f64,
+) -> (BTreeMap<String, Vec<CallSite>>, usize) {
     let mut calls: BTreeMap<String, Vec<CallSite>> = BTreeMap::new();
     let mut dropped = 0;
-    for site in store.call_sites(id)? {
+    for site in sites {
         if site.confidence < min_confidence {
             dropped += 1;
             continue;
         }
         calls.entry(site.file.clone()).or_default().push(site);
     }
-    Ok((calls, dropped))
+    (calls, dropped)
 }
 
 /// The `use` lines, by file, whose statement may import `resolved`: the
@@ -412,17 +421,20 @@ fn reasons_of(
     planned: &mut Planned,
 ) -> Result<(), Failure> {
     for kind in store.unplaced_ref_kinds(&resolved.name)? {
-        match kind.as_str() {
-            "macro_arg" => {
-                planned.reasons.insert("macro_arg");
-            }
-            "value_ref" => {
-                planned.reasons.insert("value_reference");
-            }
-            _ => {}
+        if let Some(reason) = reason_for_kind(&kind) {
+            planned.reasons.insert(reason);
         }
     }
     Ok(())
+}
+
+/// The completeness reason an unplaced reference kind names.
+fn reason_for_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        "macro_arg" => Some("macro_arg"),
+        "value_ref" => Some("value_reference"),
+        _ => None,
+    }
 }
 
 /// The identifier token the rename replaces, as one change.
@@ -1147,6 +1159,123 @@ fn write_outcome(
 mod tests {
     use super::*;
 
+    /// A test's expectation: `true` passes, `false` answers the message.
+    /// A test's expectation: a false condition answers the message.
+    macro_rules! ensure {
+        ($condition:expr, $failure:expr $(,)?) => {
+            if !$condition {
+                return Err($failure().into());
+            }
+        };
+    }
+
+    /// The envelope line a failure answers, for a message.
+    fn describe(failure: Failure) -> String {
+        let (json, _) = ops::envelope::<()>(Err(failure));
+        json.unwrap_or_default()
+    }
+
+    /// The kind a failure envelope carries.
+    fn kind_of(failure: Failure) -> Result<String, Box<dyn std::error::Error>> {
+        let envelope: serde_json::Value = serde_json::from_str(&describe(failure))?;
+        Ok(envelope
+            .get("error")
+            .and_then(|error| error.get("kind"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or("no kind in the envelope")?
+            .to_owned())
+    }
+
+    /// A resolved span the token rules can read.
+    fn span(name: &str, path: &str, start: usize, end: usize) -> plan::Resolved {
+        plan::Resolved {
+            id: 0,
+            name: name.to_owned(),
+            path: path.to_owned(),
+            start,
+            end,
+        }
+    }
+
+    /// A request whose fields only the name rules read.
+    fn request(new_name: &str) -> RenameRequest {
+        RenameRequest {
+            symbol: "alpha".to_owned(),
+            new_name: new_name.to_owned(),
+            apply: false,
+            lexical: Lexical::Skip,
+            min_confidence: MIN_CONFIDENCE_DEFAULT,
+            allow_visibility_change: false,
+            reindex: false,
+            repo: PathBuf::from("."),
+        }
+    }
+
+    /// The first node of `kind`, depth first.
+    fn node_of_kind<'t>(tree: &'t tree_sitter::Tree, kind: &str) -> Option<Node<'t>> {
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == kind {
+                return Some(node);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        None
+    }
+
+    /// Every leaf whose text is `wanted`, in source order.
+    fn named_leaves<'t>(tree: &'t tree_sitter::Tree, src: &[u8], wanted: &str) -> Vec<Node<'t>> {
+        let mut found = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.child_count() == 0 {
+                if token_text(&node, src) == Some(wanted) {
+                    found.push(node);
+                }
+                continue;
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        found.sort_by_key(|node| node.start_byte());
+        found
+    }
+
+    /// The first string fragment, which a dynamic import puts a path in.
+    fn string_fragment<'t>(tree: &'t tree_sitter::Tree) -> Option<Node<'t>> {
+        node_of_kind(tree, "string_fragment")
+    }
+
+    /// One lexical site, for a plan that holds nothing else.
+    fn low_site() -> Site {
+        Site {
+            path: "a.rs".to_owned(),
+            line: 1,
+            byte: 0,
+            kind: "text_match",
+        }
+    }
+
+    /// A scan over `src`, with the expected bytes and the plan it fills.
+    fn scan_of<'a>(
+        src: &'a [u8],
+        resolved: &'a plan::Resolved,
+        expected: &'a BTreeSet<usize>,
+        planned: &'a mut Planned,
+        verified: &'a mut BTreeSet<usize>,
+    ) -> Scan<'a> {
+        Scan {
+            src,
+            path: "a.rs",
+            resolved,
+            expected,
+            imports: None,
+            planned,
+            verified,
+        }
+    }
+
     #[test]
     fn an_identifier_is_the_only_name_shape_allowed() {
         assert!(is_identifier("alpha"));
@@ -1215,5 +1344,445 @@ mod tests {
         assert!(!is_whole_identifier(b"xalpha ", 1, 5));
         assert!(!is_whole_identifier(b" alpha_x", 1, 5));
         assert_eq!(find(b"alpha alpha", b"alpha", 1), Some(6));
+    }
+
+    #[test]
+    fn a_plan_names_the_lexical_sites_it_left() {
+        let mut plan = Planned::new(Lexical::Skip);
+        plan.low.push(low_site());
+        let left = plan.completeness();
+        assert!(!left.exact, "{left:?}");
+        assert!(
+            left.reasons.contains(&"unapplied_text_match_sites"),
+            "{left:?}"
+        );
+        let written = Planned::new(Lexical::Write).completeness();
+        assert!(written.exact, "{written:?}");
+        assert!(written.reasons.is_empty(), "{written:?}");
+    }
+
+    #[test]
+    fn a_threshold_keeps_its_own_confidence_and_drops_less() {
+        let site = |confidence: f64, file: &str| CallSite {
+            file: file.to_owned(),
+            line: 1,
+            col: 1,
+            text: "pick".to_owned(),
+            last_segment: "pick".to_owned(),
+            confidence,
+        };
+        let (kept, dropped) = split_by_confidence(vec![site(0.9, "a.rs"), site(0.5, "b.rs")], 0.8);
+        assert_eq!(dropped, 1, "{kept:?}");
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept.contains_key("a.rs"), "{kept:?}");
+        let (kept, dropped) = split_by_confidence(vec![site(0.8, "a.rs")], 0.8);
+        assert_eq!(dropped, 0, "{kept:?}");
+        assert_eq!(kept.len(), 1, "a site at the threshold is kept");
+    }
+
+    #[test]
+    fn an_unplaced_kind_names_its_reason() {
+        assert_eq!(reason_for_kind("macro_arg"), Some("macro_arg"));
+        assert_eq!(reason_for_kind("value_ref"), Some("value_reference"));
+        assert_eq!(reason_for_kind("call"), None);
+        assert_eq!(reason_for_kind(""), None);
+    }
+
+    #[test]
+    fn a_noop_rename_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let resolved = span("alpha", "a.rs", 0, 5);
+        let failure = refuse_noop(&resolved, &request("alpha"));
+        ensure!(failure.is_err(), || "the old name was accepted".to_owned(),);
+        ensure!(
+            failure.err().map(kind_of).transpose()?.as_deref() == Some("usage"),
+            || "the refusal is not a usage failure".to_owned(),
+        );
+        ensure!(refuse_noop(&resolved, &request("gamma")).is_ok(), || {
+            "a real rename was refused".to_owned()
+        },);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reference_is_verified_and_a_plain_name_is_low() -> Result<(), Box<dyn std::error::Error>> {
+        let src = b"fn alpha() -> u8 { alpha() }\n";
+        let tree = parse(Lang::Rust, src).ok_or("the probe source parses")?;
+        let resolved = span("alpha", "a.rs", 0, tree.root_node().end_byte());
+        let token = named_leaves(&tree, src, "alpha")
+            .into_iter()
+            .next()
+            .ok_or("the probe has an alpha")?;
+        let expected: BTreeSet<usize> = [token.start_byte()].into_iter().collect();
+        let mut verified = BTreeSet::new();
+        {
+            let mut planned = Planned::new(Lexical::Skip);
+            let mut scan = scan_of(src, &resolved, &expected, &mut planned, &mut verified);
+            record(&token, &mut scan, "reference");
+            ensure!(scan.verified.contains(&token.start_byte()), || {
+                "the reference was not verified".to_owned()
+            },);
+            ensure!(scan.planned.high.len() == 1, || format!(
+                "{:?}",
+                scan.planned.high
+            ),);
+        }
+        verified.clear();
+        let empty: BTreeSet<usize> = BTreeSet::new();
+        let mut planned = Planned::new(Lexical::Skip);
+        let mut scan = scan_of(src, &resolved, &empty, &mut planned, &mut verified);
+        record(&token, &mut scan, "text_match");
+        ensure!(scan.verified.is_empty(), || "a lexical site was verified"
+            .to_owned(),);
+        ensure!(scan.planned.low.len() == 1, || format!(
+            "{:?}",
+            scan.planned.low
+        ),);
+        ensure!(scan.planned.high.is_empty(), || {
+            "a lexical site was recorded as high".to_owned()
+        },);
+        Ok(())
+    }
+
+    #[test]
+    fn a_declaring_node_names_its_token() -> Result<(), Box<dyn std::error::Error>> {
+        let rust = b"fn alpha() -> u8 {\n    let alpha = 1;\n    alpha\n}\n";
+        let tree = parse(Lang::Rust, rust).ok_or("the probe source parses")?;
+        let function = node_of_kind(&tree, "function_item").ok_or("a function item")?;
+        let resolved = span("alpha", "a.rs", function.start_byte(), function.end_byte());
+        let tokens = named_leaves(&tree, rust, "alpha");
+        ensure!(tokens.len() == 3, || format!("{} tokens", tokens.len()));
+        let declared = tokens.first().ok_or("a declared name")?;
+        let shadow = tokens.get(1).ok_or("a shadowing local")?;
+        let read = tokens.get(2).ok_or("a body read")?;
+        ensure!(definition_token(declared, &resolved), || {
+            "the declared name was not a definition".to_owned()
+        },);
+        ensure!(!definition_token(shadow, &resolved), || {
+            "a shadowing local was a definition".to_owned()
+        },);
+        ensure!(!definition_token(read, &resolved), || {
+            "a body read was a definition".to_owned()
+        },);
+
+        Ok(())
+    }
+
+    /// G3-2: a Go multi-name spec names every name, not just the first.
+    #[test]
+    fn a_go_multi_name_spec_names_every_name() -> Result<(), Box<dyn std::error::Error>> {
+        let go = b"var a, b = 1, 2\n";
+        let tree = parse(Lang::Go, go).ok_or("the probe source parses")?;
+        let declaration = node_of_kind(&tree, "var_declaration").ok_or("a var declaration")?;
+        let names: Vec<String> = name_nodes(declaration)
+            .iter()
+            .filter_map(|node| token_text(node, go))
+            .map(str::to_owned)
+            .collect();
+        ensure!(names == vec!["a".to_owned(), "b".to_owned()], || format!(
+            "{names:?}"
+        ));
+        let span_of = span(
+            "b",
+            "a.go",
+            declaration.start_byte(),
+            declaration.end_byte(),
+        );
+        let second = named_leaves(&tree, go, "b")
+            .into_iter()
+            .next()
+            .ok_or("a token named b")?;
+        ensure!(definition_token(&second, &span_of), || {
+            "a multi-name spec did not name its second token".to_owned()
+        },);
+        Ok(())
+    }
+
+    #[test]
+    fn an_alias_is_not_the_imported_name() -> Result<(), Box<dyn std::error::Error>> {
+        let ts = b"import { Foo as Bar, Other as Foo } from \"./a\";\n";
+        let tree = parse(Lang::TypeScript, ts).ok_or("the probe source parses")?;
+        let foos = named_leaves(&tree, ts, "Foo");
+        ensure!(foos.len() == 2, || format!("{} tokens", foos.len()));
+        let imported = foos.first().ok_or("the imported name")?;
+        let alias = foos.get(1).ok_or("the alias")?;
+        let statement = enclosing_import(*imported).ok_or("an import statement")?;
+        ensure!(!in_alias(imported, &statement), || {
+            "the imported name was read as an alias".to_owned()
+        },);
+        ensure!(in_alias(alias, &statement), || {
+            "the alias was not read as one".to_owned()
+        },);
+        let specifier = node_of_kind(&tree, "import_specifier").ok_or("an import specifier")?;
+        ensure!(covers_alias(&specifier, alias), || {
+            "the specifier did not cover its alias".to_owned()
+        },);
+        let other = named_leaves(&tree, ts, "Other")
+            .into_iter()
+            .next()
+            .ok_or("a token named Other")?;
+        ensure!(!covers_alias(&specifier, &other), || {
+            "the specifier covered a name past its alias".to_owned()
+        },);
+
+        Ok(())
+    }
+
+    /// G3-1: a Rust `use ... as` path is not its alias either.
+    #[test]
+    fn a_rust_use_path_is_not_an_alias() -> Result<(), Box<dyn std::error::Error>> {
+        let rust = b"use a::Foo as Bar;\n";
+        let tree = parse(Lang::Rust, rust).ok_or("the probe source parses")?;
+        let statement = node_of_kind(&tree, "use_declaration").ok_or("a use declaration")?;
+        let path_name = named_leaves(&tree, rust, "Foo")
+            .into_iter()
+            .next()
+            .ok_or("a token named Foo")?;
+        let alias_name = named_leaves(&tree, rust, "Bar")
+            .into_iter()
+            .next()
+            .ok_or("a token named Bar")?;
+        ensure!(!in_alias(&path_name, &statement), || {
+            "a use path was read as an alias".to_owned()
+        },);
+        ensure!(in_alias(&alias_name, &statement), || {
+            "a use alias was not read as one".to_owned()
+        },);
+        Ok(())
+    }
+
+    #[test]
+    fn an_ancestor_names_a_lexical_reason() -> Result<(), Box<dyn std::error::Error>> {
+        let rust = b"fn f() { probe!(xyz); }\n";
+        let tree = parse(Lang::Rust, rust).ok_or("the probe source parses")?;
+        let xyz = named_leaves(&tree, rust, "xyz")
+            .into_iter()
+            .next()
+            .ok_or("a token named xyz")?;
+        ensure!(low_reason(&xyz) == Some("macro_arg"), || {
+            "a macro token named no reason".to_owned()
+        });
+        let plain = named_leaves(&tree, rust, "f")
+            .into_iter()
+            .next()
+            .ok_or("a token named f")?;
+        ensure!(low_reason(&plain).is_none(), || {
+            "a plain name named a reason".to_owned()
+        });
+
+        let ts = b"const o = { xyz };\n";
+        let tree = parse(Lang::TypeScript, ts).ok_or("the probe source parses")?;
+        let shorthand = named_leaves(&tree, ts, "xyz")
+            .into_iter()
+            .next()
+            .ok_or("a token named xyz")?;
+        ensure!(
+            ancestor_reason(&shorthand) == Some("value_reference"),
+            || "a shorthand named no reason".to_owned()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_value_reference_kind_is_named() {
+        for kind in [
+            "shorthand_property_identifier",
+            "shorthand_property_identifier_pattern",
+            "jsx_opening_element",
+            "jsx_self_closing_element",
+            "pair_pattern",
+        ] {
+            assert!(is_value_reference(kind), "{kind}");
+        }
+        for kind in ["identifier", "call_expression", "field_expression"] {
+            assert!(!is_value_reference(kind), "{kind}");
+        }
+        assert!(is_macro_node("token_tree"), "a macro token tree");
+        assert!(!is_macro_node("token"), "no macro node");
+    }
+
+    #[test]
+    fn a_dynamic_import_is_a_lexical_site() -> Result<(), Box<dyn std::error::Error>> {
+        let ts = b"const m = import(\"./foo\");\n";
+        let tree = parse(Lang::TypeScript, ts).ok_or("the probe source parses")?;
+        let resolved = span("foo", "a.ts", 0, ts.len());
+        let fragment = string_fragment(&tree).ok_or("a string fragment")?;
+        let empty: BTreeSet<usize> = BTreeSet::new();
+        let mut verified = BTreeSet::new();
+        let mut planned = Planned::new(Lexical::Skip);
+        {
+            let mut scan = scan_of(ts, &resolved, &empty, &mut planned, &mut verified);
+            dynamic_import(&fragment, &mut scan);
+        }
+        ensure!(
+            planned.reasons.contains("typescript_dynamic_import"),
+            || format!("{:?}", planned.reasons),
+        );
+        ensure!(planned.low.len() == 1, || format!("{:?}", planned.low));
+
+        let plain = b"const m = \"./foo\";\n";
+        let tree = parse(Lang::TypeScript, plain).ok_or("the probe source parses")?;
+        let fragment = string_fragment(&tree).ok_or("a string fragment")?;
+        let mut verified = BTreeSet::new();
+        let mut planned = Planned::new(Lexical::Skip);
+        {
+            let mut scan = scan_of(plain, &resolved, &empty, &mut planned, &mut verified);
+            dynamic_import(&fragment, &mut scan);
+        }
+        ensure!(planned.reasons.is_empty(), || {
+            format!(
+                "a plain string was read as an import: {:?}",
+                planned.reasons
+            )
+        },);
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_of_nothing_finds_nothing() {
+        assert_eq!(find(b"alpha", b"", 0), None, "an empty needle");
+        assert_eq!(find(b"alpha", b"a", 5), None, "a start past the end");
+        assert_eq!(find(b"alpha", b"a", 6), None, "a start past the end");
+        assert_eq!(find(b"alpha", b"ph", 0), Some(2), "a real needle");
+        assert_eq!(find(b"alpha", b"a", 4), Some(4), "the last byte");
+    }
+
+    #[test]
+    fn an_exportedness_flip_is_a_leading_case_change() {
+        assert!(exports_differ("foo", "Foo"), "lower to upper");
+        assert!(exports_differ("Foo", "foo"), "upper to lower");
+        assert!(!exports_differ("foo", "bar"), "lower to lower");
+        assert!(!exports_differ("Foo", "Bar"), "upper to upper");
+    }
+
+    #[test]
+    fn a_plan_without_a_definition_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let mut missing = Planned::new(Lexical::Skip);
+        missing.high.push(Site {
+            path: "a.rs".to_owned(),
+            line: 1,
+            byte: 0,
+            kind: "reference",
+        });
+        let failure = refuse_missing_definition(&missing);
+        ensure!(failure.is_err(), || "a plan without a definition passed"
+            .to_owned(),);
+        ensure!(
+            failure.err().map(kind_of).transpose()?.as_deref() == Some("usage"),
+            || "the refusal is not a usage failure".to_owned(),
+        );
+        let mut found = Planned::new(Lexical::Skip);
+        found.high.push(Site {
+            path: "a.rs".to_owned(),
+            line: 1,
+            byte: 0,
+            kind: "definition",
+        });
+        ensure!(refuse_missing_definition(&found).is_ok(), || {
+            "a plan with a definition was refused".to_owned()
+        },);
+        Ok(())
+    }
+
+    /// The id of the stored symbol named `name`.
+    fn symbol_id(
+        input: &phantom_fractal_lang::ResolveInput,
+        name: &str,
+    ) -> Result<i64, Box<dyn std::error::Error>> {
+        input
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == name)
+            .map(|symbol| symbol.id)
+            .ok_or_else(|| format!("no symbol {name}").into())
+    }
+
+    /// A store whose `pick` is called twice, at 0.9 and at 0.5.
+    fn store_with_two_call_sites(
+        dir: &std::path::Path,
+    ) -> Result<(Store, i64), Box<dyn std::error::Error>> {
+        let mut store = Store::open(&dir.join("graph.db"))?;
+        let language = phantom_fractal_lang_rust::RustLanguage::new()?;
+        store.put_source(
+            "src/a.rs",
+            "pub fn pick() -> u8 { 1 }\npub fn outer() { pick(); }\npub fn other() { pick(); }\n",
+            0,
+            &language,
+        )?;
+        let input = store.resolve_input()?;
+        let pick = symbol_id(&input, "pick")?;
+        let outer = symbol_id(&input, "outer")?;
+        let other = symbol_id(&input, "other")?;
+        let calls: Vec<i64> = input
+            .refs
+            .iter()
+            .filter(|reference| reference.text == "pick" && reference.from.is_some())
+            .map(|reference| reference.id)
+            .collect();
+        let first = *calls.first().ok_or("a call ref")?;
+        let second = *calls.get(1).ok_or("a second call ref")?;
+        store.replace_edges(&[
+            phantom_fractal_lang::Edge {
+                ref_id: first,
+                source: outer,
+                target: pick,
+                confidence: 0.9,
+                reason: phantom_fractal_lang::Reason::PathExact,
+            },
+            phantom_fractal_lang::Edge {
+                ref_id: second,
+                source: other,
+                target: pick,
+                confidence: 0.5,
+                reason: phantom_fractal_lang::Reason::PathExact,
+            },
+        ])?;
+        Ok((store, pick))
+    }
+
+    #[test]
+    fn a_store_read_keeps_its_own_confidence_and_drops_less()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("phantom-rename-threshold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let (store, pick) = store_with_two_call_sites(&dir)?;
+        let (kept, dropped) = call_targets(&store, pick, 0.8).map_err(describe)?;
+        ensure!(dropped == 1, || format!("{dropped} dropped"));
+        ensure!(kept.len() == 1, || format!("{kept:?}"));
+        ensure!(kept.contains_key("src/a.rs"), || format!("{kept:?}"));
+        let (kept, dropped) = call_targets(&store, pick, 0.95).map_err(describe)?;
+        ensure!(dropped == 2, || format!("{dropped} dropped"));
+        ensure!(kept.is_empty(), || format!("{kept:?}"));
+        drop(store);
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn a_store_row_names_a_macro_argument() -> Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("phantom-rename-reasons-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut store = Store::open(&dir.join("graph.db"))?;
+        let language = phantom_fractal_lang_rust::RustLanguage::new()?;
+        store.put_source(
+            "src/a.rs",
+            "pub fn pick() -> u8 { 1 }\npub fn outer() { probe!(pick()); }\n",
+            0,
+            &language,
+        )?;
+        let resolved = span("pick", "src/a.rs", 0, 0);
+        let mut planned = Planned::new(Lexical::Skip);
+        reasons_of(&store, &resolved, &mut planned).map_err(describe)?;
+        ensure!(planned.reasons.contains("macro_arg"), || format!(
+            "{:?}",
+            planned.reasons
+        ),);
+        ensure!(!planned.reasons.contains("value_reference"), || {
+            "a macro argument claimed a value reference".to_owned()
+        },);
+        drop(store);
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
     }
 }

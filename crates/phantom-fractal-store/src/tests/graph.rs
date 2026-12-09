@@ -4,10 +4,6 @@
     clippy::expect_used,
     reason = "intentional invariant panics whose expect messages document the reason"
 )]
-#![expect(
-    clippy::panic_in_result_fn,
-    reason = "a test's assertion is how it reports failure, even when the test returns Result so ? can carry an error"
-)]
 
 use std::collections::BTreeSet;
 
@@ -606,6 +602,16 @@ fn callers_callees_and_unresolved_counts_agree() {
     assert!(store.callees(999999).expect("none").is_empty());
 }
 
+/// A test's expectation: `true` passes, `false` answers the message.
+/// A test's expectation: a false condition answers the message.
+macro_rules! ensure {
+    ($condition:expr, $failure:expr $(,)?) => {
+        if !$condition {
+            return Err($failure().into());
+        }
+    };
+}
+
 /// The id of the stored symbol named `name`.
 fn symbol_id(input: &ResolveInput, name: &str) -> Result<i64, Box<dyn std::error::Error>> {
     input
@@ -653,18 +659,17 @@ fn call_sites_place_a_call_by_line_and_byte_column() -> Result<(), Box<dyn std::
     let db = TempDb::new("sites");
     let (store, pick) = called_store(&db)?;
     let sites = store.call_sites(pick)?;
-    assert_eq!(sites.len(), 1, "{sites:?}");
+    ensure!(sites.len() == 1, || format!("{sites:?}"));
     let site = sites.first().ok_or("no call site")?;
-    assert_eq!(site.file, "src/flow.rs", "{}", site.file);
-    assert_eq!(site.line, 2, "{}", site.line);
-    assert_eq!(site.col, 18, "{}", site.col);
-    assert_eq!(site.text, "pick", "{}", site.text);
-    assert_eq!(site.last_segment, "pick", "{}", site.last_segment);
-    assert_eq!(site.confidence, 0.75, "{}", site.confidence);
-    assert!(
-        store.call_sites(999_999)?.is_empty(),
-        "an unknown symbol has no call sites"
-    );
+    ensure!(site.file == "src/flow.rs", || site.file.clone());
+    ensure!(site.line == 2, || site.line.to_string());
+    ensure!(site.col == 18, || site.col.to_string());
+    ensure!(site.text == "pick", || site.text.clone());
+    ensure!(site.last_segment == "pick", || site.last_segment.clone());
+    ensure!(site.confidence == 0.75, || site.confidence.to_string());
+    ensure!(store.call_sites(999_999)?.is_empty(), || {
+        "an unknown symbol has no call sites".to_owned()
+    },);
     Ok(())
 }
 
@@ -704,23 +709,24 @@ fn import_sites_place_an_import_and_use_refs_hold_every_use()
         .id;
     store.write_links(&import_links(module, pick, use_ref))?;
     let imports = store.import_sites(pick)?;
-    assert_eq!(imports.len(), 1, "{imports:?}");
+    ensure!(imports.len() == 1, || format!("{imports:?}"));
     let site = imports.first().ok_or("no import")?;
-    assert_eq!(site.file, "src/uses.rs", "{}", site.file);
-    assert_eq!(site.line, 1, "{}", site.line);
-    assert_eq!(site.text, "crate::pick", "{}", site.text);
-    assert_eq!(site.alias, None, "a plain use has no alias");
-    assert!(
-        store.import_sites(999_999)?.is_empty(),
-        "an unknown symbol has no imports"
-    );
+    ensure!(site.file == "src/uses.rs", || site.file.clone());
+    ensure!(site.line == 1, || site.line.to_string());
+    ensure!(site.text == "crate::pick", || site.text.clone());
+    ensure!(site.alias.is_none(), || "a plain use has no alias"
+        .to_owned(),);
+    ensure!(store.import_sites(999_999)?.is_empty(), || {
+        "an unknown symbol has no imports".to_owned()
+    },);
     let refs = store.use_refs()?;
-    assert_eq!(refs.len(), 1, "{refs:?}");
+    ensure!(refs.len() == 1, || format!("{refs:?}"));
     let only = refs.first().ok_or("no use ref")?;
-    assert_eq!(only.file, "src/uses.rs", "{}", only.file);
-    assert_eq!(only.line, 1, "{}", only.line);
-    assert_eq!(only.text, "crate::pick", "{}", only.text);
-    assert_eq!(only.alias, None, "a plain use has no alias");
+    ensure!(only.file == "src/uses.rs", || only.file.clone());
+    ensure!(only.line == 1, || only.line.to_string());
+    ensure!(only.text == "crate::pick", || only.text.clone());
+    ensure!(only.alias.is_none(), || "a plain use has no alias"
+        .to_owned(),);
     Ok(())
 }
 
@@ -728,28 +734,24 @@ fn import_sites_place_an_import_and_use_refs_hold_every_use()
 fn unplaced_ref_kinds_report_a_macro_argument_once() -> Result<(), Box<dyn std::error::Error>> {
     let db = TempDb::new("unplaced");
     let (mut store, _) = called_store(&db)?;
-    assert!(
-        store.unplaced_ref_kinds("pick")?.is_empty(),
-        "a resolved call is placed"
-    );
+    ensure!(store.unplaced_ref_kinds("pick")?.is_empty(), || {
+        "a resolved call is placed".to_owned()
+    },);
     let language = language();
     let macro_source = "pub fn outer() { probe!(pick()); }\n";
     store.put_source("src/macro.rs", macro_source, 0, &language)?;
-    assert_eq!(
-        store.unplaced_ref_kinds("pick")?,
-        vec!["macro_arg".to_owned()],
-        "one macro argument"
+    ensure!(
+        store.unplaced_ref_kinds("pick")? == vec!["macro_arg".to_owned()],
+        || "one macro argument".to_owned(),
     );
     store.put_source("src/twice.rs", macro_source, 0, &language)?;
-    assert_eq!(
-        store.unplaced_ref_kinds("pick")?,
-        vec!["macro_arg".to_owned()],
-        "DISTINCT collapses two rows"
+    ensure!(
+        store.unplaced_ref_kinds("pick")? == vec!["macro_arg".to_owned()],
+        || "DISTINCT collapses two rows".to_owned(),
     );
-    assert!(
-        store.unplaced_ref_kinds("absent")?.is_empty(),
-        "an absent name has no rows"
-    );
+    ensure!(store.unplaced_ref_kinds("absent")?.is_empty(), || {
+        "an absent name has no rows".to_owned()
+    },);
     Ok(())
 }
 
