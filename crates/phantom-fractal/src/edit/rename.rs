@@ -1527,6 +1527,38 @@ mod tests {
         Ok(())
     }
 
+    /// G3-1: the imported side of a named line is a site; an alias that
+    /// spells the name is not, and a line the store never named is not
+    /// either.
+    #[test]
+    fn an_import_site_is_the_imported_side_of_a_named_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let ts = b"import { Foo as Bar, Other as Foo } from \"./a\";\n";
+        let tree = parse(Lang::TypeScript, ts).ok_or("the probe source parses")?;
+        let foos = named_leaves(&tree, ts, "Foo");
+        let imported = foos.first().ok_or("the imported name")?;
+        let alias = foos.get(1).ok_or("the alias")?;
+        let resolved = span("Foo", "a.ts", 0, ts.len());
+        let named: BTreeSet<u64> = [1].into_iter().collect();
+        let unnamed: BTreeSet<u64> = BTreeSet::new();
+        let no_bytes: BTreeSet<usize> = BTreeSet::new();
+        let mut planned = Planned::new(Lexical::Skip);
+        let mut verified = BTreeSet::new();
+        let mut scan = scan_of(ts, &resolved, &no_bytes, &mut planned, &mut verified);
+        scan.imports = Some(&named);
+        ensure!(import_site(imported, &scan), || {
+            "the imported side was not a site".to_owned()
+        });
+        ensure!(!import_site(alias, &scan), || {
+            "an alias was a site".to_owned()
+        });
+        scan.imports = Some(&unnamed);
+        ensure!(!import_site(imported, &scan), || {
+            "an unnamed line was a site".to_owned()
+        });
+        Ok(())
+    }
+
     /// G3-1: a Rust `use ... as` path is not its alias either.
     #[test]
     fn a_rust_use_path_is_not_an_alias() -> Result<(), Box<dyn std::error::Error>> {
