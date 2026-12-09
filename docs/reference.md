@@ -14,7 +14,7 @@ Phantom is built and tested on macOS and on Linux, x86_64 and aarch64.
 
 The `phantom-fractal` package builds two binaries from one `main.rs`: `phantom-fractal` and `fract`. Scripts should call `phantom-fractal`, since another program named `fract` may come first on `PATH`.
 
-They have nineteen commands:
+They have twenty-two commands:
 
 - `index PATH` walks the Rust, Go, and TypeScript files under PATH, extracts their items, imports (`use` paths in Rust, ES imports in TypeScript), and calls, and stores them in a SQLite database in the Phantom data directory. It then builds each package's module tree and resolves calls to edges, as [Calls](#calls) describes, adds `import` and `impl` edges, and stores the rank of the graph, as [Rank](#rank) describes. On a git root it also reads the history and stores which files change together, as [Co-change](#co-change) describes. PATH itself is only read. It holds the database's writer lock while it runs, as [Freshness](#freshness) describes. A second run over an unchanged tree and an unmoved HEAD writes nothing.
 - `find NAME` returns the indexed symbols named exactly NAME as `hits`, each with its kind, visibility, path, and line, ordered by path and then line. Methods are included: a function, struct, enum, trait or module hit gives its bare name, and a method hit gives its qualified name, such as `crate::meta::Meta::page`, since the bare name does not say whose method it is. It returns at most 100; `truncated` is true when more matched. A name that was not indexed returns no hits.
@@ -28,6 +28,9 @@ They have nineteen commands:
 - `map --budget N` packs a ranked map of the repo into N estimated tokens, as [Map](#map) describes.
 - `graph` exports the index as one graph snapshot: nodes are files, or symbols with their stable keys, and the edges are the calls, imports, and links between them, as [Graph](#graph) describes.
 - `cochange FILE` lists the files that tend to change with FILE, from the history `index` read, as [Co-change](#co-change) describes.
+- `cycles` lists the strongly connected components of the import or call graph, as [Cycles](#cycles) describes.
+- `edit` replaces, inserts after, deletes, renames, or batches a symbol's span through a checkpoint, as [Edit](#edit) describes.
+- `checkpoint` lists, shows, rolls back and prunes those checkpoints, as [Checkpoint](#checkpoint) describes.
 - `status` says whether the index is stale and why, as [Freshness](#freshness) describes.
 - `watch` keeps the index fresh while you edit: it polls the tree, and after each change settles it runs the same pass `index` runs, holding the writer lock for its whole life, as [Watch](#watch) describes.
 - `path FROM TO` finds a call path from one symbol to another, as [Path](#path) describes.
@@ -36,7 +39,7 @@ They have nineteen commands:
 - `mcp` serves the same operations to an MCP client over stdin and stdout, for the trees it is started with, as [MCP](#mcp) describes.
 - `version` prints the binary's name, version, and commit, as [Version](#version) describes. It needs no index.
 
-Run `find`, `callers`, `callees`, `impact`, `order`, `facts`, `show`, `rank`, `map`, `cochange`, `status`, `path`, and `watch` from the directory you indexed, or pass `--repo PATH`, or `--repo KEY` with a key `repos` lists. `find`, `callers`, `callees`, `impact`, `facts`, `show`, `rank`, `cochange`, and `path` also take `--max-tokens N`, which fits the reply into N estimated tokens, as [Budgets](#budgets) describes.
+Run `find`, `callers`, `callees`, `impact`, `order`, `facts`, `cycles`, `show`, `rank`, `map`, `cochange`, `status`, `path`, and `watch` from the directory you indexed, or pass `--repo PATH`, or `--repo KEY` with a key `repos` lists. `find`, `callers`, `callees`, `impact`, `facts`, `show`, `rank`, `cochange`, and `path` also take `--max-tokens N`, which fits the reply into N estimated tokens, as [Budgets](#budgets) describes.
 
 Each command but `mcp` prints one JSON envelope: `{"ok": …, "data": …, "meta": …, "error": …, "schema": 1}`. `meta` is on every success of a command that reads an index, `index` included, and says whether that index is stale, as [Freshness](#freshness) describes; a failure and `version` have none. An error exits with its canon code, for example 2 when the tree has no index yet, 3 when PATH does not exist, and 4 when another writer holds the index. Every command also accepts `--json`, before or after the command name. It changes nothing, since the output is always the envelope.
 
@@ -590,6 +593,39 @@ On the same history, `fract cochange src/a.rs --count` prints:
 
 `src/b.rs` shared six commits with `a`, the five pairs and the first commit, and every file the first commit added shared that one.
 
+## Cycles
+`cycles [--kind imports|calls] [--min-confidence P] [--exclude-tests] [--limit N] [--max-tokens N] [--repo PATH]` reports the strongly connected components of the import or call graph: every group of nodes that reaches itself, with the edges that close it. Nothing here writes the repository or the index.
+- **`--kind`:** `imports` (the default) walks module-to-module `import` edges; `calls` walks symbol-to-symbol `call` edges.
+- **Nodes are stored ids, never names.** Two crates in one workspace can each own a module whose path is `crate`, so a name-merged graph would fuse two unrelated modules into a cycle that does not exist. ΚυA printed name carries its package when the path alone would be ambiguous.
+- **The reply:** `kind`, `nodes` and `edges` (what the projection kept), `count` (components found, before `--limit`), and `components`. Each component lists its `nodes` in cycle order, rotated so the lexicographically smallest name comes first, and its `edges` — up to 64 witness edges, with `truncated` when there were more.
+- **`--min-confidence`** keeps only call edges at or above the value, above 0 and at most 1. It applies to `--kind calls`.
+- **`--exclude-tests`** leaves test symbols out of the call graph, and sets `exclude_tests` in the reply.
+- **`--limit`** is 1 to 100; above 100 is used as 100, and `truncated` says a component was cut.
+- **`--max-tokens`** sheds components from the end until the reply fits, and adds `tokens` with `max`, `used` and `omitted`.
+- **TypeScript `import type` places no `import` edge**, so a type-only reference cannot close a cycle; a value import does. **A Go `import _` resolves to no module either**, so a blank import adds nothing to the graph, while a call cycle inside one package is a `--kind calls` component like any other.
+- **Cycles are read-only everywhere.** The MCP `cycles` tool takes the same `kind`, `min_confidence`, `exclude_tests`, `limit` and `max_tokens`, is annotated `readOnlyHint: true`, and returns the same envelope.
+
+## Edit
+`edit <replace|insert-after|delete|batch|rename>` changes a symbol's span, or many spans, through a [checkpoint](#checkpoint) that can be undone. Every write is preceded by the same guards, and the whole write holds the index's writer lock:
+- a fresh index (a stale one refuses until `index` runs again), the file's stored digest, UTF-8, a regular file under the root, outside `.git`, not a secret (`.env`, key files), no shared span, and the writer lock from validate through apply.
+- `edit replace SYMBOL (--body TEXT | --body-file PATH)`, `edit insert-after SYMBOL` and `edit delete SYMBOL` take `--dry-run`, which reports what would change and writes nothing, and `--reindex`, which refreshes the index after the write.
+- `edit batch --spec SPEC.json` applies every edit an `edits` array lists — `op`, `symbol` and `body` — as **one checkpoint**: a fault part-way restores every file it had written, and the manifest says `rolled_back_on_error`.
+- `edit rename SYMBOL NEW_NAME [--apply] [--include-text] [--min-confidence P] [--allow-visibility-change] [--reindex]` renames a symbol across its sites. **It previews unless `--apply` is given**, and a preview opens the index read-only without taking the writer lock.
+  - **High sites** are the ones the parse or the graph verifies: the identifier a declaring node names (not a parameter, a body read, or a shadowing local); the imported side of a `use`, `import` or re-export statement whose `import` edge resolves to this symbol; and the token at the byte the call graph placed, line and byte column together, at or above `--min-confidence` (default 0.8).
+  - **`text_match` sites** are everything else that spells the old name — a comment, a docstring, a string, a macro argument, a TypeScript shorthand property, a dynamic-import path — and they are written only with `--include-text`.
+  - **`completeness`** is `exact` only when nothing is left out. Otherwise `reasons` names why: `dynamic_call`, `macro_arg`, `typescript_dynamic_import`, `stale_index`, `unapplied_text_match_sites`, `unparsed_file`, `unverified_ast_ref`, `value_reference`.
+  - **Refusals:** a name the target file's language reserves, the old name itself, a name another symbol in the same file already holds, and a Go leading-case change (which changes what the package exports) without `--allow-visibility-change`. A stale index refuses `--apply` unless `--reindex` is given, and a preview answers it as the `stale_index` reason instead.
+- **One checkpoint per command**, and `--reindex` also refreshes the tree after the write.
+
+## Checkpoint
+`checkpoint <list|show|rollback|prune>` manages the checkpoints every write leaves behind. The bytes live in the data directory, never in the repository, so uncommitted work is preserved rather than staged.
+- **Where they live:** `<data>/repos/<key>/checkpoints/<id>/` holds `manifest.json` and the `before/<index>.blob` bytes each edited file had. The directory inherits the chain the store prepares, so `doctor` and the owner rules cover it.
+- **Manifest status:** written once as `prepared`, rewritten to `applied` after the last file, and to `rolling_back` **before** a rollback touches a byte. A crash therefore leaves a status that says what was in flight, and a restart never reads `prepared` or `rolling_back` as a completed edit.
+- `checkpoint list` prints every checkpoint of this tree's index, newest first; `checkpoint show ID` prints one with its files.
+- `checkpoint rollback ID [--force] [--reindex]` restores the files. It refuses a moved index, a file whose bytes drifted since the edit, and a checkpoint that changed no bytes, unless `--force` is given.
+- `checkpoint prune [--max-count N] [--max-age-days N]` drops the oldest checkpoints beyond either limit.
+- `repos remove KEY` refuses an index with a checkpoint mid-write or mid-rollback unless `--force` is given, so a half-written edit cannot be deleted with its index.
+
 ## Freshness
 
 An index describes the tree as it was at the last `index`. Every success envelope from a command that reads an index carries `meta` after `data`, so a reader knows how far to trust the answer:
@@ -729,7 +765,7 @@ It names a directory by its role (`the data directory`, `repos/`) or by its key,
 
 ## MCP
 
-`phantom-fractal mcp [--allow-index] [--root PATH]...` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout. `fract mcp` is the same server.
+`phantom-fractal mcp [--allow-index] [--allow-edit] [--root PATH]...` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout. `fract mcp` is the same server.
 
 - **Framing:** newline-delimited JSON-RPC 2.0, one message per line in and one compact message per line out. Requests are handled one at a time, and there is no cancellation.
 - **Output:** only messages reach stdout. stderr stays silent unless the server cannot go on; then it prints one line and exits 1.
@@ -750,7 +786,7 @@ The command line has no roots. Its `not_found` for a missing `--repo` and its `n
 
 ### Tools
 
-The server is read-only by default. It offers these tools:
+The server is read-only by default. It offers these fourteen tools:
 
 | Tool | Arguments | Runs |
 |---|---|---|
@@ -769,7 +805,8 @@ The server is read-only by default. It offers these tools:
 | `repos` | none | `repos list`, over this server's roots only |
 | `index_repo` | `path`, `cochange_days?` (1 to 3650, default 365), `cochange_commits?` (1 to 50000, default 5000) | `index`, only with `--allow-index` |
 
-- **`index_repo`:** `phantom-fractal mcp --allow-index` adds it, and only then is it listed or callable. It indexes only a root (see [Roots](#roots)), and writes the database in the data directory, as `index` does, and nothing else.
+- **`cycles`:** the strongly connected components of the import or call graph, as [Cycles](#cycles) describes; read-only, like every tool above.
+- **`index_repo`:** `phantom-fractal mcp --allow-index` adds it, and only then is it listed or callable. `--allow-edit` adds the six writing tools — `replace_symbol`, `insert_after`, `delete_symbol`, `batch_edit`, `rename_symbol` and `rollback_checkpoint` — each annotated `destructiveHint: true`, confined to the server's `--root` roots, and running exactly the command line's guards, writer lock and checkpoint. Without `--allow-edit` they are neither listed nor callable, and every tool above stays as it is. It indexes only a root (see [Roots](#roots)), and writes the database in the data directory, as `index` does, and nothing else.
 - **Annotations:** the read tools are annotated `readOnlyHint: true` and `idempotentHint: true`. `index_repo` is annotated `readOnlyHint: false` and `destructiveHint: false`.
 - **Input schemas:** each tool's `inputSchema` sets `additionalProperties: false` and the ranges above. `max_tokens` is an integer from 1 to 100000, and `focus` declares `maxItems: 100`; 101 or more is a `usage` result.
 - **String bounds:** every string argument declares `maxLength`, counted in Unicode characters and checked before the index is read: `against` 256; `file`, `repo`, `path` and each `focus` entry 4096; `query`, `symbol`, `id`, `from`, `to`, `kind`, `detail` and `mode` 1024. A longer one is a `usage` result, `NAME is longer than N characters`, that never repeats the value.
@@ -1025,4 +1062,4 @@ Rows are fetched in SQL with `ORDER BY` then `LIMIT` (default `200`, at most `10
 
 ## Other
 
-`--version` prints `phantom-fractal 0.2.0`. `--help` lists the nineteen commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.
+`--version` prints `phantom-fractal 0.2.0`. `--help` lists the twenty-two commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.

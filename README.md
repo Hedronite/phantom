@@ -86,6 +86,8 @@ Each command prints one JSON envelope, `{"ok", "data", "meta", "error", "schema"
 | Where do I start? | `map --budget N`, `rank` | A ranked map that never exceeds the token budget, and the most central symbols or files. |
 | What does the whole graph look like? | `graph --kind file\|symbol` | One snapshot of nodes and edges for a canvas: files or symbols, a focus's neighbourhood, and `exact` with its reasons. |
 | Is the index current? | `status` | What changed since the last `index`, and why the index is stale. |
+| What is in a cycle? | `cycles --kind imports\|calls` | Strongly connected components of the import or call graph, each with the edges that close it. Read-only. |
+| Can I change a symbol safely? | `edit rename`, `edit replace`, `checkpoint rollback` | A preview first, then one checkpoint per write under the writer lock, and one command to undo it. |
 
 Names can be bare (`helper`), qualified (`Type::method`, `module::name`, `<crate>::item`), by definition site (`src/util.rs:5`, on a fresh index), or a `display` copied from any reply. Go names use `.`: `pkg.Func`, `Type.Method`, `import/path.Func`, `dir/f.go::Type.Method`. TypeScript: `pkg.Func`, `Type.method`, `@scope/pkg::Symbol`, `file.ts::Type.method`. A name that matches nothing returns `did_you_mean`; one that matches several returns the candidates.
 
