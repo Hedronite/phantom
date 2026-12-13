@@ -60,8 +60,8 @@ fn help_lists_every_command() {
 
 #[test]
 fn other_commands_and_unknown_flags_exit_one() {
-    let cases: [&[&str]; 11] = [
-        &["serve"],
+    let cases: [&[&str]; 12] = [
+        &["serve-me"],
         &["impact"],
         &["watch", "--interval-ms", "1"],
         &["help"],
@@ -72,6 +72,7 @@ fn other_commands_and_unknown_flags_exit_one() {
         &["callers"],
         &["callees"],
         &["callers", "a", "b"],
+        &["serve", "--bogus"],
     ];
     for bin in BINS {
         for args in cases {

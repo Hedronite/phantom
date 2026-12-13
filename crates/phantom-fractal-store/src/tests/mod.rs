@@ -57,6 +57,7 @@ pub(crate) fn seed_cycle_graph(path: &std::path::Path) {
 mod alias;
 mod cochange;
 mod cycles;
+mod data_root;
 mod defects;
 mod detail;
 mod dirs;

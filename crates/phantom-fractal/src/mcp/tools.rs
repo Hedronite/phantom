@@ -797,7 +797,7 @@ fn single_edit_call(
 
 /// Which single edit an MCP tool asks for.
 #[derive(Debug, Clone, Copy)]
-enum EditKind {
+pub(crate) enum EditKind {
     /// `replace_symbol`.
     Replace,
     /// `insert_after`.
@@ -808,7 +808,7 @@ enum EditKind {
 
 impl EditKind {
     /// The kind `name` asks for, or `None` for any other tool name.
-    fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         match name {
             "replace_symbol" => Some(Self::Replace),
             "insert_after" => Some(Self::InsertAfter),
@@ -818,7 +818,7 @@ impl EditKind {
     }
 
     /// The operation this tool performs.
-    fn operation(self) -> edit::Operation {
+    pub(crate) fn operation(self) -> edit::Operation {
         match self {
             Self::Replace => edit::Operation::Replace,
             Self::InsertAfter => edit::Operation::InsertAfter,
@@ -836,7 +836,7 @@ impl EditKind {
 }
 
 /// One single edit's request.
-fn edit_request(
+pub(crate) fn edit_request(
     arguments: &Map<String, Value>,
     roots: &Roots,
     kind: EditKind,
@@ -867,7 +867,7 @@ fn edit_request(
 }
 
 /// A batch edit's request.
-fn batch_request(
+pub(crate) fn batch_request(
     arguments: &Map<String, Value>,
     roots: &Roots,
 ) -> Result<edit::EditRequest, Failure> {
@@ -929,7 +929,7 @@ fn entry(item: &Value) -> Result<edit::BatchEntry, Failure> {
 }
 
 /// A rename's request, which previews unless `apply` is set.
-fn rename_request(
+pub(crate) fn rename_request(
     arguments: &Map<String, Value>,
     roots: &Roots,
 ) -> Result<edit::rename::RenameRequest, Failure> {
@@ -974,7 +974,7 @@ fn rename_request(
 }
 
 /// A rollback's request.
-fn rollback_request(
+pub(crate) fn rollback_request(
     arguments: &Map<String, Value>,
     roots: &Roots,
 ) -> Result<edit::CheckpointRequest, Failure> {
@@ -990,7 +990,10 @@ fn rollback_request(
     })
 }
 
-fn graph_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<GraphRequest, Failure> {
+pub(crate) fn graph_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<GraphRequest, Failure> {
     let args = Args::new(arguments, &["kind", "focus", "depth", "max_nodes", "repo"])?;
     let kind = args
         .read(args.choice("kind", GraphKind::parse, "kind must be file or symbol"))
@@ -1011,7 +1014,10 @@ fn graph_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<GraphR
         repo: roots.indexed(repo.as_deref())?,
     })
 }
-fn cycles_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<CyclesRequest, Failure> {
+pub(crate) fn cycles_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<CyclesRequest, Failure> {
     let args = Args::new(
         arguments,
         &[
@@ -1042,7 +1048,10 @@ fn cycles_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<Cycle
     })
 }
 
-fn find_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<FindRequest, Failure> {
+pub(crate) fn find_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<FindRequest, Failure> {
     let args = Args::new(arguments, &["query", "repo", "max_tokens"])?;
     let query = args.read(args.required_string("query"));
     let repo = args.read(args.string("repo"));
@@ -1055,7 +1064,10 @@ fn find_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<FindReq
     })
 }
 
-fn show_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<ShowRequest, Failure> {
+pub(crate) fn show_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<ShowRequest, Failure> {
     let args = Args::new(arguments, &["symbol", "id", "repo", "source", "max_tokens"])?;
     let target = args.target()?;
     let repo = args.read(args.string("repo"));
@@ -1070,7 +1082,10 @@ fn show_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<ShowReq
     })
 }
 
-fn calls_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<CallsRequest, Failure> {
+pub(crate) fn calls_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<CallsRequest, Failure> {
     let args = Args::new(arguments, &["symbol", "repo", "max_tokens"])?;
     let symbol = args.read(args.required_string("symbol"));
     let repo = args.read(args.string("repo"));
@@ -1083,7 +1098,10 @@ fn calls_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<CallsR
     })
 }
 
-fn impact_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<ImpactRequest, Failure> {
+pub(crate) fn impact_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<ImpactRequest, Failure> {
     let args = Args::new(
         arguments,
         &[
@@ -1114,7 +1132,10 @@ fn impact_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<Impac
     })
 }
 
-fn rank_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<RankRequest, Failure> {
+pub(crate) fn rank_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<RankRequest, Failure> {
     let args = Args::new(arguments, &["kind", "focus", "limit", "repo", "max_tokens"])?;
     let kind = args
         .read(args.choice("kind", RankKind::parse, "kind must be symbols or files"))
@@ -1133,7 +1154,10 @@ fn rank_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<RankReq
     })
 }
 
-fn map_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<MapRequest, Failure> {
+pub(crate) fn map_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<MapRequest, Failure> {
     let args = Args::new(arguments, &["budget", "focus", "detail", "repo"])?;
     let detail = args
         .read(args.choice(
@@ -1167,7 +1191,7 @@ fn cochange_call(arguments: &Map<String, Value>, roots: &Roots) -> Result<Outcom
 }
 
 /// The same file, limit, tree and budget, for `mode: "count"`.
-fn count_request(request: CochangeRequest) -> CountRequest {
+pub(crate) fn count_request(request: CochangeRequest) -> CountRequest {
     CountRequest {
         file: request.file,
         limit: request.limit,
@@ -1178,7 +1202,7 @@ fn count_request(request: CochangeRequest) -> CountRequest {
 
 /// The request, and whether `mode` is `count`. `min_lift` is for mode
 /// `decayed` only.
-fn cochange_request(
+pub(crate) fn cochange_request(
     arguments: &Map<String, Value>,
     roots: &Roots,
 ) -> Result<(CochangeRequest, bool), Failure> {
@@ -1217,7 +1241,10 @@ fn count_mode(mode: &str) -> Option<bool> {
     }
 }
 
-fn diff_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<DiffRequest, Failure> {
+pub(crate) fn diff_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<DiffRequest, Failure> {
     let args = Args::new(
         arguments,
         &[
@@ -1245,7 +1272,10 @@ fn diff_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<DiffReq
     })
 }
 
-fn path_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<PathRequest, Failure> {
+pub(crate) fn path_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<PathRequest, Failure> {
     let args = Args::new(
         arguments,
         &["from", "to", "max_depth", "max_tokens", "repo"],
@@ -1280,7 +1310,10 @@ fn repos_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<Vec<Pa
     Ok(roots.all().to_vec())
 }
 
-fn status_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<StatusRequest, Failure> {
+pub(crate) fn status_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<StatusRequest, Failure> {
     let args = Args::new(arguments, &["repo"])?;
     let repo = args.string("repo")?;
     Ok(StatusRequest {
@@ -1289,7 +1322,10 @@ fn status_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<Statu
 }
 
 /// `index_repo` takes a root whether or not it has an index yet.
-fn index_request(arguments: &Map<String, Value>, roots: &Roots) -> Result<IndexRequest, Failure> {
+pub(crate) fn index_request(
+    arguments: &Map<String, Value>,
+    roots: &Roots,
+) -> Result<IndexRequest, Failure> {
     let args = Args::new(arguments, &["path", "cochange_days", "cochange_commits"])?;
     let path = args.read(args.required_string("path"));
     let days = args.read(args.integer("cochange_days", 1, u64::from(Window::MAX_DAYS)));

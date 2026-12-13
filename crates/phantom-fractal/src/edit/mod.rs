@@ -687,7 +687,6 @@ mod tests {
                 "pub fn alpha() -> u8 {\n    7\n}\n",
             )],
         )
-        .ok()
         .expect("plan one");
         let two = plan::plan_file(
             root,
@@ -699,7 +698,6 @@ mod tests {
                 "pub fn beta() -> u8 {\n    8\n}\n",
             )],
         )
-        .ok()
         .expect("plan two");
         vec![one, two]
     }
@@ -800,7 +798,6 @@ mod tests {
                     "pub fn alpha() -> u8 {\n    9\n}\n",
                 )],
             )
-            .ok()
             .expect("plan"),
         ];
         let outcome = apply::apply(
@@ -813,7 +810,6 @@ mod tests {
                 preview: true,
             },
         )
-        .ok()
         .expect("preview");
         assert!(outcome.dry_run, "a preview says so");
         assert_eq!(outcome.checkpoint, None, "a preview has no checkpoint");

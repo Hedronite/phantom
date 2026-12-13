@@ -339,7 +339,6 @@ mod span_rules {
                 end: 4,
             },
         )
-        .ok()
         .expect("scan");
         assert!(empty.is_none(), "an empty store has no clash");
         fs::remove_file(&path).ok();
