@@ -2,10 +2,15 @@
 
 All notable changes to the Phantom workspace are documented in this file.
 
-## [Unreleased]
+## [0.3.0] — 2026-12-13
+
+Third published release. Extractor **22**, store schema **6**, envelope **schema 1**, twenty-two commands, fourteen read-only MCP tools and twenty with `--allow-edit`.
 
 ### Added
 
+- **Spans (W22):** every indexed `Item` and `Method` carries its exact byte span, so `show` slices a symbol from its file and an edit rewrites exactly one. `EXTRACTOR_VERSION` moves to 22 while store `SCHEMA_VERSION` stays 6.
+- **Cycles (W22):** `fract cycles` runs an iterative Tarjan SCC over the import or the call graph (`--kind imports|calls`), skips test code with `--exclude-tests` and drops edges below `--min-confidence`. It is read-only, and the MCP `cycles` tool is read-only too.
+- **Checkpoints and span edits (W22):** `fract edit replace|insert-after|delete|batch` writes under the `WriterLock` after a crash-safe checkpoint under `<data>/repos/<key>/checkpoints/<id>/` (directory `0700`, files `0600`), and `fract checkpoint list|show|rollback|prune` manages those snapshots. `fract mcp --allow-edit` adds the six writing tools, for twenty in all; the other fourteen never write.
 - **Rename (W22):** `fract edit rename <SYMBOL> <NEW_NAME> [--apply] [--include-text] [--min-confidence 0.8] [--allow-visibility-change] [--reindex]` previews a rename before it writes: the definition token inside the symbol's stored span, every resolved call site at or above `--min-confidence`, and every `use`/`import`/`export` specifier are high sites; a comment, a macro argument, a TypeScript shorthand property or a dynamic-import string is a `text_match` low site, written only with `--include-text`. `completeness.reasons` names `dynamic_call`, `macro_arg`, `typescript_dynamic_import`, `unapplied_text_match_sites`, `unparsed_file`, `unverified_ast_ref` and `value_reference`, so an inexact answer says why. A Go leading-case change needs `--allow-visibility-change`; a keyword in any target language, a no-op, and a same-file collision are refused. `--apply` writes one checkpoint under the writer lock, and `--reindex` rescues a stale index or refreshes the tree after the write. The MCP `rename_symbol` tool is listed only under `--allow-edit` and previews unless `apply` is true.
 - **Impact:** `intra_repo_exact` beside `exact` in `impact`, `impact --diff` and the MCP `impact` and `diff_impact` replies: true when no reason but `external_users_possible` applies, so every user inside the indexed tree is seen. `exact` and the envelope (`schema` 1) are unchanged.
 
@@ -15,6 +20,11 @@ All notable changes to the Phantom workspace are documented in this file.
 - **TypeScript value references:** a module-level name read as a value, such as `m` in `{ m }`, `{ fn: m }`, `[m]`, `const f = m`, `x = m`, `run(m)`, `m.call(...)` or a default export, is a `value_ref`, so a function stored in a dispatch table or passed as a callback is never `exact`.
 - **Non-callable targets:** a target of any kind but a function, a method, a class or a module (a `const`, `var`, type alias, interface, enum, struct or trait; a module is a container whose members are walked on their own) always carries `value_reference`, counted when value references name it and null otherwise, since the call graph holds calls, not reads.
 - `EXTRACTOR_VERSION` is 22. Every index written by 21 or earlier is refused with `no_index` until it is rebuilt; run `index` again.
+
+### Packaging
+
+- Ten workspace crates at `0.3.0`; `lapis-graph` stays at its exact `=0.1.0` pin and the release adds no dependency.
+- `README.md` and `docs/reference.md` carry `v0.3.0`, extractor **22**, twenty-two commands and the fourteen default / twenty `--allow-edit` MCP tool counts. The README repository pointer stays inside its 1,500-character cap and `SKILL.md` inside its 8,192-byte cap, both unchanged.
 
 ## [0.2.0] — 2026-12-07
 
@@ -61,5 +71,6 @@ First published release of the Phantom code-graph engine on crates.io.
 
 - Ten workspace crates published at `0.1.0` (`phantom-fractal`, `phantom-fractal-extract`, `phantom-fractal-store`, language packs, `phantom-fractal-analyze`, `phantom-fractal-git`, `phantom-fractal-lang`, `phantom-fractal-proto`).
 
+[0.3.0]: https://github.com/Hedronite/phantom/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Hedronite/phantom/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Hedronite/phantom/releases/tag/v0.1.0
