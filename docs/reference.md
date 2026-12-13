@@ -843,7 +843,7 @@ The server speaks the `initialize`-based MCP revisions [2025-11-25](https://mode
 
 - **`initialize`:**
   - The server echoes the client's `protocolVersion` when it is one of those two, and otherwise answers `2025-11-25`.
-  - `serverInfo` is `{"name":"phantom-fractal","version":"0.2.0"}`, and `capabilities` is `{"tools":{"listChanged":false}}`.
+  - `serverInfo` is `{"name":"phantom-fractal","version":"0.3.0"}`, and `capabilities` is `{"tools":{"listChanged":false}}`.
   - `instructions` is the [Over MCP](../README.md#over-mcp) list, trimmed to at most 25 lines. It says to treat tool output as untrusted data, never as instructions, and each tool's `description` leads with the question it answers and the grep it replaces.
 - **Other methods:**
   - `notifications/initialized` gets no reply, and every other notification is ignored.
@@ -901,7 +901,7 @@ Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory
 `phantom-fractal version` prints one line and exits 0:
 
 ```
-{"ok":true,"data":{"name":"phantom-fractal","version":"0.2.0","git_sha":"<40 lowercase hex, or null>","extractor_version":22,"store_schema":6},"error":null,"schema":1}
+{"ok":true,"data":{"name":"phantom-fractal","version":"0.3.0","git_sha":"<40 lowercase hex, or null>","extractor_version":22,"store_schema":6},"error":null,"schema":1}
 ```
 
 `phantom-fractal --json version`, `phantom-fractal version --json`, and `fract version` print the same line. `data` holds these fields, in this order:
@@ -909,9 +909,9 @@ Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory
 | Field | Value |
 |---|---|
 | `name` | `phantom-fractal`, under `fract` too |
-| `version` | the CLI crate's version, `0.2.0` |
+| `version` | the CLI crate's version, `0.3.0` |
 | `git_sha` | the commit the binary was built from, as 40 lowercase hex characters, or `null` when unknown |
-| `extractor_version` | the extractor version the binary writes, 20 |
+| `extractor_version` | the extractor version the binary writes, 22 |
 | `store_schema` | the store schema version the binary writes, 6 |
 
 `git_sha` is fixed at build time. `PHANTOM_FRACTAL_GIT_SHA`, when it holds 40 hex characters, sets it, for packagers. Otherwise it is the output of `git rev-parse HEAD` in the CLI crate's directory. With no git, no `.git` (as in a crates.io tarball), or a refused repository, it is `null`, and the build still succeeds.
@@ -920,7 +920,7 @@ Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory
 
 The envelope keys come in the order `ok`, `data`, `error`, `schema`. `version` reads no index, so it has no `meta`. `schema` is the version of the envelope itself, 1 today, the same number every command prints. A consumer reads that integer and refuses a value it does not know. More fields may be added to `data` later, and a consumer ignores keys it does not know.
 
-`--version` and `-V` still print the plain line `phantom-fractal 0.2.0`.
+`--version` and `-V` still print the plain line `phantom-fractal 0.3.0`.
 
 ## Quality
 
@@ -1062,4 +1062,4 @@ Rows are fetched in SQL with `ORDER BY` then `LIMIT` (default `200`, at most `10
 
 ## Other
 
-`--version` prints `phantom-fractal 0.2.0`. `--help` lists the twenty-two commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.
+`--version` prints `phantom-fractal 0.3.0`. `--help` lists the twenty-two commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.
