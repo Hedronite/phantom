@@ -1,6 +1,6 @@
 # Phantom reference
 
-The full reference for the `phantom-fractal` command line, its replies, and the MCP server. The [README](../README.md) is the front page: what Phantom is, a quick start, agent use, and the quality figures in brief.
+The full reference for the `phantom-fractal` command line, its replies, the MCP server and the HTTP API. The [README](../README.md) is the front page: what Phantom is, a quick start, agent use, and the quality figures in brief.
 
 ## Platforms
 
@@ -14,7 +14,7 @@ Phantom is built and tested on macOS and on Linux, x86_64 and aarch64.
 
 The `phantom-fractal` package builds two binaries from one `main.rs`: `phantom-fractal` and `fract`. Scripts should call `phantom-fractal`, since another program named `fract` may come first on `PATH`.
 
-They have twenty-two commands:
+They have twenty-five commands:
 
 - `index PATH` walks the Rust, Go, and TypeScript files under PATH, extracts their items, imports (`use` paths in Rust, ES imports in TypeScript), and calls, and stores them in a SQLite database in the Phantom data directory. It then builds each package's module tree and resolves calls to edges, as [Calls](#calls) describes, adds `import` and `impl` edges, and stores the rank of the graph, as [Rank](#rank) describes. On a git root it also reads the history and stores which files change together, as [Co-change](#co-change) describes. PATH itself is only read. It holds the database's writer lock while it runs, as [Freshness](#freshness) describes. A second run over an unchanged tree and an unmoved HEAD writes nothing.
 - `find NAME` returns the indexed symbols named exactly NAME as `hits`, each with its kind, visibility, path, and line, ordered by path and then line. Methods are included: a function, struct, enum, trait or module hit gives its bare name, and a method hit gives its qualified name, such as `crate::meta::Meta::page`, since the bare name does not say whose method it is. It returns at most 100; `truncated` is true when more matched. A name that was not indexed returns no hits.
@@ -36,12 +36,17 @@ They have twenty-two commands:
 - `path FROM TO` finds a call path from one symbol to another, as [Path](#path) describes.
 - `repos` lists the indexes in the data directory, and `repos remove KEY` deletes one, as [Registry](#registry) describes.
 - `doctor` checks the data directory, the indexes, and this binary, and repairs nothing, as [Doctor](#doctor) describes.
-- `mcp` serves the same operations to an MCP client over stdin and stdout, for the trees it is started with, as [MCP](#mcp) describes.
+- `mcp` serves the same operations to an MCP client over stdin and stdout, for the trees it is started with, as [MCP](#mcp) describes, including the two workflow prompts `diff_impact_review` and `orient_repo_map`.
+- `mcp-config --harness H` prints, and never writes, the paste-ready MCP server snippet for one of seven harnesses, as [Configuration](#configuration) describes.
+- `serve` serves the same operations over HTTP/1.1 on a Unix socket by default, or on `127.0.0.1` with a bearer token, as [HTTP API](#http-api) describes.
+- `openapi` prints the OpenAPI 3.1 document the HTTP API serves, verbatim, as [HTTP API](#http-api) describes.
 - `version` prints the binary's name, version, and commit, as [Version](#version) describes. It needs no index.
+
+The [Herdr plugin](#herdr-plugin) wraps this command line in a Herdr 0.9.5 workflow plugin with popup actions, a watch pane and worktree hooks.
 
 Run `find`, `callers`, `callees`, `impact`, `order`, `facts`, `cycles`, `show`, `rank`, `map`, `cochange`, `status`, `path`, and `watch` from the directory you indexed, or pass `--repo PATH`, or `--repo KEY` with a key `repos` lists. `find`, `callers`, `callees`, `impact`, `facts`, `show`, `rank`, `cochange`, and `path` also take `--max-tokens N`, which fits the reply into N estimated tokens, as [Budgets](#budgets) describes.
 
-Each command but `mcp` prints one JSON envelope: `{"ok": …, "data": …, "meta": …, "error": …, "schema": 1}`. `meta` is on every success of a command that reads an index, `index` included, and says whether that index is stale, as [Freshness](#freshness) describes; a failure and `version` have none. An error exits with its canon code, for example 2 when the tree has no index yet, 3 when PATH does not exist, and 4 when another writer holds the index. Every command also accepts `--json`, before or after the command name. It changes nothing, since the output is always the envelope.
+Each index, read and write command prints one JSON envelope: `{"ok": …, "data": …, "meta": …, "error": …, "schema": 1}`. `serve` answers each HTTP request with the same envelope; `mcp` speaks JSON-RPC on stdio; `openapi` prints the OpenAPI document verbatim; `mcp-config` prints one harness snippet and writes nothing. `meta` is on every success of a command that reads an index, `index` included, and says whether that index is stale, as [Freshness](#freshness) describes; a failure and `version` have none. An error exits with its canon code, for example 2 when the tree has no index yet, 3 when PATH does not exist, and 4 when another writer holds the index. Every command also accepts `--json`, before or after the command name. It changes nothing, since the output is always the envelope.
 
 ```
 fract index .
@@ -849,8 +854,9 @@ The server speaks the `initialize`-based MCP revisions [2025-11-25](https://mode
   - `notifications/initialized` gets no reply, and every other notification is ignored.
   - `ping` returns `{}`.
   - `tools/list` and `tools/call` are described in [Tools](#tools).
+  - `prompts/list` and `prompts/get` are described in [Prompts](#prompts).
 
-There are no resources, no prompts, no logging, no sampling, no list-changed notifications, and no HTTP transport. The newer revision without `initialize`, which starts with `server/discover`, is not supported. A client that tries `server/discover` first gets `-32002` and can fall back to `initialize`.
+There are no resources, no logging, no sampling, and no list-changed notifications. The MCP server is stdio only and has no HTTP transport; the separate HTTP/1.1 API is [HTTP API](#http-api). The newer revision without `initialize`, which starts with `server/discover`, is not supported. A client that tries `server/discover` first gets `-32002` and can fall back to `initialize`.
 
 | Error | When |
 |---|---|
@@ -858,12 +864,28 @@ There are no resources, no prompts, no logging, no sampling, no list-changed not
 | `-32600` | A JSON array (batches are not supported), a message that is not an object, a bad `jsonrpc`, `method`, or `id`, or a line over 1 MiB. The rest of a long line is discarded, and the server keeps serving. |
 | `-32002` | A request other than `initialize` or `ping` before `initialize`. |
 | `-32601` | An unknown method. |
-| `-32602` | An unknown tool (`index_repo` included, without `--allow-index`), a missing tool name, or `params` or `arguments` that is not an object. |
+| `-32602` | An unknown tool (`index_repo` included, without `--allow-index`), a missing tool name, `params` or `arguments` that is not an object, an unknown or missing prompt name, `arguments` that is not an object, an unknown prompt argument, or a prompt argument whose value is neither string nor number. A bad prompt error message names both `diff_impact_review` and `orient_repo_map`. |
 | `-32603` | A result that could not be encoded. |
 
 Bad tool arguments are not a JSON-RPC error. An unknown argument, a wrong type, a value out of range, a missing required argument, or both or neither of `symbol` and `id` gives a result with `isError: true` and a `usage` envelope.
 
+### Prompts
+
+The server offers two read-only workflow prompts. Both are one `user` message of text, carry no absolute path, working directory or host name, and are answered without an index, a data directory or any `--allow-*` flag: `prompts/list` and `prompts/get` never create a data directory and write nothing.
+
+| Prompt | Arguments | What the text tells the model to do |
+|---|---|---|
+| `diff_impact_review` | `against?`, `scope?` | Call `diff_impact` with `repo` omitted (against HEAD, or the `against` ref), then `callers`, `impact`, `cycles` (`kind: "calls"`) and `cochange` for what changed, and report any `exact: false` with its reasons. |
+| `orient_repo_map` | `focus?`, `budget?` | Call `repo_status` with `repo` omitted, then `repo_map` (budget 1500 when left out, `focus` when given), `top_ranked`, and `show_symbol` with `source: true` plus `callers` for the top symbol. |
+
+- **`prompts/list`** returns `{"prompts":[…]}` in that order. Each entry is `{name, title, description, arguments}`, and each argument is `{name, description, required: false}`. The whole reply line is under 4 KiB (about 1.6 KiB).
+- **`prompts/get`** takes `params.name` and optional `params.arguments`, an object whose values are strings or numbers. It returns `{"description", "messages":[{"role":"user","content":{"type":"text","text":…}}]}`.
+- **Arguments in the text.** An argument is echoed only when it is a plain word: 1 to 64 bytes of ASCII letters, digits, `.`, `_`, `-` or `/`, with no leading `/`, no `..` and no empty segment. Numbers are echoed as their decimal text. Anything else is left to the caller and never copied into the prompt, so a path or host name passed as an argument does not reach the model.
+- **Errors (`E23`).** An unknown or missing or non-string prompt name, a non-object `arguments`, an unknown argument name, or a value that is neither string nor number is JSON-RPC **`-32602`** whose message names both `diff_impact_review` and `orient_repo_map`; never an empty `messages` result.
+
 ### Configuration
+
+`fract mcp-config --harness <omp|opencode|agy|claude|cursor|grok|zed>` prints, and never writes, the paste-ready snippet for one harness, as one JSON line on stdout with exit 0. It reads no `HOME`, data directory, socket or token, creates no file, holds no absolute path, and always runs the canonical `phantom-fractal` binary with `["mcp"]` — read-only, never `fract`, never `--allow-index` or `--allow-edit`. The shapes are `context_servers` (Zed), `mcp` with `type: "local"` and `command: ["phantom-fractal","mcp"]` (OpenCode), and `mcpServers` (`omp`, `agy`, `claude`, `cursor`, `grok`). An unknown or missing `--harness` is a clap usage error, exit 1, with nothing on stdout. The Zed D4 setup, including read-only tool permissions and the two prompts, is in [docs/zed.md](zed.md).
 
 For Claude Code, a project's `.mcp.json`:
 
@@ -895,6 +917,49 @@ For any client that reads an `mcpServers` map:
 ```
 
 Add `"--allow-index"` to `args` to offer `index_repo`. The root is the directory the client starts the server in; add `"--root", "/absolute/path"` for each tree to serve instead. Index each root with `phantom-fractal index PATH` before the first call, or the read tools answer `no_index`.
+
+## HTTP API
+
+`phantom-fractal serve [--socket PATH | --port PORT] [--allow-index] [--allow-edit] [--data-dir PATH]` serves the same operations the command line and the MCP server already serve, over HTTP/1.1. `fract openapi` prints the OpenAPI 3.1 contract verbatim, and `GET /v1/openapi` returns the same document; [openapi/openapi.json](../openapi/openapi.json) is the checked-in copy and the crate embeds an identical copy, with a unit test failing when the two differ.
+
+- **Transport.** By default `serve` binds a Unix domain socket at `<data>/run/api.sock`. The `run/` directory is `0700` and the socket `0600`, so the filesystem is the authentication. `--socket PATH` names another socket. `--port N` binds `127.0.0.1` only (there is no host flag) and requires `Authorization: Bearer <token>` on every request, read from `<data>/run/token` (`0600`, 32 random bytes from `/dev/urandom` as 64 lowercase hex characters, written once and never rotated); a missing, malformed or wrong token is `401` with `WWW-Authenticate: Bearer`. `--port 0` is `usage`, exit 1, and leaves no token file. `--data-dir PATH` points the process at one data directory for `run/` and the indexes; it defaults to the same data directory every other command uses.
+- **Startup and the stale socket (`E6`).** A second server on a live socket is refused as `lock_held`, exit 4, and the first keeps answering. Before binding, an existing socket file is probed with `connect()`; a dead socket is removed and the bind proceeds. A bind that fails is reported as the envelope. The process runs until killed.
+- **Trust gates.** Read routes are always on. `--allow-index` opens `POST /v1/repos/{key}/index` (`index.run`) and `DELETE /v1/repos/{key}` (`repos.remove`, `B6`; still absent from MCP). `--allow-edit` opens the edit and checkpoint routes. A closed gate answers `403` with the envelope, never an empty success.
+- **One contract.** Every handler builds the same request the MCP tool builds and calls the same `ops` function, and answers with the command line's envelope byte for byte, including its failures. A request line over 8 KiB or a header line over 8 KiB is refused (`400`/`431`), more than 64 headers `431`, a body over 1 MiB `413`, an unknown method token `405` with `Allow`, and `HEAD` answers a `GET` route without the body. `Transfer-Encoding` is `400`, `Expect: 100-continue` is `501`, percent-encoded `%2f`, `%5c`, `%00`, `.` or `..` is `400`. Every response says `Connection: close`: one request per connection, no keep-alive, pipelining or chunked encoder.
+- **27 routes, 27 `operationId`s.** The route table, the document and `mcp::tools::list` are checked against one another by unit tests. [docs/openapi-map.md](openapi-map.md) maps every route to its `operationId`, CLI command, MCP tool and trust gate, and lists the deliberate `SURFACE-TRIPLE` exceptions.
+- **Exceptions.** `watch` has no HTTP route (`E14`): it is a foreground daemon that holds the writer lock for its whole life, and `repo.status` / `GET /v1/repos/{key}/status` reports whether the lock is held. `mcp`, `serve` and `mcp-config` have no HTTP route either: `serve` is the HTTP transport, `mcp` is stdio, and `mcp-config` is print-only.
+
+The status follows `error.kind`, never `2xx` on a failure (`E11`):
+
+| Condition | `error.kind` | Status |
+|---|---|---|
+| Success | — | `200` |
+| Usage: bad request line, method or target cap, `Transfer-Encoding`, bad `Content-Length`, unknown or repeated query parameter, bad JSON body, query value out of range | `usage` | `400` |
+| Missing, malformed or wrong bearer token on a `--port` listener | `usage` | `401` with `WWW-Authenticate: Bearer` |
+| Route exists but its flag is off (`--allow-index` / `--allow-edit`) | `usage` | `403` |
+| Path matched no route, or an index key is not registered / the tree is not found | `usage` / `not_found` | `404` |
+| Known path, unsupported method (`PUT`, `OPTIONS`, `TRACE`, `CONNECT`, …) | `usage` | `405` with `Allow` |
+| Tree has no index (keyed read routes) | `no_index` | `409` |
+| Lookup matched several candidates (candidates in `data`) | `ambiguous` | `409` |
+| Stored schema is newer than the binary | `schema_newer` | `412` |
+| Body larger than 1 MiB | `usage` | `413` |
+| Another writer holds the index lock | `lock_held` | `423` |
+| Request line or header line over 8 KiB, more than 64 headers | `usage` | `400` / `431` |
+| `Expect: 100-continue` | `usage` | `501` |
+| Any internal failure that has no kind of its own | — | `500` |
+| `GET /v1/health` (`doctor`), healthy or degraded | — | **always `200`**; `data.ok` carries the verdict (`E13`) |
+
+`serve` opens no outbound connection: its only sockets are the Unix listener or the `127.0.0.1` listener, and a test holds no TCP client socket open. `fract openapi` prints the document verbatim and nothing else; it needs no index, no data directory and no network.
+
+## Herdr plugin
+
+[`herdr-plugin/`](../herdr-plugin/README.md) is a Herdr 0.9.5 workflow plugin, id `hedronite.phantom`, that puts Phantom on the workspace Herdr is already in. It ships `herdr-plugin.toml` and executable POSIX `sh` wrappers under `herdr-plugin/bin/`, with zero `[[build]]` and zero `[[startup]]` entries and no agent-pane input.
+
+- **Five popup actions**, dot-free ids: `map`, `impact-selection` (`contexts = ["selection"]`, reading `selected_text` and the workspace directory from `HERDR_PLUGIN_CONTEXT_JSON`), `diff-impact`, `status` and `cycles`. Each runs the canonical `phantom-fractal` binary from `PATH` (or `PHANTOM_FRACTAL_BIN`) with argv only.
+- **One split pane**, `watch`, runs `phantom-fractal watch` and exits 0 without starting a second writer when the writer lock is held (exit 4, `lock_held`).
+- **Two event hooks**, `worktree.created` (payload `type: worktree_created`) and `worktree.removed` (`worktree_removed`). The created wrapper indexes the new worktree into Phantom's data directory (`PHANTOM_FRACTAL_DATA` honoured) and records its key only in `HERDR_PLUGIN_STATE_DIR`; the removed wrapper removes that key's index with `repos remove`. Neither writes into the plugin directory.
+
+Link and unlink with `herdr plugin link herdr-plugin` and `herdr plugin unlink hedronite.phantom`; [herdr-plugin/README.md](../herdr-plugin/README.md) has the full reference.
 
 ## Version
 
@@ -1062,4 +1127,4 @@ Rows are fetched in SQL with `ORDER BY` then `LIMIT` (default `200`, at most `10
 
 ## Other
 
-`--version` prints `phantom-fractal 0.3.0`. `--help` lists the twenty-two commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.
+`--version` prints `phantom-fractal 0.3.0`. `--help` lists the twenty-five commands with a usage line, and so does a run with no command. `find` matches names only. There is no other command.
