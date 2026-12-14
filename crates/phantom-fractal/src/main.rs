@@ -33,6 +33,7 @@
 
 #![forbid(unsafe_code)]
 
+mod api;
 mod edit;
 mod mcp;
 mod ops;
@@ -467,6 +468,32 @@ enum Command {
         #[arg(long = "root", value_name = "PATH")]
         root: Vec<PathBuf>,
     },
+    /// Serve the same operations over HTTP/1.1, on a Unix socket by
+    /// default, or on loopback with a bearer token.
+    Serve {
+        /// The Unix socket to bind. Defaults to `run/api.sock` under the
+        /// data directory.
+        #[arg(long, value_name = "PATH", conflicts_with = "port")]
+        socket: Option<PathBuf>,
+        /// Bind 127.0.0.1 on this port instead of the Unix socket, and
+        /// require the bearer token in `run/token`.
+        #[arg(long, value_name = "PORT")]
+        port: Option<u16>,
+        /// Offer `POST /v1/repos/{key}/index` and `DELETE
+        /// /v1/repos/{key}`, which write the data directory.
+        #[arg(long)]
+        allow_index: bool,
+        /// Offer the edit and checkpoint routes, which write the tree.
+        #[arg(long)]
+        allow_edit: bool,
+        /// The data directory holding `run/` for this server; it also
+        /// decides which indexes the routes can reach. Defaults to the
+        /// same directory every other command uses.
+        #[arg(long, value_name = "PATH")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Print the OpenAPI 3.1 document the HTTP API serves, and nothing else.
+    Openapi,
 }
 
 #[derive(Subcommand)]
@@ -816,6 +843,8 @@ impl Command {
             | Self::Repos { .. }
             | Self::Doctor
             | Self::Version
+            | Self::Serve { .. }
+            | Self::Openapi
             | Self::Mcp { .. } => None,
         }
     }
@@ -885,18 +914,30 @@ fn main() -> ExitCode {
         Err(err) => return clap_exit(&err),
     };
     resolve_repo_key(&mut cli.command);
-    match cli.command {
-        Command::Index {
-            path,
-            cochange_days,
-            cochange_commits,
-        } => emit(ops::index(&IndexRequest {
-            path,
-            window: Window {
-                days: cochange_days,
-                max_commits: cochange_commits,
-            },
-        })),
+    dispatch(cli.command)
+}
+
+/// Every command, in five groups so each dispatcher stays under the crate's
+/// CRAP ceiling (`rust-tops.yaml`). A group hands back a command it does not
+/// own, and only [`dispatch_surface`] is total.
+fn dispatch(command: Command) -> ExitCode {
+    let mut pending = Some(command);
+    dispatch_read(&mut pending)
+        .or_else(|| dispatch_show(&mut pending))
+        .or_else(|| dispatch_impact(&mut pending))
+        .or_else(|| dispatch_order(&mut pending))
+        .or_else(|| dispatch_facts_cycles(&mut pending))
+        .or_else(|| dispatch_map(&mut pending))
+        .or_else(|| dispatch_graph(&mut pending))
+        .or_else(|| dispatch_views(&mut pending))
+        .or_else(|| dispatch_write(&mut pending))
+        .or_else(|| dispatch_process(&mut pending))
+        .unwrap_or_else(|| dispatch_surface(&mut pending))
+}
+
+/// The name lookups: find, callers and callees.
+fn dispatch_read(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Find {
             query,
             repo,
@@ -924,6 +965,52 @@ fn main() -> ExitCode {
             repo,
             max_tokens,
         })),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// One symbol in full, and a call path between two.
+fn dispatch_show(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
+        Command::Show {
+            symbol,
+            id,
+            repo,
+            source,
+            max_tokens,
+        } => show_command(ShowCommand {
+            symbol,
+            id,
+            repo,
+            source,
+            max_tokens,
+        }),
+        Command::Path {
+            from,
+            to,
+            max_depth,
+            max_tokens,
+            repo,
+        } => emit(ops::symbol_path(&PathRequest {
+            from,
+            to,
+            max_depth,
+            repo,
+            max_tokens,
+        })),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// What a change to one symbol reaches, or to the diff.
+fn dispatch_impact(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Impact {
             symbol,
             diff,
@@ -952,11 +1039,50 @@ fn main() -> ExitCode {
             limit,
             max_tokens,
         }),
-
-        Command::Edit { action } => edit_reply(action),
-        Command::Checkpoint { action } => {
-            emit(edit::dispatch_checkpoint(&checkpoint_request(action)))
+        other => {
+            *pending = Some(other);
+            return None;
         }
+    })
+}
+
+/// The advisory work-tree ordering.
+fn dispatch_order(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
+        Command::Order {
+            diff,
+            against,
+            allow_stale,
+            repo,
+            depth,
+            min_confidence,
+            limit,
+            max_tokens,
+        } => emit_order(ops::dispatch_order(
+            diff,
+            OrderRequest {
+                against,
+                repo,
+                options: ImpactOptions {
+                    max_depth: depth,
+                    min_confidence,
+                    include_tests: true,
+                },
+                allow_stale,
+                limit,
+                max_tokens,
+            },
+        )),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The SQL-capped facts and the cycle list.
+fn dispatch_facts_cycles(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Facts {
             kind,
             lang,
@@ -983,43 +1109,52 @@ fn main() -> ExitCode {
             max_tokens,
             repo,
         })),
-        Command::Order {
-            diff,
-            against,
-            allow_stale,
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The budgeted repo map.
+fn dispatch_map(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
+        Command::Map {
+            budget,
+            focus,
+            detail,
             repo,
+        } => emit(ops::map(&MapRequest {
+            budget,
+            focus,
+            // clap admits only the three names.
+            detail: ops::map::detail(&detail).unwrap_or_default(),
+            repo,
+        })),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The graph snapshot and the ranked list.
+fn dispatch_graph(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
+        Command::Graph {
+            kind,
+            focus,
             depth,
-            min_confidence,
-            limit,
-            max_tokens,
-        } => emit_order(ops::dispatch_order(
-            diff,
-            OrderRequest {
-                against,
-                repo,
-                options: ImpactOptions {
-                    max_depth: depth,
-                    min_confidence,
-                    include_tests: true,
-                },
-                allow_stale,
-                limit,
-                max_tokens,
-            },
-        )),
-        Command::Show {
-            symbol,
-            id,
+            max_nodes,
             repo,
-            source,
-            max_tokens,
-        } => show_command(ShowCommand {
-            symbol,
-            id,
+        } => emit(ops::graph(&GraphRequest {
+            // clap admits only the two names.
+            kind: GraphKind::parse(&kind).unwrap_or_default(),
+            focus,
+            depth,
+            max_nodes,
             repo,
-            source,
-            max_tokens,
-        }),
+        })),
         Command::Rank {
             files,
             symbols: _,
@@ -1038,6 +1173,16 @@ fn main() -> ExitCode {
             repo,
             max_tokens,
         })),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// Co-change, freshness and the watcher.
+fn dispatch_views(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Cochange {
             file,
             count,
@@ -1055,32 +1200,6 @@ fn main() -> ExitCode {
             };
             cochange_command(request, count)
         }
-        Command::Map {
-            budget,
-            focus,
-            detail,
-            repo,
-        } => emit(ops::map(&MapRequest {
-            budget,
-            focus,
-            // clap admits only the three names.
-            detail: ops::map::detail(&detail).unwrap_or_default(),
-            repo,
-        })),
-        Command::Graph {
-            kind,
-            focus,
-            depth,
-            max_nodes,
-            repo,
-        } => emit(ops::graph(&GraphRequest {
-            // clap admits only the two names.
-            kind: GraphKind::parse(&kind).unwrap_or_default(),
-            focus,
-            depth,
-            max_nodes,
-            repo,
-        })),
         Command::Status { repo } => emit(ops::status(&StatusRequest { repo })),
         Command::Watch {
             repo,
@@ -1093,33 +1212,104 @@ fn main() -> ExitCode {
             debounce: Duration::from_millis(debounce_ms),
             max_batches,
         }),
-        Command::Path {
-            from,
-            to,
-            max_depth,
-            max_tokens,
-            repo,
-        } => emit(ops::symbol_path(&PathRequest {
-            from,
-            to,
-            max_depth,
-            repo,
-            max_tokens,
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The commands that write: the index, edits, checkpoints, the registry.
+fn dispatch_write(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
+        Command::Index {
+            path,
+            cochange_days,
+            cochange_commits,
+        } => emit(ops::index(&IndexRequest {
+            path,
+            window: Window {
+                days: cochange_days,
+                max_commits: cochange_commits,
+            },
         })),
+        Command::Edit { action } => edit_reply(action),
+        Command::Checkpoint { action } => {
+            emit(edit::dispatch_checkpoint(&checkpoint_request(action)))
+        }
         Command::Repos { action } => repos_command(action),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The MCP server, which reads stdin until it closes.
+fn mcp_command(allow: &mcp::Allow, root: &[PathBuf]) -> ExitCode {
+    mcp::serve(*allow, root)
+}
+
+/// The HTTP server, which runs until the process is killed.
+fn serve_command(options: &api::ServeOptions) -> ExitCode {
+    api::serve(options)
+}
+
+/// The process facts: what this binary is, and what the data directory is.
+fn dispatch_process(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Doctor => emit(ops::doctor(&DoctorRequest)),
         Command::Version => emit(ops::version(&VersionRequest)),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The surfaces that are not an index read: process facts and the servers.
+fn dispatch_surface(pending: &mut Option<Command>) -> ExitCode {
+    let Some(command) = pending.take() else {
+        return emit::<()>(Err(ops::Failure::new(
+            phantom_fractal_proto::ErrorKind::Usage,
+            "this command has no dispatcher",
+        )));
+    };
+    match command {
         Command::Mcp {
             allow_index,
             allow_edit,
             root,
-        } => mcp::serve(
-            mcp::Allow {
+        } => mcp_command(
+            &mcp::Allow {
                 index: allow_index,
                 edit: allow_edit,
             },
             &root,
         ),
+        Command::Serve {
+            socket,
+            port,
+            allow_index,
+            allow_edit,
+            data_dir,
+        } => serve_command(&api::ServeOptions {
+            socket,
+            port,
+            allow_index,
+            allow_edit,
+            data_dir,
+        }),
+        Command::Openapi => api::print_document(),
+        // The four dispatchers before this one own every other command, so
+        // no real command reaches here.
+        other => {
+            drop(other);
+            emit::<()>(Err(ops::Failure::new(
+                phantom_fractal_proto::ErrorKind::Usage,
+                "this command has no dispatcher",
+            )))
+        }
     }
 }
 

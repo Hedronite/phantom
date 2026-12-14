@@ -1,0 +1,1931 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Phantom API",
+    "version": "0.3.0",
+    "description": "The same operations the `phantom-fractal` command line and the MCP server serve, over HTTP/1.1. One request per connection. The default listener is a Unix domain socket at `<data>/run/api.sock` (directory 0700, socket 0600): the filesystem is the authentication. `--port N` binds 127.0.0.1 only and requires `Authorization: Bearer <token>` from `<data>/run/token` (0600). Every reply is the command line's JSON envelope, and every failure kind keeps its status: usage 400, not found 404, no index 409, ambiguous 409, schema newer 412, lock held 423. A missing or wrong token is 401 and always answers with the envelope; a route whose flag is off is 403 and never an empty success. Read routes are always on; `POST …/index` and `DELETE /v1/repos/{key}` need `--allow-index`; the edit and checkpoint routes need `--allow-edit`.",
+    "license": {
+      "name": "MIT OR Apache-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost",
+      "description": "A Unix domain socket, or 127.0.0.1 with a bearer token."
+    }
+  ],
+  "tags": [
+    {
+      "name": "phantom",
+      "description": "Code graph, impact and cycles."
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "operationId": "system.doctor",
+        "summary": "Health of the data directory, the indexes and this binary; always 200, and `ok` carries the verdict.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read"
+      }
+    },
+    "/v1/version": {
+      "get": {
+        "operationId": "system.version",
+        "summary": "The binary's name, version, commit, extractor version and store schema.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read"
+      }
+    },
+    "/v1/openapi": {
+      "get": {
+        "operationId": "system.openapi",
+        "summary": "This document, verbatim.",
+        "tags": [
+          "phantom"
+        ],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI 3.1 document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "x-gate": "read"
+      }
+    },
+    "/v1/repos": {
+      "get": {
+        "operationId": "repos.list",
+        "summary": "The indexes in the data directory, by key.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read"
+      }
+    },
+    "/v1/repos/{key}/status": {
+      "get": {
+        "operationId": "repo.status",
+        "summary": "Whether the index is stale, and why.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/symbols": {
+      "get": {
+        "operationId": "symbols.find",
+        "summary": "Indexed symbols by name.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The name to find."
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Fit the reply into this many estimated tokens."
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/symbols/{sym}": {
+      "get": {
+        "operationId": "symbols.show",
+        "summary": "One symbol's detail, members, callers and callees.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "sym",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A symbol as `show` takes it: a bare name, a qualified name, or a stable key."
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Also return the symbol's source lines."
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Fit the reply into this many estimated tokens."
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/symbols/{sym}/callers": {
+      "get": {
+        "operationId": "symbols.callers",
+        "summary": "The resolved calls to one symbol.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "sym",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A symbol as `show` takes it: a bare name, a qualified name, or a stable key."
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Fit the reply into this many estimated tokens."
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/symbols/{sym}/callees": {
+      "get": {
+        "operationId": "symbols.callees",
+        "summary": "The resolved calls one symbol makes.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "sym",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A symbol as `show` takes it: a bare name, a qualified name, or a stable key."
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Fit the reply into this many estimated tokens."
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/impact": {
+      "post": {
+        "operationId": "impact.symbol",
+        "summary": "What a change to one symbol reaches; `diff: true` walks the work-tree diff instead (`impact.diff`).",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "diff": {
+                    "type": "boolean",
+                    "description": "Walk the work-tree diff (`impact.diff`)."
+                  },
+                  "against": {
+                    "type": "string"
+                  },
+                  "depth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "min_confidence": {
+                    "type": "number"
+                  },
+                  "no_tests": {
+                    "type": "boolean"
+                  },
+                  "summary": {
+                    "type": "boolean"
+                  },
+                  "summary_only": {
+                    "type": "boolean",
+                    "description": "`diff` only."
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}/order": {
+      "post": {
+        "operationId": "order.diff",
+        "summary": "Deterministic advisory ordering for the work-tree diff.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "against": {
+                    "type": "string"
+                  },
+                  "depth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "min_confidence": {
+                    "type": "number"
+                  },
+                  "no_tests": {
+                    "type": "boolean"
+                  },
+                  "allow_stale": {
+                    "type": "boolean"
+                  },
+                  "limit": {
+                    "type": "integer"
+                  },
+                  "max_tokens": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}/facts": {
+      "post": {
+        "operationId": "facts.query",
+        "summary": "SQL-capped structural facts.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "summary",
+                      "items",
+                      "imports",
+                      "calls",
+                      "import-edges"
+                    ]
+                  },
+                  "lang": {
+                    "type": "string",
+                    "enum": [
+                      "rust",
+                      "go",
+                      "ts"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "limit": {
+                    "type": "integer"
+                  },
+                  "max_tokens": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}/cycles": {
+      "get": {
+        "operationId": "graph.cycles",
+        "summary": "Strongly connected components of the import or call graph.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "imports or calls."
+          },
+          {
+            "name": "min_confidence",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": ""
+          },
+          {
+            "name": "exclude_tests",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": ""
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/rank": {
+      "get": {
+        "operationId": "rank.top",
+        "summary": "The best-ranked symbols or files.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "symbols or files."
+          },
+          {
+            "name": "focus",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "An indexed file to personalise the rank to."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/map": {
+      "post": {
+        "operationId": "map.render",
+        "summary": "A ranked repo map packed into a token budget.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "budget"
+                ],
+                "properties": {
+                  "budget": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "focus": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "detail": {
+                    "type": "string",
+                    "enum": [
+                      "files",
+                      "symbols",
+                      "full"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}/graph": {
+      "get": {
+        "operationId": "graph.snapshot",
+        "summary": "The index as one graph snapshot.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "file or symbol."
+          },
+          {
+            "name": "focus",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          },
+          {
+            "name": "max_nodes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/cochange/{path}": {
+      "get": {
+        "operationId": "cochange.file",
+        "summary": "Files that tend to change with one file.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A repo-relative file path. Send its slashes literally; `%2f` is refused."
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "decayed or count."
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "The CLI's --count; the same as mode=count."
+          },
+          {
+            "name": "min_lift",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": ""
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/path": {
+      "get": {
+        "operationId": "graph.path",
+        "summary": "A call path from one symbol to another.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "read",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          },
+          {
+            "name": "max_depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          },
+          {
+            "name": "max_tokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/index": {
+      "post": {
+        "operationId": "index.run",
+        "summary": "Index or refresh a tree. Needs --allow-index.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "index",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "cochange_days": {
+                    "type": "integer"
+                  },
+                  "cochange_commits": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}": {
+      "delete": {
+        "operationId": "repos.remove",
+        "summary": "Delete one index from the data directory. Needs --allow-index.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "index",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/edits": {
+      "post": {
+        "operationId": "edit.replace",
+        "summary": "Replace, insert after, or delete one symbol's span behind a checkpoint. Needs --allow-edit.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "edit",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "symbol"
+                ],
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "replace",
+                      "insert-after",
+                      "delete"
+                    ],
+                    "description": "The operation; `edit.replace`, `edit.insert_after` and `edit.delete` share this route."
+                  },
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  },
+                  "reindex": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}/edits/rename": {
+      "post": {
+        "operationId": "edit.rename",
+        "summary": "Preview-first rename of one symbol. Needs --allow-edit.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "edit",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "symbol",
+                  "new_name"
+                ],
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "new_name": {
+                    "type": "string"
+                  },
+                  "apply": {
+                    "type": "boolean"
+                  },
+                  "include_text": {
+                    "type": "boolean"
+                  },
+                  "min_confidence": {
+                    "type": "number"
+                  },
+                  "allow_visibility_change": {
+                    "type": "boolean"
+                  },
+                  "reindex": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}/edits/batch": {
+      "post": {
+        "operationId": "edit.batch",
+        "summary": "Apply a list of edits as one checkpoint. Needs --allow-edit.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "edit",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "edits"
+                ],
+                "properties": {
+                  "edits": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "op",
+                        "symbol"
+                      ],
+                      "properties": {
+                        "op": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "insert-after",
+                            "delete"
+                          ]
+                        },
+                        "symbol": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  },
+                  "reindex": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repos/{key}/checkpoints": {
+      "get": {
+        "operationId": "checkpoint.list",
+        "summary": "Every checkpoint, newest first. Needs --allow-edit.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "edit",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "checkpoint.prune",
+        "summary": "Drop checkpoints beyond the limits. Needs --allow-edit.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "edit",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "max_count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          },
+          {
+            "name": "max_age_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": ""
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/checkpoints/{id}": {
+      "get": {
+        "operationId": "checkpoint.show",
+        "summary": "One checkpoint, with its files. Needs --allow-edit.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "edit",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A checkpoint id."
+          }
+        ]
+      }
+    },
+    "/v1/repos/{key}/checkpoints/{id}/rollback": {
+      "post": {
+        "operationId": "checkpoint.rollback",
+        "summary": "Restore one checkpoint. Needs --allow-edit.",
+        "tags": [
+          "phantom"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "412": {
+            "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-gate": "edit",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+-[0-9a-f]{8}$"
+            },
+            "description": "The index key `repos.list` reports."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A checkpoint id."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "reindex": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Required only on a TCP listener; read from `<data>/run/token`."
+      }
+    },
+    "schemas": {
+      "Envelope": {
+        "type": "object",
+        "required": [
+          "ok",
+          "data",
+          "error",
+          "schema"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "data": {},
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Error"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema": {
+            "type": "integer",
+            "const": 1
+          },
+          "meta": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "kind",
+          "message",
+          "exit"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "usage",
+              "no_index",
+              "not_found",
+              "lock_held",
+              "schema_newer",
+              "ambiguous"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "exit": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "responses": {
+      "Envelope": {
+        "description": "One JSON envelope, the same line the command line prints.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Envelope"
+            }
+          }
+        }
+      },
+      "Error": {
+        "description": "One JSON envelope whose `ok` is false and whose status follows `error.kind`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Envelope"
+            }
+          }
+        }
+      }
+    }
+  },
+  "x-surface-exceptions": {
+    "note": "Operations that are deliberately not HTTP routes, and routes with no MCP tool.",
+    "cli_only": [
+      {
+        "command": "watch",
+        "operationId": "index.watch",
+        "reason": "A foreground daemon that holds the writer lock for its whole life; `repo.status` reports whether one is running."
+      },
+      {
+        "command": "mcp",
+        "operationId": null,
+        "reason": "A transport (stdio JSON-RPC), not an operation."
+      },
+      {
+        "command": "serve",
+        "operationId": null,
+        "reason": "A transport (this API), not an operation."
+      },
+      {
+        "command": "mcp-config",
+        "operationId": "system.mcp_config",
+        "reason": "Prints a harness snippet for a human to paste; it reads no index and writes nothing."
+      }
+    ],
+    "no_mcp_tool": [
+      "order.diff",
+      "facts.query",
+      "system.doctor",
+      "system.version",
+      "system.openapi",
+      "repos.remove",
+      "checkpoint.list",
+      "checkpoint.show",
+      "checkpoint.prune"
+    ],
+    "shared_route_operations": [
+      {
+        "route": "POST /v1/repos/{key}/impact",
+        "operationIds": [
+          "impact.symbol",
+          "impact.diff"
+        ]
+      },
+      {
+        "route": "POST /v1/repos/{key}/edits",
+        "operationIds": [
+          "edit.replace",
+          "edit.insert_after",
+          "edit.delete"
+        ]
+      },
+      {
+        "route": "POST /v1/repos/{key}/checkpoints/{id}/rollback",
+        "operationIds": [
+          "checkpoint.rollback"
+        ]
+      }
+    ]
+  }
+}

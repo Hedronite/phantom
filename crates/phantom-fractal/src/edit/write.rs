@@ -616,7 +616,7 @@ mod branches {
         let root = Scratch::new("land").expect("scratch");
         let target = root.path().join("target.rs");
         fs::write(&target, b"before").expect("file");
-        let (dev, ino) = identity(&target).ok().expect("identity");
+        let (dev, ino) = identity(&target).expect("identity");
         // Block the temporary name with a directory, so the exclusive
         // create fails.
         let mut temp = target.file_name().unwrap_or_default().to_os_string();

@@ -870,9 +870,9 @@ mod tests {
 
     #[test]
     fn facts_limit_note_only_above_cap() {
-        let at_cap = FactsLimit::new(Some(1000)).ok().expect("limit");
+        let at_cap = FactsLimit::new(Some(1000)).expect("limit");
         assert!(at_cap.note().is_none());
-        let over = FactsLimit::new(Some(1001)).ok().expect("limit");
+        let over = FactsLimit::new(Some(1001)).expect("limit");
         let note = over.note().expect("note");
         assert_eq!(note.asked, 1001);
         assert_eq!(note.used, 1000);
@@ -975,7 +975,7 @@ mod tests {
             limit: None,
             max_tokens: None,
         };
-        let filter = store_filter(&req).ok().expect("filter");
+        let filter = store_filter(&req).expect("filter");
         assert_eq!(filter.lang.as_deref(), Some("go"));
         assert_eq!(filter.visibility, Some(vec!["public".to_owned()]));
     }
@@ -1063,7 +1063,7 @@ mod tests {
             limit: None,
             stale_cause: None,
         };
-        let fitted = fit(data, Some(200), &meta).ok().expect("fit");
+        let fitted = fit(data, Some(200), &meta).expect("fit");
         assert_eq!(fitted.truncated, Some(true));
         let value = serde_json::to_value(&fitted).expect("json");
         assert!(value["tokens"]["omitted"].as_u64().is_some_and(|n| n > 0));

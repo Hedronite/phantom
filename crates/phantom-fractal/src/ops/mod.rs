@@ -131,6 +131,16 @@ enum FailureData {
     DidYouMean(DidYouMean),
 }
 
+impl std::fmt::Debug for Failure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Failure")
+            .field("kind", &self.kind)
+            .field("message", &self.message)
+            .finish()
+    }
+}
+
 impl Failure {
     pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
@@ -138,6 +148,17 @@ impl Failure {
             message: message.into(),
             data: None,
         }
+    }
+
+    /// The kind this failure carries, which the HTTP API maps to a status.
+    pub(crate) fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    /// The message, for a test that pins which refusal it saw.
+    #[cfg(test)]
+    pub(crate) fn message(&self) -> &str {
+        &self.message
     }
 
     /// `Ambiguous`, with the candidates as the envelope's `data`.
@@ -230,4 +251,18 @@ pub(crate) fn has_index(root: &Path) -> bool {
 pub(crate) fn canonical_repo(repo: &Path) -> Result<std::path::PathBuf, Failure> {
     repo.canonicalize()
         .map_err(|_| Failure::new(ErrorKind::NotFound, "repo path not found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_debugs_as_its_kind_and_message() {
+        let failure = Failure::new(ErrorKind::LockHeld, "held");
+        let text = format!("{failure:?}");
+        assert!(text.contains("Failure"), "{text}");
+        assert!(text.contains("LockHeld"), "{text}");
+        assert!(text.contains("held"), "{text}");
+    }
 }

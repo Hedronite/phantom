@@ -344,7 +344,7 @@ mod coverage {
         fs::write(root.join("src/a.rs"), BEFORE)?;
         Ok(Planned {
             rel_path: "src/a.rs".to_owned(),
-            source: write::read_source(root, "src/a.rs").ok().expect("source"),
+            source: write::read_source(root, "src/a.rs").expect("source"),
             after: AFTER.as_bytes().to_vec(),
             changes: Vec::new(),
         })

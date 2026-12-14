@@ -790,7 +790,27 @@ pub fn index_database_path(repo: &Path) -> std::path::PathBuf {
         .join("graph.db")
 }
 
+/// The data directory this process reads and writes: [`set_data_root`]
+/// when one was set, else `PHANTOM_FRACTAL_DATA`, else the platform
+/// default. `serve --data-dir` sets it once at startup.
+pub fn data_root() -> std::path::PathBuf {
+    data_home()
+}
+
+/// Points every index path in this process at `path`. The first call wins,
+/// so a later one changes nothing and returns false. Setting it after a
+/// store was opened is a caller bug; nothing here reopens a store.
+pub fn set_data_root(path: &std::path::Path) -> bool {
+    DATA_ROOT.set(path.to_path_buf()).is_ok()
+}
+
+/// The [`set_data_root`] override, once per process.
+static DATA_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 fn data_home() -> std::path::PathBuf {
+    if let Some(root) = DATA_ROOT.get() {
+        return root.clone();
+    }
     if let Some(over) = std::env::var_os("PHANTOM_FRACTAL_DATA") {
         return std::path::PathBuf::from(over);
     }

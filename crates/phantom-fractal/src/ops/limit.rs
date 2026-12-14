@@ -59,7 +59,7 @@ mod tests {
     fn only_a_limit_above_the_cap_is_noted() {
         assert!(Limit::new(0).is_err());
         for asked in [1, 20, LIMIT_CAP] {
-            let limit = Limit::new(asked).ok().expect("in range");
+            let limit = Limit::new(asked).expect("in range");
             assert_eq!((limit.used(), limit.note()), (asked, None));
             assert_eq!(
                 (limit.truncated(false), limit.truncated(true)),
@@ -67,7 +67,7 @@ mod tests {
             );
         }
         for asked in [LIMIT_CAP + 1, 200, u64::MAX] {
-            let limit = Limit::new(asked).ok().expect("clamped");
+            let limit = Limit::new(asked).expect("clamped");
             let note = limit.note().expect("noted");
             assert_eq!(limit.used(), LIMIT_CAP);
             assert!(limit.truncated(false) && limit.truncated(true));

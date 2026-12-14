@@ -15,9 +15,9 @@
 
 mod describe;
 mod frame;
-mod roots;
+pub(crate) mod roots;
 mod rpc;
-mod tools;
+pub(crate) mod tools;
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
