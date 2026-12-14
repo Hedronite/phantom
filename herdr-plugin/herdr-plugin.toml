@@ -1,0 +1,69 @@
+# Phantom workflow plugin for Herdr 0.9.5 and newer.
+#
+# Zero [[build]] and zero [[startup]] entries: the plugin ships only this
+# manifest and the wrapper scripts under bin/. Nothing is compiled at link
+# or install time, no daemon starts with Herdr, and no command sends input
+# to an agent pane. Every wrapper runs the canonical `phantom-fractal`
+# binary from PATH (or PHANTOM_FRACTAL_BIN when set) and talks only to the
+# tree it is given and to Phantom's own data directory.
+#
+# Action, pane and link-handler ids carry no dots; the plugin id and the
+# event names do (worktree.created, worktree.removed), while the event
+# payload's own `type` is underscored (worktree_created, worktree_removed).
+
+id = "hedronite.phantom"
+name = "Phantom"
+version = "0.3.0"
+min_herdr_version = "0.9.5"
+description = "Code graph, impact and cycles from the Phantom index."
+platforms = ["linux", "macos"]
+
+[[actions]]
+id = "map"
+title = "Phantom: repo map"
+description = "A ranked map of the workspace within a token budget, in a popup."
+contexts = ["workspace", "pane"]
+command = ["bin/phantom-map.sh"]
+
+[[actions]]
+id = "impact-selection"
+title = "Phantom: impact of selection"
+description = "What a change to the selected symbol name reaches, in a popup."
+contexts = ["selection"]
+command = ["bin/phantom-impact-selection.sh"]
+
+[[actions]]
+id = "diff-impact"
+title = "Phantom: impact of the diff"
+description = "What the work-tree diff changes and what depends on it, in a popup."
+contexts = ["workspace", "pane"]
+command = ["bin/phantom-diff-impact.sh"]
+
+[[actions]]
+id = "status"
+title = "Phantom: index status"
+description = "Whether the index is stale, and why, in a popup."
+contexts = ["workspace", "pane"]
+command = ["bin/phantom-status.sh"]
+
+[[actions]]
+id = "cycles"
+title = "Phantom: cycles"
+description = "Modules or symbols that depend on each other in a cycle, in a popup."
+contexts = ["workspace", "pane"]
+command = ["bin/phantom-cycles.sh"]
+
+[[panes]]
+id = "watch"
+title = "Phantom watch"
+description = "Keep the workspace's Phantom index fresh while you work."
+placement = "split"
+command = ["bin/phantom-watch.sh"]
+
+[[events]]
+on = "worktree.created"
+command = ["bin/phantom-worktree-created.sh"]
+
+[[events]]
+on = "worktree.removed"
+command = ["bin/phantom-worktree-removed.sh"]
