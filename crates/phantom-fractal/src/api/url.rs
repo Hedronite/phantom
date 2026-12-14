@@ -86,17 +86,19 @@ pub(crate) fn decode(text: &str) -> Result<String, Failure> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'%' {
-            out.push(bytes[index]);
+    while let Some(byte) = bytes.get(index).copied() {
+        if byte != b'%' {
+            out.push(byte);
             index += 1;
             continue;
         }
         let escape = bytes
             .get(index + 1..index + 3)
             .ok_or_else(|| refuse("a percent escape is cut short"))?;
-        let byte = unhex(escape[0], escape[1])
-            .ok_or_else(|| refuse("a percent escape is not hexadecimal"))?;
+        let (Some(high), Some(low)) = (escape.first().copied(), escape.get(1).copied()) else {
+            return Err(refuse("a percent escape is cut short"));
+        };
+        let byte = unhex(high, low).ok_or_else(|| refuse("a percent escape is not hexadecimal"))?;
         if matches!(byte, b'/' | b'\\' | 0) {
             return Err(refuse(
                 "a percent escape names a separator or NUL, which is refused",

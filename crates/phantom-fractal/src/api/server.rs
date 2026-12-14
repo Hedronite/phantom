@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn a_token_file_is_written_once_with_mode_0600() {
         let dir = std::env::temp_dir().join(format!("phantom-token-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("token");
         let first = create_token(&path).expect("writes");
@@ -358,13 +358,13 @@ mod tests {
             token(&dir).is_err(),
             "a damaged file is refused, not replaced"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
     fn the_run_directory_is_private() {
         let dir = std::env::temp_dir().join(format!("phantom-run-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         let inner = dir.join("run");
         create_dir(&inner).expect("creates");
         let mode = std::fs::metadata(&inner)
@@ -374,7 +374,7 @@ mod tests {
             & 0o777;
         assert_eq!(mode, 0o700);
         create_dir(&inner).expect("an existing directory is fine");
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn a_live_socket_is_a_refusal_and_a_dead_one_is_cleared() {
         let dir = std::env::temp_dir().join(format!("phantom-sock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("api.sock");
         let live = bind_socket(&path).expect("binds");
@@ -414,13 +414,13 @@ mod tests {
         assert!(path.exists(), "the socket file stays after the listener");
         let again = bind_socket(&path).expect("clears the dead socket");
         drop(again);
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
     fn the_accept_loop_answers_one_connection() {
         let dir = std::env::temp_dir().join(format!("phantom-accept-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("s");
         let listener = UnixListener::bind(&path).expect("binds");
@@ -448,7 +448,7 @@ mod tests {
         assert!(body.contains("\"schema\":1"), "{body}");
         // The sender is gone with the loop, so the workers end here.
         std::thread::sleep(std::time::Duration::from_millis(50));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(&client.join().expect("client"), b"pong");
         let listening = Listening::Tcp(listener);
         let client = std::thread::spawn(move || {
-            let _ = TcpStream::connect(("127.0.0.1", port));
+            drop(TcpStream::connect(("127.0.0.1", port)));
         });
         let accepted = listening.accept().expect("accepts");
         assert!(matches!(accepted, Stream::Tcp(_)));
@@ -484,7 +484,7 @@ mod tests {
     fn a_missing_token_is_created_and_an_unreadable_one_is_refused() {
         let dir =
             std::env::temp_dir().join(format!("phantom-token-missing-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let created = token(&dir).expect("creates one");
         assert_eq!(created.len(), 64);
@@ -499,13 +499,13 @@ mod tests {
             reported.contains("the token file could not be read"),
             "{reported}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
     fn a_token_race_reads_the_winner_and_a_bad_place_is_refused() {
         let dir = std::env::temp_dir().join(format!("phantom-token-race-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("token");
         let winner = "b".repeat(64);
@@ -518,14 +518,14 @@ mod tests {
             "the token file could not be created",
             "{failure:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
     fn a_directory_at_the_socket_path_is_cleared_and_a_run_directory_that_cannot_be_made_is_refused()
      {
         let dir = std::env::temp_dir().join(format!("phantom-sock-dir-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("api.sock");
         std::fs::create_dir(&path).expect("a directory in place of the socket");
@@ -539,7 +539,7 @@ mod tests {
             create_dir(&file.join("below")).is_err(),
             "a file is not a directory"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn the_socket_path_limit_is_exact() {
         let base = std::env::temp_dir().join(format!("phantom-path-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        drop(std::fs::remove_dir_all(&base));
         std::fs::create_dir_all(&base).expect("dir");
         // The encoded path plus its NUL must fit in SUN_PATH_MAX.
         let prefix = base.as_os_str().as_bytes().len() + 1;
@@ -580,7 +580,7 @@ mod tests {
             bind_socket(&fits).is_ok(),
             "a path one byte under the limit binds"
         );
-        let _ = std::fs::remove_file(&fits);
+        drop(std::fs::remove_file(&fits));
         let refuses = padded(SUN_PATH_MAX);
         let failure = bind_socket(&refuses).expect_err("too long");
         assert!(
@@ -589,6 +589,6 @@ mod tests {
                 .contains("longer than the platform allows"),
             "the check, not the kernel, refuses it: {failure:?}"
         );
-        let _ = std::fs::remove_dir_all(&base);
+        drop(std::fs::remove_dir_all(&base));
     }
 }

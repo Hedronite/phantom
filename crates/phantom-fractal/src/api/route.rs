@@ -1211,7 +1211,7 @@ mod tests {
                 std::process::id(),
                 label.len()
             ));
-            let _ = std::fs::remove_dir_all(&dir);
+            drop(std::fs::remove_dir_all(&dir));
             let repo = dir.join("repo");
             copy(Path::new(FIXTURE), &repo);
             let request = IndexRequest {
@@ -1239,8 +1239,11 @@ mod tests {
 
     impl Drop for Fixture {
         fn drop(&mut self) {
-            let _ = ops::registry::remove_with(&self.key, ops::registry::Removal::Force);
-            let _ = std::fs::remove_dir_all(&self.dir);
+            drop(ops::registry::remove_with(
+                &self.key,
+                ops::registry::Removal::Force,
+            ));
+            drop(std::fs::remove_dir_all(&self.dir));
         }
     }
 
@@ -1312,7 +1315,7 @@ mod tests {
             "edit.batch" => json!({ "edits": [], "dry_run": true }).to_string(),
             "checkpoint.rollback" => json!({ "force": false }).to_string(),
             _ => {
-                let _ = key;
+                drop(key);
                 String::new()
             }
         }
@@ -1329,7 +1332,7 @@ mod tests {
                 Seg::Param("sym") => text.push_str("one"),
                 Seg::Param("id") => text.push_str("absent"),
                 Seg::Param(name) | Seg::Rest(name) => {
-                    let _ = name;
+                    drop(name);
                     text.push_str("engine/src/lib.rs");
                 }
             }

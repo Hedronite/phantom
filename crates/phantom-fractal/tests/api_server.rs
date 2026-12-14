@@ -37,7 +37,7 @@ impl TempDir {
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        let _ = fs::remove_dir_all(&path);
+        drop(fs::remove_dir_all(&path));
         fs::create_dir_all(&path).expect("create temp dir");
         Self(path.canonicalize().expect("canonical temp dir"))
     }
@@ -49,7 +49,7 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        drop(fs::remove_dir_all(&self.0));
     }
 }
 
@@ -249,8 +249,8 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        drop(self.child.kill());
+        drop(self.child.wait());
     }
 }
 
@@ -314,8 +314,8 @@ fn wait_for_port(port: u16) {
 /// Writes `request`, reads one response, and closes.
 fn exchange(stream: impl Read + Write, request: &str) -> Answer {
     let mut stream = stream;
-    let _ = stream.write_all(request.as_bytes());
-    let _ = stream.flush();
+    drop(stream.write_all(request.as_bytes()));
+    drop(stream.flush());
     let mut reader = BufReader::new(stream);
     read_answer(&mut reader)
 }
@@ -458,7 +458,7 @@ fn g1_3_a_slow_client_does_not_hold_the_pool() {
         .expect("write half a request");
     let answer = server.get("/v1/health");
     assert_eq!(answer.status, 200, "{}", answer.body);
-    let _ = slow.shutdown(std::net::Shutdown::Both);
+    drop(slow.shutdown(std::net::Shutdown::Both));
 }
 
 #[test]
@@ -602,8 +602,8 @@ fn g1_10_a_stale_socket_is_cleared_and_modes_are_private() {
         0o600,
         "the socket is 0600"
     );
-    let _ = server.child.kill();
-    let _ = server.child.wait();
+    drop(server.child.kill());
+    drop(server.child.wait());
     assert!(socket.exists(), "the socket file is left behind");
     let temp = server.temp.take().expect("owns its temp dir");
     let data = server.data.clone();
@@ -643,8 +643,8 @@ fn g1_11_a_held_writer_lock_is_423() {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    let _ = watch.kill();
-    let _ = watch.wait();
+    drop(watch.kill());
+    drop(watch.wait());
     assert_eq!(status, 423, "the held lock was never reported");
 }
 

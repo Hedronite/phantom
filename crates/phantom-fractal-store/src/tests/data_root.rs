@@ -19,5 +19,5 @@ fn the_override_wins_once_and_names_the_index_path() {
     let database = crate::index_database_path(std::path::Path::new("/some/repo"));
     assert!(database.starts_with(&base), "{database:?}");
     assert!(database.ends_with("graph.db"), "{database:?}");
-    let _ = std::fs::remove_dir_all(&base);
+    drop(std::fs::remove_dir_all(&base));
 }
