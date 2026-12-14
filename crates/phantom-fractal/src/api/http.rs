@@ -95,6 +95,15 @@ impl Request {
     }
 }
 
+/// Whether a response carries its body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Body {
+    /// The whole response.
+    Full,
+    /// The head only, for `HEAD`.
+    Head,
+}
+
 /// One response: a status, the envelope, and any extra header.
 #[derive(Debug)]
 pub(crate) struct Response {
@@ -140,8 +149,8 @@ impl Response {
         self
     }
 
-    /// Writes the response. `head_only` writes the head and not the body.
-    pub(crate) fn write_to(&self, stream: &mut impl Write, head_only: bool) -> std::io::Result<()> {
+    /// Writes the response, with or without its body.
+    pub(crate) fn write_to(&self, stream: &mut impl Write, body: Body) -> std::io::Result<()> {
         let mut head = format!(
             "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close",
             self.status,
@@ -156,7 +165,7 @@ impl Response {
         }
         head.push_str("\r\n\r\n");
         stream.write_all(head.as_bytes())?;
-        if !head_only {
+        if body == Body::Full {
             stream.write_all(self.body.as_bytes())?;
         }
         stream.flush()
@@ -278,7 +287,7 @@ fn line(reader: &mut impl BufRead, cap: usize, overflow: u16) -> Result<Option<S
     loop {
         let mut byte = [0u8; 1];
         match reader.read(&mut byte) {
-            Ok(0) => return eof(bytes),
+            Ok(0) => return eof(&bytes),
             Ok(_) => {}
             Err(_) => return Err(malformed("the connection could not be read")),
         }
@@ -294,7 +303,7 @@ fn line(reader: &mut impl BufRead, cap: usize, overflow: u16) -> Result<Option<S
 
 /// A stream that ended before a newline: nothing at all is `None`, and any
 /// bytes are a cut line.
-fn eof(bytes: Vec<u8>) -> Result<Option<String>, Response> {
+fn eof(bytes: &[u8]) -> Result<Option<String>, Response> {
     if bytes.is_empty() {
         Ok(None)
     } else {
@@ -369,6 +378,11 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    /// One field of a JSON value, without indexing.
+    fn field<'a>(value: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+        value.get(name)
+    }
 
     fn request(text: &str) -> Result<Request, Response> {
         read(&mut Cursor::new(text.as_bytes()))
@@ -529,15 +543,20 @@ mod tests {
         assert_eq!(answer.status, 400);
         let envelope: serde_json::Value = serde_json::from_str(&answer.body).expect("an envelope");
         assert_eq!(
-            envelope["error"]["message"], "a line ended without a newline",
+            field(&envelope, "error").and_then(|error| field(error, "message")),
+            Some(&serde_json::Value::String(
+                "a line ended without a newline".to_owned()
+            )),
             "{}",
             answer.body
         );
         let empty = request("").expect_err("no request line");
         let envelope: serde_json::Value = serde_json::from_str(&empty.body).expect("an envelope");
         assert_eq!(
-            envelope["error"]["message"],
-            "the connection closed before a request line"
+            field(&envelope, "error").and_then(|error| field(error, "message")),
+            Some(&serde_json::Value::String(
+                "the connection closed before a request line".to_owned()
+            ))
         );
     }
 
@@ -587,7 +606,7 @@ mod tests {
             .with_header("allow", "GET".to_owned())
             .with_status(405);
         let mut bytes = Vec::new();
-        response.write_to(&mut bytes, false).expect("writes");
+        response.write_to(&mut bytes, Body::Full).expect("writes");
         let text = String::from_utf8(bytes).expect("utf-8");
         assert!(
             text.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"),
@@ -603,7 +622,7 @@ mod tests {
         assert!(text.ends_with("\r\n\r\n{}"), "{text}");
 
         let mut head = Vec::new();
-        response.write_to(&mut head, true).expect("writes");
+        response.write_to(&mut head, Body::Head).expect("writes");
         let text = String::from_utf8(head).expect("utf-8");
         assert!(text.ends_with("\r\n\r\n"), "no body: {text}");
     }
@@ -615,9 +634,16 @@ mod tests {
         assert_eq!(response.status, 423);
         let envelope: serde_json::Value =
             serde_json::from_str(&response.body).expect("an envelope");
-        assert_eq!(envelope["ok"], false);
-        assert_eq!(envelope["error"]["kind"], "lock_held");
-        assert_eq!(envelope["error"]["exit"], 4);
+        assert_eq!(
+            field(&envelope, "ok"),
+            Some(&serde_json::Value::Bool(false))
+        );
+        let error = field(&envelope, "error").expect("an error");
+        assert_eq!(
+            field(error, "kind"),
+            Some(&serde_json::Value::String("lock_held".to_owned()))
+        );
+        assert_eq!(field(error, "exit"), Some(&serde_json::Value::from(4)));
     }
 
     #[test]

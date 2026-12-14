@@ -168,11 +168,18 @@ fn random_token() -> Result<String, Failure> {
 
 /// Lowercase hexadecimal.
 fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    /// One hexadecimal digit, without a lookup table to index.
+    fn digit(nibble: u8) -> char {
+        if nibble < 10 {
+            char::from(b'0' + nibble)
+        } else {
+            char::from(b'a' + nibble - 10)
+        }
+    }
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        out.push(digit(*byte >> 4));
+        out.push(digit(*byte & 0x0f));
     }
     out
 }
@@ -310,11 +317,11 @@ fn worker(receiver: &Mutex<mpsc::Receiver<Stream>>, options: &ServeOptions, toke
 
 /// One request on one connection.
 fn handle(stream: &mut Stream, options: &ServeOptions, token: Option<&str>) -> std::io::Result<()> {
-    let (response, head_only) = {
+    let (response, body) = {
         let mut reader = BufReader::new(&mut *stream);
         route::answer(&mut reader, options, token)
     };
-    response.write_to(stream, head_only)
+    response.write_to(stream, body)
 }
 
 #[cfg(test)]
@@ -424,7 +431,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("s");
         let listener = UnixListener::bind(&path).expect("binds");
-        let socket = path.clone();
+        let socket = path;
         let client = std::thread::spawn(move || {
             let stream = UnixStream::connect(&socket).expect("connect");
             stream
@@ -553,7 +560,7 @@ mod tests {
         let reader = std::thread::spawn(move || {
             let mut buffer = [0u8; 1];
             let outcome = stream.read(&mut buffer).map_err(|error| error.kind());
-            drop(sender.send(outcome));
+            let _sent = sender.send(outcome);
         });
         let outcome = receiver
             .recv_timeout(std::time::Duration::from_secs(5))

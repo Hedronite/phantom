@@ -6,10 +6,6 @@
 //! `fixtures/impact`, indexes it with the binary, starts `serve`, and talks
 //! HTTP/1.1 to it with `std::os::unix::net`. Nothing here reads or writes
 //! the developer's data directory: every child gets `PHANTOM_FRACTAL_DATA`.
-#![expect(
-    clippy::expect_used,
-    reason = "intentional invariant panics whose expect messages document the reason"
-)]
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -67,6 +63,20 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// The transport a test server listens on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    /// A Unix domain socket.
+    Unix,
+    /// Loopback TCP with the token.
+    Tcp,
+}
+
+/// One field of a JSON value, by JSON pointer.
+fn at<'a>(value: &'a Value, pointer: &str) -> Option<&'a Value> {
+    value.pointer(pointer)
+}
+
 /// A running `serve`, its data directory, and its repo key.
 struct Server {
     child: Child,
@@ -81,17 +91,17 @@ struct Server {
 impl Server {
     /// A server over `fixtures/impact`, on a Unix socket.
     fn start(label: &str, flags: &[&str]) -> Self {
-        Self::start_with(label, flags, false)
+        Self::start_with(label, flags, Transport::Unix)
     }
 
-    fn start_with(label: &str, flags: &[&str], tcp: bool) -> Self {
+    fn start_with(label: &str, flags: &[&str], transport: Transport) -> Self {
         let temp = TempDir::new(label);
         let repo = temp.path().join("repo");
         copy_tree(&Path::new(FIXTURES).join("impact"), &repo);
         let data = temp.path().join("data");
         fs::create_dir_all(&data).expect("create data dir");
         index(&repo, &data);
-        Self::with_built(label, temp, repo, data, flags, tcp)
+        Self::with_built(label, temp, repo, data, flags, transport)
     }
 
     /// A server over a tree written by the test.
@@ -106,7 +116,7 @@ impl Server {
         let data = temp.path().join("data");
         fs::create_dir_all(&data).expect("create data dir");
         index(&repo, &data);
-        Self::with_built(label, temp, repo, data, flags, false)
+        Self::with_built(label, temp, repo, data, flags, Transport::Unix)
     }
 
     /// Spawns `serve` for an already indexed tree.
@@ -116,14 +126,14 @@ impl Server {
         repo: PathBuf,
         data: PathBuf,
         flags: &[&str],
-        tcp: bool,
+        transport: Transport,
     ) -> Self {
         let key = first_key(&data);
         let socket = temp.path().join("run").join("api.sock");
         let mut command = Command::new(BIN);
         command.arg("serve");
         let mut port = None;
-        if tcp {
+        if transport == Transport::Tcp {
             let chosen = free_port();
             port = Some(chosen);
             command.arg("--port").arg(chosen.to_string());
@@ -136,7 +146,7 @@ impl Server {
         let child = command
             .env("PHANTOM_FRACTAL_DATA", &data)
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::null())
             .spawn()
             .expect("spawn serve");
         match port {
@@ -277,8 +287,8 @@ fn first_key(data: &Path) -> String {
         .output()
         .expect("run repos");
     let envelope: Value = serde_json::from_slice(&output.stdout).expect("repos envelope");
-    envelope["data"]["repos"][0]["key"]
-        .as_str()
+    at(&envelope, "/data/repos/0/key")
+        .and_then(Value::as_str)
         .expect("one key")
         .to_owned()
 }
@@ -297,7 +307,11 @@ fn wait_for_socket(path: &Path) {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    panic!("{} never accepted", path.display());
+    assert!(
+        UnixStream::connect(path).is_ok(),
+        "{} never accepted",
+        path.display()
+    );
 }
 
 fn wait_for_port(port: u16) {
@@ -308,7 +322,10 @@ fn wait_for_port(port: u16) {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    panic!("port {port} never accepted");
+    assert!(
+        TcpStream::connect(("127.0.0.1", port)).is_ok(),
+        "port {port} never accepted"
+    );
 }
 
 /// Writes `request`, reads one response, and closes.
@@ -329,9 +346,7 @@ struct Answer {
 
 impl Answer {
     fn json(&self) -> Value {
-        serde_json::from_str(&self.body).unwrap_or_else(|_| {
-            panic!("body is not JSON (status {}): {:?}", self.status, self.body)
-        })
+        serde_json::from_str(&self.body).expect("the body is JSON")
     }
 
     fn header(&self, name: &str) -> Option<&str> {
@@ -343,7 +358,10 @@ impl Answer {
 
     /// The envelope's error kind, when the reply is a failure.
     fn kind(&self) -> Option<String> {
-        self.json()["error"]["kind"].as_str().map(str::to_owned)
+        let envelope = self.json();
+        at(&envelope, "/error/kind")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     }
 }
 
@@ -396,8 +414,8 @@ fn encode(text: &str) -> String {
 fn find_name(server: &Server, query: &str) -> String {
     let envelope: Value =
         serde_json::from_str(&server.cli(&["find", query])).expect("find envelope");
-    envelope["data"]["hits"][0]["name"]
-        .as_str()
+    at(&envelope, "/data/hits/0/name")
+        .and_then(Value::as_str)
         .expect("a hit")
         .to_owned()
 }
@@ -470,7 +488,7 @@ fn g1_4_a_separator_or_nul_escape_is_refused() {
         server.path("symbols/a%5cb"),
         server.path("symbols/.."),
         server.path("symbols//a"),
-        "/v1/repos".to_owned() + "/../etc",
+        "/v1/repos/../etc".to_owned(),
     ] {
         let answer = server.get(&target);
         assert_eq!(answer.status, 400, "{target}: {}", answer.body);
@@ -503,8 +521,11 @@ fn g1_6_a_wildcard_port_is_refused_before_the_token_exists() {
         .expect("run serve");
     assert_eq!(output.status.code(), Some(1));
     let envelope: Value = serde_json::from_slice(&output.stdout).expect("envelope");
-    assert_eq!(envelope["ok"], false);
-    assert_eq!(envelope["error"]["kind"], "usage");
+    assert_eq!(at(&envelope, "/ok"), Some(&Value::Bool(false)));
+    assert_eq!(
+        at(&envelope, "/error/kind").and_then(Value::as_str),
+        Some("usage")
+    );
     assert!(
         !data.join("run").join("token").exists(),
         "a refused bind wrote a token"
@@ -513,7 +534,7 @@ fn g1_6_a_wildcard_port_is_refused_before_the_token_exists() {
 
 #[test]
 fn g1_7_the_bearer_token_is_required_and_checked() {
-    let server = Server::start_with("token", &[], true);
+    let server = Server::start_with("token", &[], Transport::Tcp);
     let token = server.token();
     assert_eq!(token.len(), 64, "32 random bytes in hex");
     assert!(
@@ -531,7 +552,7 @@ fn g1_7_the_bearer_token_is_required_and_checked() {
     assert_eq!(missing.status, 401, "{}", missing.body);
     assert_eq!(missing.header("www-authenticate"), Some("Bearer"));
     assert_eq!(missing.kind().as_deref(), Some("usage"));
-    assert_eq!(missing.json()["ok"], false);
+    assert!(missing.body.contains("\"ok\":false"), "{}", missing.body);
 
     let malformed = server.get_with("/v1/health", "Basic abc");
     assert_eq!(malformed.status, 401, "{}", malformed.body);
@@ -544,7 +565,7 @@ fn g1_7_the_bearer_token_is_required_and_checked() {
 
     let ok = server.get_with("/v1/health", &format!("Bearer {token}"));
     assert_eq!(ok.status, 200, "{}", ok.body);
-    assert_eq!(ok.json()["schema"], 1);
+    assert!(ok.body.contains("\"schema\":1"), "{}", ok.body);
 }
 
 #[test]
@@ -563,7 +584,11 @@ fn g1_8_a_closed_gate_is_403_and_never_a_success() {
         let answer = server.call(method, &path, body);
         assert_eq!(answer.status, 403, "{method} {path}: {}", answer.body);
         assert_eq!(answer.kind().as_deref(), Some("usage"), "{method} {path}");
-        assert_eq!(answer.json()["ok"], false, "{method} {path}");
+        assert!(
+            answer.body.contains("\"ok\":false"),
+            "{method} {path}: {}",
+            answer.body
+        );
     }
 }
 
@@ -579,7 +604,10 @@ fn g1_9_a_second_server_on_the_same_socket_is_refused() {
         .expect("run the second serve");
     assert_eq!(output.status.code(), Some(4), "lock held is exit 4");
     let envelope: Value = serde_json::from_slice(&output.stdout).expect("envelope");
-    assert_eq!(envelope["error"]["kind"], "lock_held");
+    assert_eq!(
+        at(&envelope, "/error/kind").and_then(Value::as_str),
+        Some("lock_held")
+    );
     assert_eq!(
         server.get("/v1/health").status,
         200,
@@ -609,7 +637,7 @@ fn g1_10_a_stale_socket_is_cleared_and_modes_are_private() {
     let data = server.data.clone();
     let repo = server.repo.clone();
     let key = server.key.clone();
-    let restarted = Server::with_built("stale-2", temp, repo, data.clone(), &[], false);
+    let restarted = Server::with_built("stale-2", temp, repo, data, &[], Transport::Unix);
     assert_eq!(restarted.key, key);
     let answer = restarted.get("/v1/health");
     assert_eq!(answer.status, 200, "{}", answer.body);
@@ -624,7 +652,7 @@ fn g1_11_a_held_writer_lock_is_423() {
         .arg(&server.repo)
         .env("PHANTOM_FRACTAL_DATA", &server.data)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()
         .expect("spawn watch");
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -693,8 +721,17 @@ fn g1_13_health_is_200_with_a_broken_data_directory() {
     let answer = server.get("/v1/health");
     assert_eq!(answer.status, 200, "{}", answer.body);
     let envelope = answer.json();
-    assert_eq!(envelope["ok"], true, "the route ran");
-    assert_eq!(envelope["data"]["ok"], false, "{}", answer.body);
+    assert_eq!(
+        at(&envelope, "/ok"),
+        Some(&Value::Bool(true)),
+        "the route ran"
+    );
+    assert_eq!(
+        at(&envelope, "/data/ok"),
+        Some(&Value::Bool(false)),
+        "{}",
+        answer.body
+    );
 }
 
 #[test]
@@ -703,7 +740,7 @@ fn g1_14_the_map_budget_bounds_the_reply() {
     let answer = server.call("POST", &server.path("map"), r#"{"budget":800}"#);
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert!(answer.body.len() < 200_000, "the reply is bounded");
-    assert_eq!(answer.json()["schema"], 1);
+    assert!(answer.body.contains("\"schema\":1"), "{}", answer.body);
     let zero = server.call("POST", &server.path("map"), r#"{"budget":0}"#);
     assert_eq!(zero.status, 400, "{}", zero.body);
 }
@@ -745,9 +782,24 @@ fn g1_16_the_server_opens_no_outbound_socket() {
     assert_eq!(server.get("/v1/health").status, 200);
 }
 
+/// Runs each case on both surfaces and compares the bodies byte for byte.
+fn assert_parity(server: &Server, cases: &[(Vec<&str>, &str, &str, &str)], doubled: &str) {
+    for (args, method, rest, body) in cases {
+        let target = server.path(&rest.replace("%PLACEHOLDER%", &encode(doubled)));
+        let answer = server.call(method, &target, body);
+        let cli = server.cli(args);
+        assert_eq!(
+            answer.body.trim(),
+            cli.trim(),
+            "{method} {target} differs from `{}`",
+            args.join(" ")
+        );
+    }
+}
+
 #[test]
-fn every_read_route_answers_the_command_lines_envelope() {
-    let server = Server::start("parity", &[]);
+fn every_symbol_route_answers_the_command_lines_envelope() {
+    let server = Server::start("psym", &[]);
     let doubled = find_name(&server, "doubled");
     let cases: Vec<(Vec<&str>, &str, &str, &str)> = vec![
         (vec!["status"], "GET", "status", ""),
@@ -765,6 +817,15 @@ fn every_read_route_answers_the_command_lines_envelope() {
             "symbols/crate%3A%3Arun/callees",
             "",
         ),
+    ];
+    assert_parity(&server, &cases, &doubled);
+}
+
+#[test]
+fn every_view_route_answers_the_command_lines_envelope() {
+    let server = Server::start("pview", &[]);
+    let doubled = find_name(&server, "doubled");
+    let cases: Vec<(Vec<&str>, &str, &str, &str)> = vec![
         (
             vec!["impact", "one"],
             "POST",
@@ -780,6 +841,15 @@ fn every_read_route_answers_the_command_lines_envelope() {
             "map",
             r#"{"budget":800}"#,
         ),
+    ];
+    assert_parity(&server, &cases, &doubled);
+}
+
+#[test]
+fn every_file_route_answers_the_command_lines_envelope() {
+    let server = Server::start("pfile", &[]);
+    let doubled = find_name(&server, "doubled");
+    let cases: Vec<(Vec<&str>, &str, &str, &str)> = vec![
         (
             vec!["cochange", "engine/src/lib.rs"],
             "GET",
@@ -800,17 +870,12 @@ fn every_read_route_answers_the_command_lines_envelope() {
         ),
         (vec!["order", "--diff"], "POST", "order", "{}"),
     ];
-    for (args, method, rest, body) in cases {
-        let target = server.path(&rest.replace("%PLACEHOLDER%", &encode(&doubled)));
-        let answer = server.call(method, &target, body);
-        let cli = server.cli(&args);
-        assert_eq!(
-            answer.body.trim(),
-            cli.trim(),
-            "{method} {target} differs from `{}`",
-            args.join(" ")
-        );
-    }
+    assert_parity(&server, &cases, &doubled);
+}
+
+#[test]
+fn the_keyless_routes_answer_the_command_lines_envelope() {
+    let server = Server::start("pkey", &[]);
     let repos = server.get("/v1/repos");
     assert_eq!(repos.body.trim(), server.cli_plain(&["repos"]).trim());
     let version = server.get("/v1/version");
@@ -827,7 +892,10 @@ fn the_openapi_route_prints_the_checked_in_document() {
     assert_eq!(answer.status, 200);
     assert_eq!(answer.header("content-type"), Some("application/json"));
     let document: Value = answer.json();
-    assert_eq!(document["openapi"], "3.1.0");
+    assert_eq!(
+        at(&document, "/openapi").and_then(Value::as_str),
+        Some("3.1.0")
+    );
     assert_eq!(
         answer.body.trim(),
         server.cli_plain(&["openapi"]).trim(),
@@ -840,12 +908,18 @@ fn index_and_remove_are_gated_and_work_with_the_flag() {
     let server = Server::start("writes", &["--allow-index"]);
     let indexed = server.call("POST", &server.path("index"), "");
     assert_eq!(indexed.status, 200, "{}", indexed.body);
-    assert_eq!(indexed.json()["ok"], true, "{}", indexed.body);
+    assert!(indexed.body.contains("\"ok\":true"), "{}", indexed.body);
     let removed = server.call("DELETE", &format!("/v1/repos/{}", server.key), "");
     assert_eq!(removed.status, 200, "{}", removed.body);
-    assert_eq!(removed.json()["ok"], true, "{}", removed.body);
+    assert!(removed.body.contains("\"ok\":true"), "{}", removed.body);
     let repos: Value = server.get("/v1/repos").json();
-    assert_eq!(repos["data"]["repos"].as_array().expect("repos").len(), 0);
+    assert_eq!(
+        at(&repos, "/data/repos")
+            .and_then(Value::as_array)
+            .expect("repos")
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -857,10 +931,10 @@ fn edit_and_checkpoint_routes_preview_with_the_flag() {
         r#"{"op":"replace","symbol":"one","body":"pub fn one() -> u32 { 7 }","dry_run":true}"#,
     );
     assert_eq!(preview.status, 200, "{}", preview.body);
-    assert_eq!(preview.json()["ok"], true, "{}", preview.body);
+    assert!(preview.body.contains("\"ok\":true"), "{}", preview.body);
     let list = server.get(&server.path("checkpoints"));
     assert_eq!(list.status, 200, "{}", list.body);
-    assert_eq!(list.json()["ok"], true, "{}", list.body);
+    assert!(list.body.contains("\"ok\":true"), "{}", list.body);
     let unknown_op = server.call(
         "POST",
         &server.path("edits"),

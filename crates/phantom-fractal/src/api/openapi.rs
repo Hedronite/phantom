@@ -53,13 +53,24 @@ mod tests {
         assert_eq!(DOCUMENT, WORKSPACE, "openapi/openapi.json has drifted");
     }
 
+    /// One field of the document, by JSON pointer.
+    fn at<'a>(document: &'a Value, pointer: &str) -> Option<&'a Value> {
+        document.pointer(pointer)
+    }
+
     #[test]
     fn the_document_is_openapi_31_and_parses() {
         let document: Value = serde_json::from_str(DOCUMENT).expect("the document is JSON");
-        assert_eq!(document["openapi"], "3.1.0");
-        assert!(document["paths"].is_object(), "{}", document["paths"]);
+        assert_eq!(
+            at(&document, "/openapi").and_then(Value::as_str),
+            Some("3.1.0")
+        );
         assert!(
-            document["x-surface-exceptions"].is_object(),
+            at(&document, "/paths").is_some_and(Value::is_object),
+            "paths"
+        );
+        assert!(
+            at(&document, "/x-surface-exceptions").is_some_and(Value::is_object),
             "the exceptions are declared"
         );
     }
@@ -68,9 +79,12 @@ mod tests {
     fn every_documented_operation_is_a_route_and_nothing_else() {
         let document: Value = serde_json::from_str(DOCUMENT).expect("the document is JSON");
         let mut documented: Vec<String> = Vec::new();
-        for (path, item) in document["paths"].as_object().expect("paths") {
+        let paths = at(&document, "/paths")
+            .and_then(Value::as_object)
+            .expect("paths");
+        for (path, item) in paths {
             for (method, operation) in item.as_object().expect("a path item") {
-                let Some(id) = operation["operationId"].as_str() else {
+                let Some(id) = at(operation, "/operationId").and_then(Value::as_str) else {
                     continue;
                 };
                 documented.push(id.to_owned());
@@ -93,14 +107,21 @@ mod tests {
         for route in routes() {
             let path = route::pattern(route);
             let method = route.method_name().to_lowercase();
-            let item = &document["paths"][&path];
+            let item = document
+                .pointer(&format!(
+                    "/paths/{}",
+                    path.replace('~', "~0").replace('/', "~1")
+                ))
+                .unwrap_or(&Value::Null);
             assert!(item.is_object(), "{path} is missing");
+            let operation = item.get(&method).unwrap_or(&Value::Null);
             assert!(
-                item[&method].is_object(),
+                operation.is_object(),
                 "{method} {path} is missing from the document"
             );
             assert_eq!(
-                item[&method]["operationId"], route.operation,
+                at(operation, "/operationId").and_then(Value::as_str),
+                Some(route.operation),
                 "{method} {path}"
             );
         }
@@ -114,7 +135,7 @@ mod tests {
         });
         let names: Vec<&str> = listed
             .iter()
-            .filter_map(|tool| tool["name"].as_str())
+            .filter_map(|tool| at(tool, "/name").and_then(Value::as_str))
             .collect();
         for route in routes() {
             if let Some((_, tool)) = TOOLS.iter().find(|(op, _)| *op == route.operation) {

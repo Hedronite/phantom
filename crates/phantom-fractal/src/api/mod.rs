@@ -38,7 +38,7 @@ pub(crate) fn serve(options: &ServeOptions) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             let (json, code) = ops::envelope::<()>(Err(failure));
-            drop(emit(json));
+            let _exit = emit(json);
             ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
     }

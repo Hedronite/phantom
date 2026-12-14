@@ -110,7 +110,8 @@ impl Route {
                     if index == segments.len() {
                         return None;
                     }
-                    params.push((*name, segments[index..].join("/")));
+                    let tail = segments.get(index..)?;
+                    params.push((*name, tail.join("/")));
                     segments.len()
                 }
             };
@@ -179,9 +180,26 @@ pub(crate) fn routes() -> &'static [Route] {
     ROUTES.get_or_init(table)
 }
 
-/// The table [`routes`] holds. Every row is a value, so the table is built
-/// on the first request instead of being frozen into the binary's data.
+/// The table [`routes`] holds: the read rows first, then the writes.
 fn table() -> Vec<Route> {
+    let mut routes = system_rows();
+    for more in [
+        symbol_rows,
+        walk_rows,
+        graph_rows,
+        file_rows,
+        edit_rows,
+        checkpoint_rows,
+    ] {
+        routes.extend(more());
+    }
+    routes.extend(checkpoint_rows_more());
+    routes.extend(checkpoint_rows_last());
+    routes
+}
+
+/// The process facts, the contract and the registry.
+fn system_rows() -> Vec<Route> {
     vec![
         Route {
             method: Method::Get,
@@ -207,6 +225,12 @@ fn table() -> Vec<Route> {
             query: &[],
             handler: openapi_document,
         },
+    ]
+}
+
+/// The index reads by name.
+fn symbol_rows() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Get,
             path: &[V1, REPOS],
@@ -231,6 +255,12 @@ fn table() -> Vec<Route> {
             query: &["q", "max_tokens"],
             handler: find,
         },
+    ]
+}
+
+/// The walks: callees, impact, order and facts.
+fn walk_rows() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Get,
             path: &[V1, REPOS, KEY, Seg::Lit("symbols"), SYM],
@@ -269,6 +299,12 @@ fn table() -> Vec<Route> {
             query: &["max_tokens"],
             handler: callees,
         },
+    ]
+}
+
+/// The graph views: cycles, rank, map and graph.
+fn graph_rows() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Post,
             path: &[V1, REPOS, KEY, Seg::Lit("impact")],
@@ -293,6 +329,12 @@ fn table() -> Vec<Route> {
             query: &[],
             handler: facts,
         },
+    ]
+}
+
+/// The file views and the writes to the data directory.
+fn file_rows() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Get,
             path: &[V1, REPOS, KEY, Seg::Lit("cycles")],
@@ -323,6 +365,12 @@ fn table() -> Vec<Route> {
             query: &[],
             handler: map,
         },
+    ]
+}
+
+/// The edits, as one route each.
+fn edit_rows() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Get,
             path: &[V1, REPOS, KEY, Seg::Lit("graph")],
@@ -347,6 +395,12 @@ fn table() -> Vec<Route> {
             query: &["from", "to", "max_depth", "max_tokens"],
             handler: path,
         },
+    ]
+}
+
+/// The checkpoint reads and writes.
+fn checkpoint_rows() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Post,
             path: &[V1, REPOS, KEY, Seg::Lit("index")],
@@ -371,6 +425,12 @@ fn table() -> Vec<Route> {
             query: &[],
             handler: edit,
         },
+    ]
+}
+
+/// The checkpoint reads and writes, continued.
+fn checkpoint_rows_more() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Post,
             path: &[V1, REPOS, KEY, Seg::Lit("edits"), Seg::Lit("rename")],
@@ -395,6 +455,12 @@ fn table() -> Vec<Route> {
             query: &[],
             handler: checkpoint_list,
         },
+    ]
+}
+
+/// The checkpoint reads and writes, the last row.
+fn checkpoint_rows_last() -> Vec<Route> {
+    vec![
         Route {
             method: Method::Get,
             path: &[V1, REPOS, KEY, Seg::Lit("checkpoints"), Seg::Param("id")],
@@ -428,7 +494,6 @@ fn table() -> Vec<Route> {
         },
     ]
 }
-
 /// The pattern `route` matches, as the document writes it.
 #[cfg(test)]
 pub(crate) fn pattern(route: &Route) -> String {
@@ -458,19 +523,23 @@ pub(crate) fn pattern_for(method_and_path: &str) -> Option<String> {
         .map(pattern)
 }
 
-/// Reads and answers one request. The flag says `HEAD`, which takes the
-/// body away but not the status.
+/// Reads and answers one request. `HEAD` takes the body away but not the
+/// status.
 pub(crate) fn answer(
     reader: &mut impl std::io::BufRead,
     options: &ServeOptions,
     token: Option<&str>,
-) -> (Response, bool) {
+) -> (Response, http::Body) {
     let request = match http::read(reader) {
         Ok(request) => request,
-        Err(response) => return (response, false),
+        Err(response) => return (response, http::Body::Full),
     };
-    let head_only = request.method == Method::Head;
-    (respond(&request, options, token), head_only)
+    let body = if request.method == Method::Head {
+        http::Body::Head
+    } else {
+        http::Body::Full
+    };
+    (respond(&request, options, token), body)
 }
 
 /// One request, from authentication to status.
@@ -1200,7 +1269,6 @@ mod tests {
     /// A copied fixture, indexed in-process, and its key.
     struct Fixture {
         dir: PathBuf,
-        repo: PathBuf,
         key: String,
     }
 
@@ -1229,11 +1297,7 @@ mod tests {
                 .and_then(std::ffi::OsStr::to_str)
                 .expect("a key")
                 .to_owned();
-            Self { dir, repo, key }
-        }
-
-        fn roots(&self) -> Roots {
-            Roots::new(std::slice::from_ref(&self.repo)).expect("one root")
+            Self { dir, key }
         }
     }
 
@@ -1281,7 +1345,10 @@ mod tests {
 
         fn kind(&self) -> Option<String> {
             let envelope: Value = serde_json::from_str(&self.body).ok()?;
-            envelope["error"]["kind"].as_str().map(str::to_owned)
+            envelope
+                .pointer("/error/kind")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
         }
     }
 
@@ -1298,7 +1365,7 @@ mod tests {
     }
 
     /// The body a route needs to dispatch.
-    fn body(operation: &str, key: &str) -> String {
+    fn body(operation: &str) -> String {
         match operation {
             "impact.symbol" => json!({ "symbol": "one" }).to_string(),
             "facts.query" => json!({}).to_string(),
@@ -1314,10 +1381,7 @@ mod tests {
             }
             "edit.batch" => json!({ "edits": [], "dry_run": true }).to_string(),
             "checkpoint.rollback" => json!({ "force": false }).to_string(),
-            _ => {
-                drop(key);
-                String::new()
-            }
+            _ => String::new(),
         }
     }
 
@@ -1331,8 +1395,7 @@ mod tests {
                 Seg::Param("key") => text.push_str(key),
                 Seg::Param("sym") => text.push_str("one"),
                 Seg::Param("id") => text.push_str("absent"),
-                Seg::Param(name) | Seg::Rest(name) => {
-                    drop(name);
+                Seg::Param(_) | Seg::Rest(_) => {
                     text.push_str("engine/src/lib.rs");
                 }
             }
@@ -1400,6 +1463,48 @@ mod tests {
         assert_eq!(default.days, phantom_fractal_git::Window::DEFAULT_DAYS);
     }
 
+    /// One route's answer: it matched, it is not a server error, and its
+    /// body is a real document rather than a constant.
+    fn check_route(route: &Route, fixture: &Fixture, options: &ServeOptions) {
+        let path = target(route, &fixture.key);
+        let answer = ask(options, route.method_name(), &path, &body(route.operation));
+        assert_eq!(
+            answer.header("x-operation-id"),
+            Some(route.operation),
+            "{} {path}: {}",
+            route.method_name(),
+            answer.body
+        );
+        assert!(
+            answer.status < 500,
+            "{} {path}: {}",
+            route.method_name(),
+            answer.body
+        );
+        let document: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
+        assert!(
+            !document.is_null(),
+            "{} {path} is not JSON: {}",
+            route.method_name(),
+            answer.body
+        );
+        if route.operation == "system.openapi" {
+            assert_eq!(
+                document.pointer("/openapi").and_then(Value::as_str),
+                Some("3.1.0"),
+                "{path}"
+            );
+        } else {
+            assert_eq!(
+                document.pointer("/schema").and_then(Value::as_u64),
+                Some(1),
+                "{} {path}: {}",
+                route.method_name(),
+                answer.body
+            );
+        }
+    }
+
     #[test]
     fn every_route_dispatches_in_process() {
         let fixture = Fixture::new("every");
@@ -1410,47 +1515,7 @@ mod tests {
             if route.operation == "repos.remove" {
                 continue;
             }
-            let path = target(route, &fixture.key);
-            let answer = ask(
-                &options,
-                route.method_name(),
-                &path,
-                &body(route.operation, &fixture.key),
-            );
-            assert_ne!(answer.status, 405, "{} {path}", route.method_name());
-            assert_eq!(
-                answer.header("x-operation-id"),
-                Some(route.operation),
-                "{} {path}: {}",
-                route.method_name(),
-                answer.body
-            );
-            assert!(
-                answer.status < 500,
-                "{} {path}: {}",
-                route.method_name(),
-                answer.body
-            );
-            // Every handler answers a real document, never a constant:
-            // the envelope, or the contract itself for `system.openapi`.
-            let document: Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| {
-                panic!(
-                    "{} {path} is not JSON: {}",
-                    route.method_name(),
-                    answer.body
-                )
-            });
-            if route.operation == "system.openapi" {
-                assert_eq!(document["openapi"], "3.1.0", "{path}");
-            } else {
-                assert_eq!(
-                    document["schema"],
-                    1,
-                    "{} {path}: {}",
-                    route.method_name(),
-                    answer.body
-                );
-            }
+            check_route(route, &fixture, &options);
         }
     }
 
@@ -1616,6 +1681,21 @@ mod tests {
             Vec::<String>::new()
         );
         assert!(strings(&body, "wrong_list").is_err());
+    }
+
+    #[test]
+    fn a_body_key_or_a_decimal_is_refused() {
+        let body = json!({
+            "number": 3,
+            "text": "value",
+            "flag": true,
+            "list": ["a", "b"],
+            "wrong_number": "x",
+            "wrong_text": 1,
+            "wrong_flag": "yes",
+            "wrong_list": [1]
+        });
+        let body = body.as_object().expect("an object").clone();
         assert!(check_keys(&body, &["number"]).is_err());
         assert!(
             check_keys(
@@ -1688,8 +1768,8 @@ mod tests {
         let options = closed();
         let request = "HEAD /v1/version HTTP/1.1\r\nhost: x\r\n\r\n";
         let mut reader = Cursor::new(request.as_bytes().to_vec());
-        let (response, head_only) = answer(&mut reader, &options, None);
-        assert!(head_only);
+        let (response, body) = answer(&mut reader, &options, None);
+        assert_eq!(body, http::Body::Head);
         assert_eq!(response.status, 200);
         assert!(response.body.contains("\"schema\":1"));
     }
@@ -1699,12 +1779,12 @@ mod tests {
         let options = closed();
         let request = "GET /v1/version HTTP/1.1\r\nhost: x\r\n\r\n";
         let mut reader = Cursor::new(request.as_bytes().to_vec());
-        let (response, _) = answer(&mut reader, &options, Some("abc"));
+        let (response, _body) = answer(&mut reader, &options, Some("abc"));
         assert_eq!(response.status, 401);
         assert_eq!(response.header("www-authenticate"), Some("Bearer"));
         let with = "GET /v1/version HTTP/1.1\r\nhost: x\r\nauthorization: Bearer abc\r\n\r\n";
         let mut reader = Cursor::new(with.as_bytes().to_vec());
-        let (response, _) = answer(&mut reader, &options, Some("abc"));
+        let (response, _body) = answer(&mut reader, &options, Some("abc"));
         assert_eq!(response.status, 200);
         assert!(constant_time_eq(b"abcdef", b"abcdef"));
         assert!(!constant_time_eq(b"abcdef", b"abcdeF"));

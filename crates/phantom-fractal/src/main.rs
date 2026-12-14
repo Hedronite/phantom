@@ -923,13 +923,19 @@ fn main() -> ExitCode {
 fn dispatch(command: Command) -> ExitCode {
     let mut pending = Some(command);
     dispatch_read(&mut pending)
-        .or_else(|| dispatch_analysis(&mut pending))
+        .or_else(|| dispatch_show(&mut pending))
+        .or_else(|| dispatch_impact(&mut pending))
+        .or_else(|| dispatch_order(&mut pending))
+        .or_else(|| dispatch_facts_cycles(&mut pending))
+        .or_else(|| dispatch_map(&mut pending))
         .or_else(|| dispatch_graph(&mut pending))
+        .or_else(|| dispatch_views(&mut pending))
         .or_else(|| dispatch_write(&mut pending))
+        .or_else(|| dispatch_process(&mut pending))
         .unwrap_or_else(|| dispatch_surface(&mut pending))
 }
 
-/// Lookups by name and walk: the questions an agent asks of one symbol.
+/// The name lookups: find, callers and callees.
 fn dispatch_read(pending: &mut Option<Command>) -> Option<ExitCode> {
     Some(match pending.take()? {
         Command::Find {
@@ -959,6 +965,16 @@ fn dispatch_read(pending: &mut Option<Command>) -> Option<ExitCode> {
             repo,
             max_tokens,
         })),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// One symbol in full, and a call path between two.
+fn dispatch_show(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Show {
             symbol,
             id,
@@ -992,8 +1008,8 @@ fn dispatch_read(pending: &mut Option<Command>) -> Option<ExitCode> {
     })
 }
 
-/// Impact, ordering, facts, cycles and the map: the analysis surfaces.
-fn dispatch_analysis(pending: &mut Option<Command>) -> Option<ExitCode> {
+/// What a change to one symbol reaches, or to the diff.
+fn dispatch_impact(pending: &mut Option<Command>) -> Option<ExitCode> {
     Some(match pending.take()? {
         Command::Impact {
             symbol,
@@ -1023,6 +1039,16 @@ fn dispatch_analysis(pending: &mut Option<Command>) -> Option<ExitCode> {
             limit,
             max_tokens,
         }),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The advisory work-tree ordering.
+fn dispatch_order(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Order {
             diff,
             against,
@@ -1047,6 +1073,16 @@ fn dispatch_analysis(pending: &mut Option<Command>) -> Option<ExitCode> {
                 max_tokens,
             },
         )),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The SQL-capped facts and the cycle list.
+fn dispatch_facts_cycles(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Facts {
             kind,
             lang,
@@ -1073,6 +1109,16 @@ fn dispatch_analysis(pending: &mut Option<Command>) -> Option<ExitCode> {
             max_tokens,
             repo,
         })),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// The budgeted repo map.
+fn dispatch_map(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Map {
             budget,
             focus,
@@ -1092,7 +1138,7 @@ fn dispatch_analysis(pending: &mut Option<Command>) -> Option<ExitCode> {
     })
 }
 
-/// The index views: graph, rank, co-change, freshness and the watcher.
+/// The graph snapshot and the ranked list.
 fn dispatch_graph(pending: &mut Option<Command>) -> Option<ExitCode> {
     Some(match pending.take()? {
         Command::Graph {
@@ -1127,6 +1173,16 @@ fn dispatch_graph(pending: &mut Option<Command>) -> Option<ExitCode> {
             repo,
             max_tokens,
         })),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
+/// Co-change, freshness and the watcher.
+fn dispatch_views(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
         Command::Cochange {
             file,
             count,
@@ -1189,6 +1245,28 @@ fn dispatch_write(pending: &mut Option<Command>) -> Option<ExitCode> {
     })
 }
 
+/// The MCP server, which reads stdin until it closes.
+fn mcp_command(allow: &mcp::Allow, root: &[PathBuf]) -> ExitCode {
+    mcp::serve(*allow, root)
+}
+
+/// The HTTP server, which runs until the process is killed.
+fn serve_command(options: &api::ServeOptions) -> ExitCode {
+    api::serve(options)
+}
+
+/// The process facts: what this binary is, and what the data directory is.
+fn dispatch_process(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
+        Command::Doctor => emit(ops::doctor(&DoctorRequest)),
+        Command::Version => emit(ops::version(&VersionRequest)),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
+}
+
 /// The surfaces that are not an index read: process facts and the servers.
 fn dispatch_surface(pending: &mut Option<Command>) -> ExitCode {
     let Some(command) = pending.take() else {
@@ -1198,14 +1276,12 @@ fn dispatch_surface(pending: &mut Option<Command>) -> ExitCode {
         )));
     };
     match command {
-        Command::Doctor => emit(ops::doctor(&DoctorRequest)),
-        Command::Version => emit(ops::version(&VersionRequest)),
         Command::Mcp {
             allow_index,
             allow_edit,
             root,
-        } => mcp::serve(
-            mcp::Allow {
+        } => mcp_command(
+            &mcp::Allow {
                 index: allow_index,
                 edit: allow_edit,
             },
@@ -1217,7 +1293,7 @@ fn dispatch_surface(pending: &mut Option<Command>) -> ExitCode {
             allow_index,
             allow_edit,
             data_dir,
-        } => api::serve(&api::ServeOptions {
+        } => serve_command(&api::ServeOptions {
             socket,
             port,
             allow_index,
