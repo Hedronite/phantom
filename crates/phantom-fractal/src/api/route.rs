@@ -1266,6 +1266,12 @@ mod tests {
 
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/impact");
 
+    /// A short scratch root: a data directory under a long temp path can
+    /// push a socket path past the platform's `sun_path`.
+    fn scratch_root() -> PathBuf {
+        PathBuf::from("/tmp")
+    }
+
     /// A copied fixture, indexed in-process, and its key.
     struct Fixture {
         dir: PathBuf,
@@ -1274,7 +1280,7 @@ mod tests {
 
     impl Fixture {
         fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
+            let dir = scratch_root().join(format!(
                 "phantom-route-{label}-{}-{}",
                 std::process::id(),
                 label.len()

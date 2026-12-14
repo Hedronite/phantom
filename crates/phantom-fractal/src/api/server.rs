@@ -329,6 +329,13 @@ mod tests {
     use std::io::BufRead;
     use std::os::unix::ffi::OsStrExt;
 
+    /// A short scratch root: a socket path must fit the platform's
+    /// `sun_path`, and the system temp directory can be long enough to use
+    /// that up.
+    fn scratch_root() -> std::path::PathBuf {
+        std::path::PathBuf::from("/tmp")
+    }
+
     use super::*;
 
     #[test]
@@ -351,7 +358,7 @@ mod tests {
 
     #[test]
     fn a_token_file_is_written_once_with_mode_0600() {
-        let dir = std::env::temp_dir().join(format!("phantom-token-{}", std::process::id()));
+        let dir = scratch_root().join(format!("phantom-token-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("token");
@@ -370,7 +377,7 @@ mod tests {
 
     #[test]
     fn the_run_directory_is_private() {
-        let dir = std::env::temp_dir().join(format!("phantom-run-{}", std::process::id()));
+        let dir = scratch_root().join(format!("phantom-run-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         let inner = dir.join("run");
         create_dir(&inner).expect("creates");
@@ -397,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_socket_path_over_the_platform_limit_is_refused() {
-        let long = std::env::temp_dir().join("a".repeat(SUN_PATH_MAX + 8));
+        let long = scratch_root().join("a".repeat(SUN_PATH_MAX + 8));
         let failure = bind_socket(&long).expect_err("too long");
         assert_eq!(failure.kind(), ErrorKind::Usage);
         assert!(
@@ -410,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_live_socket_is_a_refusal_and_a_dead_one_is_cleared() {
-        let dir = std::env::temp_dir().join(format!("phantom-sock-{}", std::process::id()));
+        let dir = scratch_root().join(format!("phantom-sock-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("api.sock");
@@ -426,7 +433,7 @@ mod tests {
 
     #[test]
     fn the_accept_loop_answers_one_connection() {
-        let dir = std::env::temp_dir().join(format!("phantom-accept-{}", std::process::id()));
+        let dir = scratch_root().join(format!("phantom-accept-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("s");
@@ -489,8 +496,7 @@ mod tests {
 
     #[test]
     fn a_missing_token_is_created_and_an_unreadable_one_is_refused() {
-        let dir =
-            std::env::temp_dir().join(format!("phantom-token-missing-{}", std::process::id()));
+        let dir = scratch_root().join(format!("phantom-token-missing-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let created = token(&dir).expect("creates one");
@@ -511,7 +517,7 @@ mod tests {
 
     #[test]
     fn a_token_race_reads_the_winner_and_a_bad_place_is_refused() {
-        let dir = std::env::temp_dir().join(format!("phantom-token-race-{}", std::process::id()));
+        let dir = scratch_root().join(format!("phantom-token-race-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("token");
@@ -531,7 +537,7 @@ mod tests {
     #[test]
     fn a_directory_at_the_socket_path_is_cleared_and_a_run_directory_that_cannot_be_made_is_refused()
      {
-        let dir = std::env::temp_dir().join(format!("phantom-sock-dir-{}", std::process::id()));
+        let dir = scratch_root().join(format!("phantom-sock-dir-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("api.sock");
@@ -576,7 +582,7 @@ mod tests {
 
     #[test]
     fn the_socket_path_limit_is_exact() {
-        let base = std::env::temp_dir().join(format!("phantom-path-{}", std::process::id()));
+        let base = scratch_root().join(format!("phantom-path-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&base));
         std::fs::create_dir_all(&base).expect("dir");
         // The encoded path plus its NUL must fit in SUN_PATH_MAX.

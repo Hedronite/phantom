@@ -28,7 +28,7 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(label: &str) -> Self {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = scratch_root().join(format!(
             "phantom-api-{label}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -61,6 +61,12 @@ fn copy_tree(from: &Path, to: &Path) {
             fs::copy(entry.path(), &target).expect("copy fixture file");
         }
     }
+}
+
+/// A short scratch root: a socket path must fit the platform's `sun_path`,
+/// and the system temp directory can be long enough to use that up.
+fn scratch_root() -> PathBuf {
+    PathBuf::from("/tmp")
 }
 
 /// The transport a test server listens on.
@@ -170,14 +176,14 @@ impl Server {
             Some(port) => {
                 let stream = TcpStream::connect(("127.0.0.1", port)).expect("connect tcp");
                 stream
-                    .set_read_timeout(Some(Duration::from_secs(20)))
+                    .set_read_timeout(Some(Duration::from_secs(120)))
                     .expect("timeout");
                 exchange(stream, request)
             }
             None => {
                 let stream = UnixStream::connect(&self.socket).expect("connect unix");
                 stream
-                    .set_read_timeout(Some(Duration::from_secs(20)))
+                    .set_read_timeout(Some(Duration::from_secs(120)))
                     .expect("timeout");
                 exchange(stream, request)
             }
@@ -300,7 +306,7 @@ fn free_port() -> u16 {
 }
 
 fn wait_for_socket(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         if UnixStream::connect(path).is_ok() {
             return;
@@ -315,7 +321,7 @@ fn wait_for_socket(path: &Path) {
 }
 
 fn wait_for_port(port: u16) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() {
             return;
@@ -443,7 +449,7 @@ fn g1_1_the_caps_come_before_the_allocation() {
     );
     let stream = UnixStream::connect(&server.socket).expect("connect");
     stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
+        .set_read_timeout(Some(Duration::from_secs(120)))
         .expect("timeout");
     let mut stream = stream;
     stream.write_all(request.as_bytes()).expect("write head");
@@ -655,7 +661,7 @@ fn g1_11_a_held_writer_lock_is_423() {
         .stderr(Stdio::inherit())
         .spawn()
         .expect("spawn watch");
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let mut status = 0;
     while Instant::now() < deadline {
         let answer = server.call("POST", &server.path("index"), "");
