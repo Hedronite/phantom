@@ -494,6 +494,13 @@ enum Command {
     },
     /// Print the OpenAPI 3.1 document the HTTP API serves, and nothing else.
     Openapi,
+    /// Print, and never write, the MCP server snippet one harness pastes
+    /// into its configuration: the canonical binary, read-only, no flags.
+    McpConfig {
+        /// The harness whose configuration the snippet is shaped for.
+        #[arg(long, value_enum)]
+        harness: mcp::config::Harness,
+    },
 }
 
 #[derive(Subcommand)]
@@ -845,6 +852,7 @@ impl Command {
             | Self::Version
             | Self::Serve { .. }
             | Self::Openapi
+            | Self::McpConfig { .. }
             | Self::Mcp { .. } => None,
         }
     }
@@ -932,7 +940,19 @@ fn dispatch(command: Command) -> ExitCode {
         .or_else(|| dispatch_views(&mut pending))
         .or_else(|| dispatch_write(&mut pending))
         .or_else(|| dispatch_process(&mut pending))
+        .or_else(|| dispatch_config(&mut pending))
         .unwrap_or_else(|| dispatch_surface(&mut pending))
+}
+
+/// The harness config printer: it reads no index and writes nothing.
+fn dispatch_config(pending: &mut Option<Command>) -> Option<ExitCode> {
+    Some(match pending.take()? {
+        Command::McpConfig { harness } => mcp::config::run(harness),
+        other => {
+            *pending = Some(other);
+            return None;
+        }
+    })
 }
 
 /// The name lookups: find, callers and callees.

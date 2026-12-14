@@ -244,7 +244,10 @@ fn initialize_echoes_a_supported_version_and_otherwise_answers_the_newest() {
         );
         assert_eq!(
             result["capabilities"],
-            json!({ "tools": { "listChanged": false } })
+            json!({
+                "tools": { "listChanged": false },
+                "prompts": { "listChanged": false }
+            })
         );
         let instructions = result["instructions"].as_str().expect("instructions");
         let lines = instructions.lines().count();

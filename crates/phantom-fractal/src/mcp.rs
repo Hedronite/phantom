@@ -19,6 +19,9 @@ pub(crate) mod roots;
 mod rpc;
 pub(crate) mod tools;
 
+pub(crate) mod config;
+mod prompts;
+
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;

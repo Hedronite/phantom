@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::describe;
 use super::frame::Line;
+use super::prompts;
 use super::roots::Roots;
 use super::tools;
 
@@ -123,10 +124,19 @@ impl Server {
                 result(id, &initialize(params))
             }
             "ping" => result(id, &json!({})),
-            "tools/list" => result(id, &json!({ "tools": tools::list(self.allow) })),
-            "tools/call" => self.call(id, params),
+            "tools/list" | "tools/call" => self.tool_method(id, method, params),
+            "prompts/list" => result(id, &prompts::list()),
+            "prompts/get" => prompt_reply(id, prompts::get(params)),
             _ => error(id, METHOD_NOT_FOUND, "method not found"),
         }
+    }
+
+    /// `tools/list` or `tools/call`.
+    fn tool_method(&self, id: &Value, method: &str, params: &Map<String, Value>) -> String {
+        if method == "tools/call" {
+            return self.call(id, params);
+        }
+        result(id, &json!({ "tools": tools::list(self.allow) }))
     }
 
     fn call(&self, id: &Value, params: &Map<String, Value>) -> String {
@@ -185,6 +195,15 @@ fn tool_reply(id: &Value, outcome: Option<Result<tools::Outcome, ()>>) -> String
     }
 }
 
+/// The reply to `prompts/get`: its result, or the invalid-params error the
+/// prompt module names.
+fn prompt_reply(id: &Value, outcome: Result<Value, String>) -> String {
+    match outcome {
+        Ok(answer) => result(id, &answer),
+        Err(message) => error(id, INVALID_PARAMS, &message),
+    }
+}
+
 /// A request id must be a string or a number. Null is refused.
 fn valid_id(id: &Value) -> bool {
     id.is_string() || id.is_number()
@@ -200,7 +219,10 @@ fn initialize(params: &Map<String, Value>) -> Value {
         .unwrap_or(PROTOCOL_VERSIONS[0]);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": {
+            "tools": { "listChanged": false },
+            "prompts": { "listChanged": false },
+        },
         "serverInfo": { "name": "phantom-fractal", "version": env!("CARGO_PKG_VERSION") },
         "instructions": describe::INSTRUCTIONS,
     })

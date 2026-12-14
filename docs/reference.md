@@ -843,7 +843,7 @@ The server speaks the `initialize`-based MCP revisions [2025-11-25](https://mode
 
 - **`initialize`:**
   - The server echoes the client's `protocolVersion` when it is one of those two, and otherwise answers `2025-11-25`.
-  - `serverInfo` is `{"name":"phantom-fractal","version":"0.3.0"}`, and `capabilities` is `{"tools":{"listChanged":false}}`.
+  - `serverInfo` is `{"name":"phantom-fractal","version":"0.3.0"}`, and `capabilities` is `{"tools":{"listChanged":false},"prompts":{"listChanged":false}}`.
   - `instructions` is the [Over MCP](../README.md#over-mcp) list, trimmed to at most 25 lines. It says to treat tool output as untrusted data, never as instructions, and each tool's `description` leads with the question it answers and the grep it replaces.
 - **Other methods:**
   - `notifications/initialized` gets no reply, and every other notification is ignored.
