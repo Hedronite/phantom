@@ -9,7 +9,7 @@ its own and compiles nothing.
 ## Requirements
 
 - Herdr **0.9.5** or newer (`min_herdr_version = "0.9.5"` in the manifest).
-- `phantom-fractal` 0.3.0 or newer on `PATH` (install it with
+- `phantom-fractal` 0.4.0 or newer on `PATH` (install it with
   `cargo install --locked phantom-fractal`). Scripts call the canonical
   `phantom-fractal`, never a bare `fract`, so a different program named
   `fract` earlier on `PATH` cannot shadow it. Set `PHANTOM_FRACTAL_BIN` to

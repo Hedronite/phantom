@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Phantom API",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "The same operations the `phantom-fractal` command line and the MCP server serve, over HTTP/1.1. One request per connection. The default listener is a Unix domain socket at `<data>/run/api.sock` (directory 0700, socket 0600): the filesystem is the authentication. `--port N` binds 127.0.0.1 only and requires `Authorization: Bearer <token>` from `<data>/run/token` (0600). Every reply is the command line's JSON envelope, and every failure kind keeps its status: usage 400, not found 404, no index 409, ambiguous 409, schema newer 412, lock held 423. A missing or wrong token is 401 and always answers with the envelope; a route whose flag is off is 403 and never an empty success. Read routes are always on; `POST …/index` and `DELETE /v1/repos/{key}` need `--allow-index`; the edit and checkpoint routes need `--allow-edit`.",
     "license": {
       "name": "MIT OR Apache-2.0"

@@ -11,7 +11,7 @@ publish.workspace = true
 
 [dependencies]
 phantom-fractal-lang.workspace = true
-phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.3.0" }
+phantom-fractal-store = { path = "../phantom-fractal-store", version = "0.4.0" }
 tree-sitter.workspace = true
 tree-sitter-typescript = "=0.23.2"
 serde = { version = "1", features = ["derive"] }

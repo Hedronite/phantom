@@ -189,7 +189,7 @@ fn check_initialize(reply: &Value, bin: &str, answered: &str) {
     );
     assert_eq!(
         at(reply, "/result/serverInfo"),
-        Some(&json!({ "name": "phantom-fractal", "version": "0.3.0" })),
+        Some(&json!({ "name": "phantom-fractal", "version": "0.4.0" })),
         "{bin}"
     );
 }
