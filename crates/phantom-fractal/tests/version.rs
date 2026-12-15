@@ -143,7 +143,7 @@ fn the_line_is_the_spec_envelope() {
     // Keys in this order: ok, data, error, schema; and in data, name,
     // version, git_sha, extractor_version, store_schema.
     let want = format!(
-        "{{\"ok\":true,\"data\":{{\"name\":\"phantom-fractal\",\"version\":\"0.3.0\",\
+        "{{\"ok\":true,\"data\":{{\"name\":\"phantom-fractal\",\"version\":\"0.4.0\",\
          \"git_sha\":{sha_text},\"extractor_version\":{},\"store_schema\":{}}},\
          \"error\":null,\"schema\":{}}}\n",
         phantom_fractal_extract::EXTRACTOR_VERSION,
@@ -195,7 +195,7 @@ fn the_version_flag_keeps_its_plain_line() {
             assert_eq!(out.status.code(), Some(0), "{bin} {args:?}");
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
-                "phantom-fractal 0.3.0\n",
+                "phantom-fractal 0.4.0\n",
                 "{bin} {args:?}"
             );
         }

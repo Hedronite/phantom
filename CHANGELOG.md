@@ -2,6 +2,30 @@
 
 All notable changes to the Phantom workspace are documented in this file.
 
+## [0.4.0] — 2026-12-15
+
+Fourth published release (W23 Slice D). Extractor **22**, store schema **6**, envelope **schema 1**, twenty-five commands, twenty-seven HTTP routes, and two MCP workflow prompts.
+
+### Added
+
+- **HTTP/1.1 API (`fract serve`):** serves the same operations as the command line and the MCP server over a Unix domain socket at `<data>/run/api.sock` (`0700` directory, `0600` socket, dead-socket `connect()` probe) or `--port N` on `127.0.0.1` only with a `0600` bearer token from `<data>/run/token`. `--allow-index` gates `POST /v1/repos/{key}/index` and `DELETE /v1/repos/{key}`; `--allow-edit` gates the edit and checkpoint routes. There are **27 routes / 27 `operationId`s**, the `E11` status table (`200`/`400`/`401`/`403`/`404`/`405`/`409`/`412`/`413`/`423`/`431`/`500`/`501`, with `GET /v1/health` always `200`), and `watch` stays CLI-only (`E14`). Every reply is the same JSON envelope byte for byte, and the server opens no outbound socket.
+- **OpenAPI 3.1 contract:** `fract openapi` and `GET /v1/openapi` print [openapi/openapi.json](openapi/openapi.json) verbatim; the CLI crate embeds a byte-identical copy at `crates/phantom-fractal/openapi/openapi.json`. [docs/openapi-map.md](docs/openapi-map.md) maps every route, `operationId`, CLI command, MCP tool and trust gate.
+- **MCP prompts:** `prompts/list` and `prompts/get` add `diff_impact_review` (`against?`, `scope?`) and `orient_repo_map` (`focus?`, `budget?`). Both are read-only, need no index or data directory, carry host-free text under 4 KiB, and answer `-32602` on an unknown prompt or malformed arguments; `initialize` capabilities advertise `prompts: {"listChanged": false}`.
+- **`fract mcp-config --harness <omp|opencode|agy|claude|cursor|grok|zed>`:** prints, and never writes, paste-ready MCP snippets for the canonical `phantom-fractal mcp` server with no absolute path, no data-directory access and no `--allow-*` flag. The Zed D4 setup (`docs/zed.md`) covers `context_servers`, the read-only `agent.tool_permissions` allowlist, the two prompts, and the deferred D5 WASM extension.
+- **Herdr 0.9.5 workflow plugin:** `herdr-plugin/` (`hedronite.phantom`) provides five popup actions (`map`, `impact-selection` from a selection context, `diff-impact`, `status`, `cycles`), a `watch` split pane that exits cleanly on `lock_held`, and `worktree.created` / `worktree.removed` hooks that index and remove only in Phantom's data directory, recording state only in `HERDR_PLUGIN_STATE_DIR`. Zero build/startup hooks and zero agent-pane input.
+- **Docs sync:** `README.md` and `docs/reference.md` document twenty-five commands, the HTTP API and its status table, the prompts, `mcp-config`, Zed D4 and the Herdr plugin; the README repository pointer (1,468 / 1,500 chars), `SKILL.md` (7,445 / 8,192 bytes) and `phantom.nu` are unchanged.
+
+### Changed
+
+- `main()` dispatches through small read/analysis/graph/write/surface helpers; `tools::call` stays **CRAP 13.0** (budget 16.0), `main` **3.0**, and every W23 file is at least 90 % covered by lines.
+- The store gained `data_root()` and `set_data_root()` so `serve --data-dir` scopes one process without changing the environment.
+- W23 adds no workspace dependency; `lapis-graph` stays at its exact `=0.1.0` pin.
+
+### Packaging
+
+- Ten workspace crates at `0.4.0`; `openapi/openapi.json` and `crates/phantom-fractal/openapi/openapi.json` carry `"version": "0.4.0"` and are byte-identical; `herdr-plugin/herdr-plugin.toml` carries `version = "0.4.0"` with `min_herdr_version = "0.9.5"`.
+- Extractor **22**, store schema **6** and envelope **schema 1** are unchanged; the W23 exit battery passed (workspace nextest, coverage/CRAP, 57/57 TypeScript exactness, Rust+Go D3 0 drift, inertness and netless sandbox).
+
 ## [0.3.0] — 2026-12-13
 
 Third published release. Extractor **22**, store schema **6**, envelope **schema 1**, twenty-two commands, fourteen read-only MCP tools and twenty with `--allow-edit`.
@@ -71,6 +95,7 @@ First published release of the Phantom code-graph engine on crates.io.
 
 - Ten workspace crates published at `0.1.0` (`phantom-fractal`, `phantom-fractal-extract`, `phantom-fractal-store`, language packs, `phantom-fractal-analyze`, `phantom-fractal-git`, `phantom-fractal-lang`, `phantom-fractal-proto`).
 
+[0.4.0]: https://github.com/Hedronite/phantom/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Hedronite/phantom/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Hedronite/phantom/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Hedronite/phantom/releases/tag/v0.1.0
